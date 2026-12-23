@@ -1,0 +1,180 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helper primitives
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprint: ReaderProfile (shared across create and update)
+    function isValidReaderProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'currentPage',
+          'viewMode',
+          'theme',
+          'soundEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'currentPage',
+          'viewMode',
+          'theme',
+          'soundEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string
+        && data.displayName.size() <= 100
+        && data.currentPage is int
+        && data.currentPage >= 1
+        && data.currentPage <= 90
+        && data.viewMode is string
+        && (data.viewMode == 'auto' || data.viewMode == 'single' || data.viewMode == 'spread')
+        && data.theme is string
+        && (data.theme == 'light' || data.theme == 'dark')
+        && data.soundEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Bookmark (shared across create and update)
+    function isValidBookmark(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'pageNumber',
+          'label',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'pageNumber',
+          'label',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.pageNumber is int
+        && data.pageNumber >= 1
+        && data.pageNumber <= 90
+        && data.label is string
+        && data.label.size() <= 120
+        && data.note is string
+        && data.note.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Private reader profile and progress
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidReaderProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidReaderProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['currentPage', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['viewMode', 'theme', 'soundEnabled', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['currentPage', 'viewMode', 'theme', 'soundEnabled', 'displayName', 'updatedAt'])
+        );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Private page bookmarks & notes (Master Gate enforces parent ownership)
+      match /bookmarks/{bookmarkId} {
+        function parentOwnedByCaller() {
+          return exists(/databases/$(database)/documents/users/$(userId))
+            && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+        }
+
+        allow get: if isValidId(userId)
+          && isValidId(bookmarkId)
+          && isOwner(userId)
+          && parentOwnedByCaller();
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(bookmarkId)
+          && isOwner(userId)
+          && isValidBookmark(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentOwnedByCaller();
+
+        allow update: if isValidId(userId)
+          && isValidId(bookmarkId)
+          && isOwner(userId)
+          && isValidBookmark(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().pageNumber == existing().pageNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'note', 'updatedAt'])
+          && parentOwnedByCaller();
+
+        allow delete: if isValidId(userId)
+          && isValidId(bookmarkId)
+          && isOwner(userId)
+          && parentOwnedByCaller();
+      }
+    }
+  }
+}

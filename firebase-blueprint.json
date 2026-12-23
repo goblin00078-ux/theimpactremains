@@ -1,0 +1,115 @@
+{
+  "entities": {
+    "ReaderProfile": {
+      "title": "ReaderProfile",
+      "description": "Private reading position and reader preferences for a signed-in reader of the book 'يبقى الأثر'.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the authenticated reader owning this document."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Display name of the reader from Google Auth."
+        },
+        "currentPage": {
+          "type": "integer",
+          "description": "Last saved PDF page number between 1 and 90."
+        },
+        "viewMode": {
+          "type": "string",
+          "enum": ["auto", "single", "spread"],
+          "description": "Preferred book page display mode."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Preferred reading room theme."
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Whether the paper page-flip sound effect is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the reader profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the reader profile was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "currentPage",
+        "viewMode",
+        "theme",
+        "soundEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "A saved bookmark and optional personal note for a specific page in the book.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the authenticated reader owning this bookmark."
+        },
+        "pageNumber": {
+          "type": "integer",
+          "description": "PDF page number between 1 and 90."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Short chapter or user-chosen title for the bookmark."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional personal reading note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the bookmark was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the bookmark was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "pageNumber",
+        "label",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ReaderProfile" },
+      "description": "Private reading progress and preferences keyed by authenticated user UID."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Private bookmarks and reading notes owned by the authenticated user."
+    }
+  }
+}
