@@ -1,0 +1,489 @@
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import QRCode from 'qrcode';
+import { X, Copy, Check, Download, Share2 } from 'lucide-react';
+import { BOOK_METADATA } from '../data/bookData';
+
+interface ShareQrModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+/**
+ * Always resolves the live deployed site URL automatically from window.location.
+ * Zero hardcoded domains: after publishing or attaching a custom domain, the QR
+ * code immediately encodes that real production address.
+ */
+function getLiveSiteUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const { protocol, origin, pathname } = window.location;
+  if (protocol !== 'http:' && protocol !== 'https:') return '';
+  const cleanedPath = pathname.replace(/\/index\.html$/i, '/');
+  const normalizedPath = cleanedPath === '' ? '/' : cleanedPath;
+  return `${origin}${normalizedPath}`;
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function isFinderCell(row: number, col: number, count: number): boolean {
+  const inTopLeft = row < 7 && col < 7;
+  const inTopRight = row < 7 && col >= count - 7;
+  const inBottomLeft = row >= count - 7 && col < 7;
+  return inTopLeft || inTopRight || inBottomLeft;
+}
+
+/**
+ * Ultra-sharp 2x museum-grade luxury QR poster card (1080x1380):
+ *  - Double champagne-brass hairline frame with diamond finials & corner ticks
+ *  - Sculpted rounded QR dots + custom brushed-brass finder eyes
+ *  - Centered heritage octagonal crest emblem cushion
+ *  - Title, author, scan invitation & requested description (no raw URL printed)
+ */
+function renderLuxuryQrPoster(
+  canvas: HTMLCanvasElement,
+  url: string,
+  titleImg: HTMLImageElement | null
+) {
+  const W = 1080;
+  const H = 1380;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  // Archival alabaster surface with gentle overhead light
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#fdfcfa');
+  bg.addColorStop(0.5, '#f7f6f2');
+  bg.addColorStop(1, '#efede8');
+  ctx.fillStyle = bg;
+  drawRoundedRect(ctx, 0, 0, W, H, 54);
+  ctx.fill();
+
+  const skylight = ctx.createRadialGradient(W / 2, 260, 40, W / 2, 340, 760);
+  skylight.addColorStop(0, 'rgba(255, 255, 255, 0.9)');
+  skylight.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = skylight;
+  drawRoundedRect(ctx, 0, 0, W, H, 54);
+  ctx.fill();
+
+  // Brushed champagne-brass metallic gradient
+  const brass = ctx.createLinearGradient(80, 50, W - 80, H - 50);
+  brass.addColorStop(0, '#d4a96a');
+  brass.addColorStop(0.32, '#9a6d33');
+  brass.addColorStop(0.65, '#c79a58');
+  brass.addColorStop(1, '#7d5421');
+
+  // Double hairline ornamental border
+  ctx.strokeStyle = brass;
+  ctx.lineWidth = 3.5;
+  drawRoundedRect(ctx, 38, 38, W - 76, H - 76, 36);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(154, 107, 50, 0.28)';
+  ctx.lineWidth = 1.8;
+  drawRoundedRect(ctx, 56, 56, W - 112, H - 112, 26);
+  ctx.stroke();
+
+  // Architectural corner diamond finials
+  const drawDiamond = (cx: number, cy: number, r: number) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = '#9a6d33';
+    ctx.fillRect(-r, -r, r * 2, r * 2);
+    ctx.restore();
+  };
+  drawDiamond(W / 2, 38, 7.5);
+  drawDiamond(W / 2, H - 38, 7.5);
+  drawDiamond(38, H / 2, 6);
+  drawDiamond(W - 38, H / 2, 6);
+
+  // Typography header
+  ctx.textAlign = 'center';
+  ctx.direction = 'rtl';
+
+  ctx.fillStyle = '#8a5f26';
+  ctx.font = '600 25px "IBM Plex Sans Arabic", system-ui, sans-serif';
+  ctx.fillText('النسخة الرقمية التفاعلية', W / 2, 128);
+
+  if (titleImg && titleImg.complete && titleImg.naturalWidth > 0) {
+    const targetH = 102;
+    const targetW = (titleImg.naturalWidth / titleImg.naturalHeight) * targetH;
+    ctx.drawImage(titleImg, (W - targetW) / 2, 150, targetW, targetH);
+  } else {
+    ctx.fillStyle = '#171614';
+    ctx.font = '700 72px "IBM Plex Sans Arabic", system-ui, sans-serif';
+    ctx.fillText(BOOK_METADATA.title, W / 2, 224);
+  }
+
+  ctx.fillStyle = '#5c5953';
+  ctx.font = '500 32px "IBM Plex Sans Arabic", system-ui, sans-serif';
+  ctx.fillText(BOOK_METADATA.author, W / 2, 294);
+
+  // Tapered brass divider rule with center diamond
+  const divGrad = ctx.createLinearGradient(250, 0, W - 250, 0);
+  divGrad.addColorStop(0, 'rgba(154, 107, 50, 0)');
+  divGrad.addColorStop(0.42, 'rgba(154, 107, 50, 0.65)');
+  divGrad.addColorStop(0.58, 'rgba(154, 107, 50, 0.65)');
+  divGrad.addColorStop(1, 'rgba(154, 107, 50, 0)');
+  ctx.strokeStyle = divGrad;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(250, 338);
+  ctx.lineTo(W - 250, 338);
+  ctx.stroke();
+  drawDiamond(W / 2, 338, 5);
+
+  // Elevated pure-white QR pedestal card
+  const qrBoxSize = 724;
+  const qrBoxX = (W - qrBoxSize) / 2;
+  const qrBoxY = 392;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.095)';
+  ctx.shadowBlur = 46;
+  ctx.shadowOffsetY = 18;
+  ctx.fillStyle = '#ffffff';
+  drawRoundedRect(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 42);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(154, 107, 50, 0.22)';
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 42);
+  ctx.stroke();
+
+  // High error-correction QR matrix so the centered brass crest scans instantaneously
+  const qr = QRCode.create(url, { errorCorrectionLevel: 'H' });
+  const count = qr.modules.size;
+  const innerPad = 54;
+  const gridSize = qrBoxSize - innerPad * 2;
+  const cell = gridSize / count;
+  const ox = qrBoxX + innerPad;
+  const oy = qrBoxY + innerPad;
+
+  const centerIdx = (count - 1) / 2;
+  const clearRadius = count * 0.132;
+
+  ctx.fillStyle = '#181715';
+  for (let r = 0; r < count; r++) {
+    for (let c = 0; c < count; c++) {
+      if (isFinderCell(r, c, count)) continue;
+      if (Math.hypot(r - centerIdx, c - centerIdx) < clearRadius) continue;
+      if (!qr.modules.get(r, c)) continue;
+
+      const x = ox + c * cell;
+      const y = oy + r * cell;
+      const size = cell * 0.84;
+      const offset = (cell - size) / 2;
+      drawRoundedRect(ctx, x + offset, y + offset, size, size, size * 0.36);
+      ctx.fill();
+    }
+  }
+
+  // Sculpted brushed-brass Finder Eyes
+  const drawFinderEye = (startRow: number, startCol: number) => {
+    const x = ox + startCol * cell;
+    const y = oy + startRow * cell;
+    const outer = cell * 7;
+
+    ctx.fillStyle = '#181715';
+    drawRoundedRect(ctx, x, y, outer, outer, cell * 1.9);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    drawRoundedRect(ctx, x + cell, y + cell, cell * 5, cell * 5, cell * 1.3);
+    ctx.fill();
+
+    const eyeGrad = ctx.createLinearGradient(
+      x + cell * 2,
+      y + cell * 2,
+      x + cell * 5,
+      y + cell * 5
+    );
+    eyeGrad.addColorStop(0, '#d4a96a');
+    eyeGrad.addColorStop(0.55, '#a77839');
+    eyeGrad.addColorStop(1, '#7d5421');
+    ctx.fillStyle = eyeGrad;
+    drawRoundedRect(ctx, x + cell * 2, y + cell * 2, cell * 3, cell * 3, cell * 0.85);
+    ctx.fill();
+  };
+
+  drawFinderEye(0, 0);
+  drawFinderEye(0, count - 7);
+  drawFinderEye(count - 7, 0);
+
+  // Centered heritage octagonal crest cushion
+  const cx = W / 2;
+  const cy = qrBoxY + qrBoxSize / 2;
+  const badgeR = 68;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(cx, cy, badgeR + 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  const crestGrad = ctx.createLinearGradient(cx - 48, cy - 48, cx + 48, cy + 48);
+  crestGrad.addColorStop(0, '#d4a96a');
+  crestGrad.addColorStop(0.5, '#a77839');
+  crestGrad.addColorStop(1, '#7d5421');
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = 'rgba(154, 107, 50, 0.09)';
+  ctx.strokeStyle = crestGrad;
+  ctx.lineWidth = 4.2;
+  drawRoundedRect(ctx, -40, -40, 80, 80, 9);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.save();
+  ctx.rotate(Math.PI / 4);
+  ctx.strokeStyle = crestGrad;
+  ctx.lineWidth = 3.4;
+  drawRoundedRect(ctx, -40, -40, 80, 80, 9);
+  ctx.stroke();
+  ctx.restore();
+
+  // Open book wings + fountain nib
+  ctx.strokeStyle = crestGrad;
+  ctx.lineWidth = 4.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-24, 10);
+  ctx.quadraticCurveTo(-12, 6, 0, 15);
+  ctx.quadraticCurveTo(12, 6, 24, 10);
+  ctx.stroke();
+
+  ctx.fillStyle = crestGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, -26);
+  ctx.lineTo(10, -4);
+  ctx.lineTo(0, 7.5);
+  ctx.lineTo(-10, -4);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, -7, 3.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Footer scan invitation & requested description (zero raw URL text printed!)
+  ctx.fillStyle = '#171614';
+  ctx.font = '600 32px "IBM Plex Sans Arabic", system-ui, sans-serif';
+  ctx.fillText('امسح الرمز لتصفح الكتاب كاملاً', W / 2, 1206);
+
+  ctx.fillStyle = '#8a5f26';
+  ctx.font = '500 26px "IBM Plex Sans Arabic", system-ui, sans-serif';
+  ctx.fillText('كتاب يعكس مسيرة عقود في عالم الصحافة والإعلام', W / 2, 1266);
+}
+
+export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [copied, setCopied] = useState(false);
+  const [shareUrl, setShareUrl] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const liveUrl = getLiveSiteUrl();
+    setShareUrl(liveUrl);
+    if (!liveUrl) return;
+
+    let cancelled = false;
+    const titleImg = new Image();
+    titleImg.crossOrigin = 'anonymous';
+    titleImg.src = '/book-title-dark.png';
+
+    const draw = () => {
+      if (cancelled || !canvasRef.current) return;
+      renderLuxuryQrPoster(canvasRef.current, liveUrl, titleImg.complete ? titleImg : null);
+    };
+
+    const raf = requestAnimationFrame(draw);
+    titleImg.onload = draw;
+    document.fonts?.ready.then(draw).catch(() => {});
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      titleImg.onload = null;
+    };
+  }, [open]);
+
+  const handleCopy = async () => {
+    const liveUrl = shareUrl || getLiveSiteUrl();
+    if (!liveUrl) return;
+    try {
+      await navigator.clipboard.writeText(liveUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    } catch {
+      const input = document.createElement('input');
+      input.value = liveUrl;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand('copy');
+      document.body.removeChild(input);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    }
+  };
+
+  const handleDownloadQr = () => {
+    if (!canvasRef.current) return;
+    const link = document.createElement('a');
+    link.download = 'يبقى-الأثر-QR.png';
+    link.href = canvasRef.current.toDataURL('image/png');
+    link.click();
+  };
+
+  const handleNativeShare = async () => {
+    const liveUrl = shareUrl || getLiveSiteUrl();
+    if (!liveUrl) return;
+    if (typeof navigator.share !== 'function') {
+      void handleCopy();
+      return;
+    }
+    try {
+      await navigator.share({
+        title: `${BOOK_METADATA.title} — ${BOOK_METADATA.author}`,
+        text: 'كتاب يعكس مسيرة عقود في عالم الصحافة والإعلام',
+        url: liveUrl,
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  };
+
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="share-qr-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/62 p-3 backdrop-blur-md sm:p-4"
+          onClick={onClose}
+        >
+          <motion.div
+            key="share-qr-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="مشاركة الكتاب ورمز QR"
+            initial={{ opacity: 0, scale: 0.95, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 10 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+            onClick={(e) => e.stopPropagation()}
+            className="luxury-panel flex max-h-[94vh] w-full max-w-md flex-col overflow-hidden rounded-2xl text-[var(--ink)]"
+          >
+            <div className="brass-hairline-top h-[1.5px] w-full shrink-0" />
+
+            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
+              <h2 className="font-display text-2xl font-bold leading-normal">مشاركة الكتاب</h2>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="إغلاق نافذة المشاركة"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ink-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="quiet-scroll flex-1 overflow-y-auto px-5 py-4">
+              {/* Bespoke 2x Retina Luxury QR Poster Canvas */}
+              <div className="mx-auto flex max-w-[276px] justify-center">
+                <canvas
+                  ref={canvasRef}
+                  className="h-auto w-full rounded-[20px] shadow-[0_18px_46px_-14px_rgba(0,0,0,0.3)] ring-1 ring-black/5 dark:ring-white/10"
+                />
+              </div>
+
+              <p className="mt-3 text-center text-[11px] text-[var(--ink-muted)]">
+                يتولّد الرمز تلقائياً من رابط الموقع الحالي بعد الرفع
+              </p>
+
+              {/* Direct link copy strip */}
+              <div className="mt-3 flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1.5">
+                <input
+                  id="share-book-url"
+                  name="shareBookUrl"
+                  type="text"
+                  readOnly
+                  dir="ltr"
+                  value={shareUrl}
+                  aria-label="رابط الكتاب"
+                  className="font-mono-num min-w-0 flex-1 bg-transparent px-2 text-xs text-[var(--ink-muted)] focus:outline-none"
+                />
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  onClick={handleCopy}
+                  className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      تم النسخ
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      نسخ
+                    </>
+                  )}
+                </motion.button>
+              </div>
+
+              {/* Primary Actions */}
+              <div className="mt-3 flex items-center gap-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={handleDownloadQr}
+                  className="btn-brass flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold sm:text-sm"
+                >
+                  <Download className="h-4 w-4" />
+                  حفظ بطاقة QR
+                </motion.button>
+                {canNativeShare && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.95 }}
+                    onClick={handleNativeShare}
+                    className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    <Share2 className="h-4 w-4" />
+                    إرسال
+                  </motion.button>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}

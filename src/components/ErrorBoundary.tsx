@@ -1,0 +1,60 @@
+import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { RefreshCw } from 'lucide-react';
+
+interface Props {
+  children: ReactNode;
+}
+
+interface State {
+  hasError: boolean;
+  message: string;
+}
+
+export class ErrorBoundary extends Component<Props, State> {
+  public state: State = {
+    hasError: false,
+    message: '',
+  };
+
+  public static getDerivedStateFromError(): State {
+    return {
+      hasError: true,
+      message: 'حدث خطأ غير متوقع أثناء عرض الكتاب.',
+    };
+  }
+
+  public componentDidCatch(error: Error, _errorInfo: ErrorInfo): void {
+    console.error('Reader ErrorBoundary caught:', error.name);
+  }
+
+  private handleReload = (): void => {
+    this.setState({ hasError: false, message: '' });
+  };
+
+  public render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div
+          dir="rtl"
+          className="flex h-full w-full items-center justify-center bg-[var(--canvas)] p-6 text-[var(--ink)]"
+        >
+          <div className="max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)] p-8 text-center">
+            <h2 className="font-display text-2xl font-bold">تعذّر عرض هذه الصفحة مؤقتاً</h2>
+            <p className="mt-3 text-sm leading-relaxed text-[var(--ink-muted)]">
+              يمكنك إعادة المحاولة لمتابعة قراءة كتاب «يبقى الأثر» من مكانك المحفوظ.
+            </p>
+            <button
+              type="button"
+              onClick={this.handleReload}
+              className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+            >
+              <RefreshCw className="h-4 w-4" />
+              إعادة المحاولة
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}

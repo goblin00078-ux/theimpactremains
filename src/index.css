@@ -1,0 +1,446 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
+    --font-sans: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Museum Alabaster Gallery Palette (Zero Brown Cast) */
+    --canvas: #f5f5f3;
+    --canvas-mid: #ecebe8;
+    --canvas-deep: #e2e0dc;
+    --surface: rgba(255, 255, 255, 0.84);
+    --surface-solid: #ffffff;
+    --surface-elevated: #fafaf8;
+    --border-hairline: rgba(20, 20, 18, 0.085);
+    --border-strong: rgba(20, 20, 18, 0.18);
+    --ink: #171614;
+    --ink-muted: #5c5953;
+    --accent: #8a5f26;
+    --accent-bright: #b88743;
+    --accent-hover: #6e4a1b;
+    --accent-soft: rgba(138, 95, 38, 0.09);
+    --brass-top: #d4a96a;
+    --brass-mid: #a77839;
+    --brass-bottom: #7d5421;
+    --paper-edge: #f8f7f4;
+    --paper-edge-line: #d9d6cf;
+    --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+    --glass-shadow:
+      0 20px 50px -18px rgba(0, 0, 0, 0.16),
+      0 4px 12px -2px rgba(0, 0, 0, 0.05),
+      inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  }
+
+  .dark {
+    /* Gallery Obsidian Slate Night Mode (Zero Brown Cast) */
+    --canvas: #111316;
+    --canvas-mid: #0c0e11;
+    --canvas-deep: #07080a;
+    --surface: rgba(19, 22, 26, 0.82);
+    --surface-solid: #15181c;
+    --surface-elevated: #1c2026;
+    --border-hairline: rgba(255, 255, 255, 0.085);
+    --border-strong: rgba(255, 255, 255, 0.18);
+    --ink: #f3f2ef;
+    --ink-muted: #9da2aa;
+    --accent: #ddb474;
+    --accent-bright: #edd09e;
+    --accent-hover: #f4dca9;
+    --accent-soft: rgba(221, 180, 116, 0.13);
+    --brass-top: #ecd09e;
+    --brass-mid: #c89752;
+    --brass-bottom: #95682e;
+    --paper-edge: #e2e0da;
+    --paper-edge-line: #a7a49c;
+    --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    --glass-shadow:
+      0 24px 60px -16px rgba(0, 0, 0, 0.78),
+      0 4px 14px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    touch-action: manipulation;
+  }
+
+  button,
+  a,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Gallery reading stage backdrop with soft architectural overhead light */
+.reading-stage {
+  background:
+    radial-gradient(ellipse 68% 58% at 50% 42%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0) 66%),
+    radial-gradient(ellipse 90% 80% at 50% 100%, rgba(20, 20, 18, 0.04) 0%, transparent 65%),
+    radial-gradient(ellipse 98% 92% at 50% 50%, var(--canvas) 0%, var(--canvas-mid) 62%, var(--canvas-deep) 100%);
+}
+
+.dark .reading-stage {
+  background:
+    radial-gradient(ellipse 62% 54% at 50% 42%, rgba(221, 180, 116, 0.055) 0%, rgba(221, 180, 116, 0) 68%),
+    radial-gradient(ellipse 70% 56% at 50% 44%, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0) 70%),
+    radial-gradient(ellipse 98% 92% at 50% 50%, var(--canvas) 0%, var(--canvas-mid) 60%, var(--canvas-deep) 100%);
+}
+
+/* Ultra-fine brushed champagne-brass hairline accent */
+.brass-hairline-top {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(191, 140, 74, 0.25) 18%,
+    rgba(218, 173, 108, 0.85) 50%,
+    rgba(191, 140, 74, 0.25) 82%,
+    transparent 100%
+  );
+}
+
+/* Luxury brushed-brass primary CTA button */
+.btn-brass {
+  background: linear-gradient(180deg, var(--brass-top) 0%, var(--brass-mid) 48%, var(--brass-bottom) 100%);
+  color: #fffdf9;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 232, 0.48),
+    inset 0 -1px 0 rgba(34, 18, 5, 0.3),
+    0 6px 18px -6px rgba(90, 56, 18, 0.45);
+  border: 1px solid rgba(98, 60, 20, 0.38);
+  transition: filter 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1), transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-brass:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 238, 0.62),
+    inset 0 -1px 0 rgba(34, 18, 5, 0.24),
+    0 10px 24px -6px rgba(90, 56, 18, 0.52);
+}
+
+.btn-brass:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.dark .btn-brass {
+  color: #161009;
+  border-color: rgba(242, 208, 152, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 232, 0.62),
+    0 8px 24px -6px rgba(0, 0, 0, 0.68);
+}
+
+/* Sculptural frosted glass floating surface */
+.glass-dock {
+  background: var(--surface);
+  backdrop-filter: blur(22px) saturate(1.35);
+  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--glass-shadow);
+}
+
+/* Elevated modal & drawer luxury surface */
+.luxury-panel {
+  background: var(--surface-solid);
+  border: 1px solid var(--border-hairline);
+  box-shadow:
+    0 32px 80px -20px rgba(0, 0, 0, 0.34),
+    0 8px 24px -6px rgba(0, 0, 0, 0.12),
+    var(--inner-highlight);
+}
+
+.dark .luxury-panel {
+  box-shadow:
+    0 38px 96px -18px rgba(0, 0, 0, 0.82),
+    0 10px 28px -6px rgba(0, 0, 0, 0.55),
+    var(--inner-highlight);
+}
+
+/* Physical 3D Book Stage */
+.book-perspective {
+  perspective: 2600px;
+  perspective-origin: 50% 48%;
+}
+
+.book-preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.book-backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Clean neutral gallery ground contact shadow (zero brown cast) */
+.book-volume-shadow {
+  box-shadow:
+    0 36px 76px -22px rgba(0, 0, 0, 0.28),
+    0 14px 30px -10px rgba(0, 0, 0, 0.16),
+    0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.dark .book-volume-shadow {
+  box-shadow:
+    0 48px 94px -20px rgba(0, 0, 0, 0.82),
+    0 18px 38px -12px rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* Static natural satin-coated paper sheen (zero idle movement) */
+.page-gloss-sheen {
+  background:
+    radial-gradient(
+      ellipse 78% 54% at 24% 18%,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.08) 42%,
+      rgba(255, 255, 255, 0) 76%
+    ),
+    linear-gradient(
+      118deg,
+      rgba(255, 255, 255, 0) 14%,
+      rgba(255, 255, 255, 0.09) 32%,
+      rgba(255, 255, 255, 0.16) 36%,
+      rgba(255, 255, 255, 0.04) 44%,
+      rgba(255, 255, 255, 0) 58%,
+      rgba(0, 0, 0, 0.025) 86%,
+      rgba(255, 255, 255, 0.08) 96%,
+      rgba(255, 255, 255, 0) 100%
+    );
+  mix-blend-mode: soft-light;
+}
+
+.page-gloss-specular {
+  background: linear-gradient(
+    116deg,
+    rgba(255, 255, 255, 0) 24%,
+    rgba(255, 255, 255, 0.06) 35%,
+    rgba(255, 255, 255, 0.11) 38%,
+    rgba(255, 255, 255, 0.02) 45%,
+    rgba(255, 255, 255, 0) 56%
+  );
+}
+
+/* Static silk-laminated hardcover gloss reflection */
+.cover-gloss-sheen {
+  background:
+    radial-gradient(
+      ellipse 72% 52% at 22% 16%,
+      rgba(255, 255, 255, 0.34) 0%,
+      rgba(255, 255, 255, 0.1) 40%,
+      rgba(255, 255, 255, 0) 74%
+    ),
+    linear-gradient(
+      124deg,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0) 20%,
+      rgba(255, 255, 255, 0.24) 36%,
+      rgba(255, 255, 255, 0.32) 39%,
+      rgba(255, 255, 255, 0.06) 46%,
+      rgba(255, 255, 255, 0) 64%,
+      rgba(255, 255, 255, 0.1) 90%,
+      rgba(255, 255, 255, 0) 100%
+    );
+  mix-blend-mode: soft-light;
+}
+
+.cover-gloss-specular {
+  background: linear-gradient(
+    122deg,
+    rgba(255, 255, 255, 0) 18%,
+    rgba(255, 255, 255, 0.12) 33%,
+    rgba(255, 255, 255, 0.2) 36%,
+    rgba(255, 255, 255, 0.04) 44%,
+    rgba(255, 255, 255, 0) 56%
+  );
+}
+
+.page-gloss-edge {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.07),
+    inset 1px 0 0 rgba(255, 255, 255, 0.52),
+    inset -1px 0 0 rgba(255, 255, 255, 0.52);
+}
+
+/* Spine fade shadows — named by EXACT edge where darkness starts */
+.spine-fade-from-right {
+  background: linear-gradient(
+    to left,
+    rgba(16, 10, 4, 0.3) 0%,
+    rgba(24, 15, 6, 0.16) 10%,
+    rgba(30, 20, 10, 0.07) 28%,
+    rgba(36, 24, 12, 0.02) 60%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+.spine-fade-from-left {
+  background: linear-gradient(
+    to right,
+    rgba(16, 10, 4, 0.3) 0%,
+    rgba(24, 15, 6, 0.16) 10%,
+    rgba(30, 20, 10, 0.07) 28%,
+    rgba(36, 24, 12, 0.02) 60%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+.single-page-binding-edge {
+  background: linear-gradient(
+    to left,
+    rgba(28, 18, 8, 0.12) 0%,
+    rgba(28, 18, 8, 0.05) 28%,
+    rgba(28, 18, 8, 0) 100%
+  );
+}
+
+.page-arch-sheen-left {
+  background: linear-gradient(
+    to left,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(255, 251, 240, 0.18) 32%,
+    rgba(255, 251, 240, 0) 68%,
+    rgba(30, 20, 10, 0.03) 100%
+  );
+}
+
+.page-arch-sheen-right {
+  background: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(255, 251, 240, 0.18) 32%,
+    rgba(255, 251, 240, 0) 68%,
+    rgba(30, 20, 10, 0.03) 100%
+  );
+}
+
+/* Layered paper edge thickness stacks */
+.paper-stack-left {
+  background: repeating-linear-gradient(
+    to right,
+    var(--paper-edge) 0px,
+    var(--paper-edge) 1px,
+    var(--paper-edge-line) 1px,
+    var(--paper-edge-line) 2px
+  );
+  box-shadow: inset -1px 0 3px rgba(0, 0, 0, 0.16);
+}
+
+.paper-stack-right {
+  background: repeating-linear-gradient(
+    to left,
+    var(--paper-edge) 0px,
+    var(--paper-edge) 1px,
+    var(--paper-edge-line) 1px,
+    var(--paper-edge-line) 2px
+  );
+  box-shadow: inset 1px 0 3px rgba(0, 0, 0, 0.16);
+}
+
+/* Brass hairline range slider */
+input[type='range'].book-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].book-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+}
+
+input[type='range'].book-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, var(--brass-top) 0%, var(--brass-bottom) 100%);
+  border: 2px solid var(--surface-solid);
+  margin-top: -5px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(138, 95, 38, 0.25);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type='range'].book-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.24);
+}
+
+input[type='range'].book-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, var(--brass-top) 0%, var(--brass-bottom) 100%);
+  border: 2px solid var(--surface-solid);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(138, 95, 38, 0.25);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Quiet refined scrollbars */
+.quiet-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.quiet-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.quiet-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+
+.quiet-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+}
+
+/* Luxury Sonner toast styling aligned with gallery surface */
+[data-sonner-toast].luxury-toast {
+  background: var(--surface) !important;
+  backdrop-filter: blur(20px) saturate(1.3) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(1.3) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--border-hairline) !important;
+  box-shadow: var(--glass-shadow) !important;
+  border-radius: 14px !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book-leaf-animated {
+    transition-duration: 0.01ms !important;
+  }
+}

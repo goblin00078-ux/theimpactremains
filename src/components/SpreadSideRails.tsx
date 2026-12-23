@@ -1,0 +1,570 @@
+import { useState, useRef, useEffect, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import type { User } from 'firebase/auth';
+import {
+  BookOpen,
+  LayoutGrid,
+  Bookmark,
+  Info,
+  LogOut,
+  LogIn,
+  User as UserIcon,
+  Maximize2,
+  QrCode,
+  Smartphone,
+  Volume2,
+  VolumeX,
+  Moon,
+  Sun,
+  ZoomIn,
+  ZoomOut,
+  ChevronRight,
+  ChevronLeft,
+} from 'lucide-react';
+import { BookLogo } from './BookLogo';
+import { TOTAL_PAGES, getChapterForPage } from '../data/bookData';
+import type { ThemeMode } from '../types';
+import { cn } from '../lib/cn';
+
+interface RightSpreadRailProps {
+  user: User | null;
+  authLoading: boolean;
+  bookmarkCount: number;
+  activeOverlay: 'none' | 'toc' | 'thumbnails' | 'bookmarks' | 'info';
+  onOpenToc: () => void;
+  onOpenThumbnails: () => void;
+  onOpenBookmarks: () => void;
+  onOpenInfo: () => void;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onGoHome: () => void;
+}
+
+interface LeftSpreadRailProps {
+  currentPage: number;
+  isSpread: boolean;
+  soundEnabled: boolean;
+  theme: ThemeMode;
+  zoom: number;
+  isBookmarked: boolean;
+  saveStatusLabel: string | null;
+  onPrev: () => void;
+  onNext: () => void;
+  onJumpToPage: (page: number) => void;
+  onToggleViewMode: () => void;
+  onToggleSound: () => void;
+  onToggleTheme: () => void;
+  onToggleBookmark: () => void;
+  onOpenShare: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onResetZoom: () => void;
+  onToggleFullscreen: () => void;
+}
+
+/**
+ * Museum-grade vertical RIGHT rail (RTL start edge) for open 2-page spreads:
+ *  - Top: Octagonal brass crest with compact «يبقى الأثر» cover signature underneath
+ *  - Middle: Vertical editorial navigation tabs with shared layoutId spring indicator
+ *  - Bottom: Reader Google account avatar / sign-in trigger
+ */
+export function RightSpreadRail({
+  user,
+  authLoading,
+  bookmarkCount,
+  activeOverlay,
+  onOpenToc,
+  onOpenThumbnails,
+  onOpenBookmarks,
+  onOpenInfo,
+  onSignIn,
+  onSignOut,
+  onGoHome,
+}: RightSpreadRailProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [menuOpen]);
+
+  const navItems = [
+    { id: 'toc' as const, label: 'الفهرس', icon: BookOpen, onClick: onOpenToc },
+    { id: 'thumbnails' as const, label: 'الصفحات', icon: LayoutGrid, onClick: onOpenThumbnails },
+    {
+      id: 'bookmarks' as const,
+      label: 'الإشارات',
+      icon: Bookmark,
+      onClick: onOpenBookmarks,
+      count: bookmarkCount,
+    },
+    { id: 'info' as const, label: 'الكتاب', icon: Info, onClick: onOpenInfo },
+  ];
+
+  return (
+    <aside
+      aria-label="قائمة الكتاب الرئيسية"
+      className="pointer-events-auto relative z-40 flex h-full w-[76px] shrink-0 flex-col items-center justify-between border-l border-[var(--border-hairline)] bg-[var(--surface)] py-2.5 backdrop-blur-2xl sm:py-3.5"
+    >
+      {/* Subtle vertical brass edge light catch */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-12 left-0 w-[1px] bg-gradient-to-b from-transparent via-[var(--brass-top)]/45 to-transparent"
+      />
+
+      {/* Top: Stacked Brand Emblem + Small Title */}
+      <button
+        type="button"
+        onClick={onGoHome}
+        title="العودة إلى غلاف الكتاب"
+        aria-label="العودة إلى غلاف الكتاب"
+        className="flex w-full flex-col items-center justify-center rounded-xl px-1 py-1 transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] sm:py-1.5"
+      >
+        <BookLogo orientation="stacked" />
+      </button>
+
+      {/* Hairline divider */}
+      <div className="my-1.5 h-[1px] w-9 shrink-0 bg-[var(--border-hairline)] sm:my-2" />
+
+      {/* Middle: Vertical Page Navigation Icons */}
+      <nav
+        aria-label="أقسام القارئ"
+        className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-1 overflow-y-auto px-1.5 py-1 sm:gap-1.5"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeOverlay === item.id;
+          return (
+            <motion.button
+              key={item.id}
+              type="button"
+              whileTap={{ scale: 0.93 }}
+              onClick={item.onClick}
+              title={item.label}
+              aria-label={item.label}
+              className={cn(
+                'relative flex w-full flex-col items-center justify-center gap-1 rounded-xl px-1 py-2.5 text-[10px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)]',
+                isActive
+                  ? 'text-[var(--accent)]'
+                  : 'text-[var(--ink-muted)] hover:bg-[var(--accent-soft)]/50 hover:text-[var(--ink)]'
+              )}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId="rail-nav-active-pill"
+                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 -z-0 rounded-xl border border-[var(--accent)]/25 bg-[var(--accent-soft)]"
+                />
+              )}
+              <span className="relative z-10 flex items-center justify-center">
+                <Icon className="h-[19px] w-[19px]" strokeWidth={1.75} />
+                {item.count !== undefined && item.count > 0 && (
+                  <span className="font-mono-num absolute -top-1.5 -left-2 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[9px] font-bold text-white shadow-xs dark:text-[#161009]">
+                    {item.count}
+                  </span>
+                )}
+              </span>
+              <span className="relative z-10 leading-none">{item.label}</span>
+            </motion.button>
+          );
+        })}
+      </nav>
+
+      {/* Hairline divider */}
+      <div className="my-1.5 h-[1px] w-9 shrink-0 bg-[var(--border-hairline)] sm:my-2" />
+
+      {/* Bottom: Account / Google Sign-In */}
+      <div ref={menuRef} className="relative flex w-full flex-col items-center px-2 pt-0.5">
+        {authLoading ? (
+          <div className="h-10 w-10 animate-pulse rounded-full bg-[var(--accent-soft)]" />
+        ) : user ? (
+          <>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.93 }}
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-expanded={menuOpen}
+              aria-label="حساب القارئ"
+              title={user.displayName || 'حسابي'}
+              className="flex flex-col items-center gap-1 rounded-xl p-1 transition-colors hover:bg-[var(--accent-soft)]/50 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            >
+              {user.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'حساب القارئ'}
+                  referrerPolicy="no-referrer"
+                  className="h-9 w-9 rounded-full object-cover ring-1 ring-[var(--border-strong)]"
+                />
+              ) : (
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/30">
+                  <UserIcon className="h-4 w-4" />
+                </span>
+              )}
+              <span className="max-w-[58px] truncate text-[10px] font-medium text-[var(--ink-muted)]">
+                {user.displayName?.split(' ')[0] || 'حسابي'}
+              </span>
+            </motion.button>
+
+            <AnimatePresence>
+              {menuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, x: 8, scale: 0.96 }}
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  exit={{ opacity: 0, x: 6, scale: 0.96 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                  className="luxury-panel absolute right-[72px] bottom-0 z-50 w-56 origin-bottom-right overflow-hidden rounded-2xl p-2"
+                >
+                  <div className="border-b border-[var(--border-hairline)] px-3 py-2.5 text-right">
+                    <p className="truncate text-sm font-semibold text-[var(--ink)]">
+                      {user.displayName || 'قارئ'}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
+                      المزامنة السحابية مفعّلة
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onSignOut();
+                    }}
+                    className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    تسجيل الخروج
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </>
+        ) : (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.93 }}
+            onClick={onSignIn}
+            title="تسجيل الدخول بحساب Google لحفظ مكان القراءة"
+            aria-label="تسجيل الدخول"
+            className="flex w-full flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
+            <span className="btn-brass flex h-9 w-9 items-center justify-center rounded-xl">
+              <LogIn className="h-4 w-4" strokeWidth={2.1} />
+            </span>
+            <span>دخول</span>
+          </motion.button>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * Museum-grade vertical LEFT rail (RTL end edge) for open 2-page spreads:
+ *  - Top: Brushed-brass Fullscreen trigger
+ *  - Middle: Vertical curated utility stack (QR Share, Bookmark, Mobile Mode, Sound, Theme, Zoom)
+ *  - Bottom: Tactile page navigation cluster (Prev arrow, live page/jump indicator, Next arrow)
+ */
+export function LeftSpreadRail({
+  currentPage,
+  isSpread,
+  soundEnabled,
+  theme,
+  zoom,
+  isBookmarked,
+  saveStatusLabel,
+  onPrev,
+  onNext,
+  onJumpToPage,
+  onToggleViewMode,
+  onToggleSound,
+  onToggleTheme,
+  onToggleBookmark,
+  onOpenShare,
+  onZoomIn,
+  onZoomOut,
+  onResetZoom,
+  onToggleFullscreen,
+}: LeftSpreadRailProps) {
+  const [editingPage, setEditingPage] = useState(false);
+  const [pageInput, setPageInput] = useState('');
+
+  const activeChapter = getChapterForPage(currentPage);
+  const progressPercent = Math.round(((currentPage - 1) / Math.max(1, TOTAL_PAGES - 1)) * 100);
+
+  const spreadDisplay = (() => {
+    if (!isSpread || currentPage === 1 || currentPage === TOTAL_PAGES) {
+      return {
+        primary: String(currentPage),
+        total: String(TOTAL_PAGES),
+      };
+    }
+    const rightPdf = currentPage % 2 === 0 ? currentPage : currentPage - 1;
+    const leftPdf = rightPdf + 1;
+    if (rightPdf >= 6 && leftPdf <= 85) {
+      return {
+        primary: `${rightPdf - 5}–${leftPdf - 5}`,
+        total: '86',
+      };
+    }
+    return {
+      primary: `${rightPdf}–${leftPdf}`,
+      total: String(TOTAL_PAGES),
+    };
+  })();
+
+  const openPageEditor = () => {
+    setPageInput(String(currentPage));
+    setEditingPage(true);
+  };
+
+  const handlePageSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const num = parseInt(pageInput, 10);
+    if (Number.isFinite(num)) {
+      onJumpToPage(Math.max(1, Math.min(TOTAL_PAGES, num)));
+    }
+    setEditingPage(false);
+  };
+
+  const railBtn =
+    'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--ink-muted)] transition-colors duration-150 hover:bg-[var(--accent-soft)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]';
+
+  return (
+    <aside
+      aria-label="أدوات القراءة والتقليب"
+      className="pointer-events-auto relative z-40 flex h-full w-[76px] shrink-0 flex-col items-center justify-between border-r border-[var(--border-hairline)] bg-[var(--surface)] py-2.5 backdrop-blur-2xl sm:py-3.5"
+    >
+      {/* Subtle vertical brass edge light catch */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-12 right-0 w-[1px] bg-gradient-to-b from-transparent via-[var(--brass-top)]/45 to-transparent"
+      />
+
+      {/* Top: Brushed-Brass Fullscreen Button */}
+      <div className="flex shrink-0 flex-col items-center gap-1">
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          onClick={onToggleFullscreen}
+          aria-label="ملء الشاشة"
+          title="ملء الشاشة — الصفحات فقط (F)"
+          className="btn-brass flex h-10 w-10 items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+        >
+          <Maximize2 className="h-[18px] w-[18px]" strokeWidth={2.2} />
+        </motion.button>
+        <span className="text-[9.5px] font-semibold text-[var(--accent)]">ملء</span>
+      </div>
+
+      {/* Hairline divider */}
+      <div className="my-1.5 h-[1px] w-9 shrink-0 bg-[var(--border-hairline)] sm:my-2" />
+
+      {/* Middle: Vertically Organized Premium Utility Controls */}
+      <div className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-0.5 overflow-y-auto px-1 py-0.5 sm:gap-1 sm:py-1">
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          onClick={onOpenShare}
+          aria-label="مشاركة الكتاب ورمز QR"
+          title="مشاركة الرابط ورمز QR"
+          className={railBtn}
+        >
+          <QrCode className="h-[18px] w-[18px]" strokeWidth={1.85} />
+        </motion.button>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          onClick={onToggleBookmark}
+          aria-label={isBookmarked ? 'إزالة الإشارة المرجعية' : 'إضافة إشارة مرجعية'}
+          title={isBookmarked ? 'إزالة الإشارة (B)' : 'حفظ الصفحة (B)'}
+          className={cn(railBtn, isBookmarked && 'bg-[var(--accent-soft)] text-[var(--accent)]')}
+        >
+          <Bookmark
+            className={cn('h-[18px] w-[18px]', isBookmarked && 'fill-current')}
+            strokeWidth={1.85}
+          />
+        </motion.button>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          onClick={onToggleViewMode}
+          aria-label={
+            isSpread ? 'التبديل إلى وضع الصفحة المفردة' : 'التبديل إلى وضع الصفحتين المتقابلتين'
+          }
+          title={isSpread ? 'وضع الصفحة المفردة' : 'وضع الصفحتين المتقابلتين'}
+          className={railBtn}
+        >
+          {isSpread ? (
+            <Smartphone className="h-[18px] w-[18px]" strokeWidth={1.85} />
+          ) : (
+            <BookOpen className="h-[18px] w-[18px]" strokeWidth={1.85} />
+          )}
+        </motion.button>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          onClick={onToggleSound}
+          aria-label={soundEnabled ? 'كتم الصوت' : 'تفعيل الصوت'}
+          title={soundEnabled ? 'كتم صوت الورق (M)' : 'تفعيل صوت الورق (M)'}
+          className={cn(railBtn, soundEnabled ? 'text-[var(--ink)]' : 'opacity-45')}
+        >
+          {soundEnabled ? (
+            <Volume2 className="h-[18px] w-[18px]" strokeWidth={1.85} />
+          ) : (
+            <VolumeX className="h-[18px] w-[18px]" strokeWidth={1.85} />
+          )}
+        </motion.button>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          onClick={onToggleTheme}
+          aria-label={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
+          title={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
+          className={railBtn}
+        >
+          {theme === 'light' ? (
+            <Moon className="h-[18px] w-[18px]" strokeWidth={1.85} />
+          ) : (
+            <Sun className="h-[18px] w-[18px]" strokeWidth={1.85} />
+          )}
+        </motion.button>
+
+        <div className="my-1.5 h-[1px] w-7 bg-[var(--border-hairline)]" />
+
+        {/* Vertical Compact Zoom Group */}
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.9 }}
+          onClick={onZoomIn}
+          disabled={zoom >= 2.5}
+          aria-label="تكبير"
+          title="تكبير (+)"
+          className={cn(railBtn, 'h-8 w-8 disabled:opacity-30')}
+        >
+          <ZoomIn className="h-4 w-4" strokeWidth={1.85} />
+        </motion.button>
+
+        <button
+          type="button"
+          onClick={onResetZoom}
+          title="إعادة ضبط التكبير"
+          className="font-mono-num flex h-6 items-center justify-center rounded-md px-1.5 text-[10px] font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--ink)]"
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.9 }}
+          onClick={onZoomOut}
+          disabled={zoom <= 1}
+          aria-label="تصغير"
+          title="تصغير (-)"
+          className={cn(railBtn, 'h-8 w-8 disabled:opacity-30')}
+        >
+          <ZoomOut className="h-4 w-4" strokeWidth={1.85} />
+        </motion.button>
+      </div>
+
+      {/* Hairline divider */}
+      <div className="my-1.5 h-[1px] w-9 shrink-0 bg-[var(--border-hairline)] sm:my-2" />
+
+      {/* Bottom: Luxury Sculpted Navigation Arrows & Live Page Jump */}
+      <div
+        className="flex w-full flex-col items-center gap-1.5 px-2"
+        title={saveStatusLabel || activeChapter.title}
+      >
+        <div className="flex w-full items-center justify-center gap-1">
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9 }}
+            onClick={onPrev}
+            disabled={currentPage <= 1}
+            aria-label="الصفحة السابقة"
+            title="السابقة (→)"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] shadow-2xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30"
+          >
+            <ChevronRight className="h-4 w-4" strokeWidth={2.2} />
+          </motion.button>
+
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9 }}
+            onClick={onNext}
+            disabled={currentPage >= TOTAL_PAGES}
+            aria-label="الصفحة التالية"
+            title="التالية (←)"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] shadow-2xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30"
+          >
+            <ChevronLeft className="h-4 w-4" strokeWidth={2.2} />
+          </motion.button>
+        </div>
+
+        {editingPage ? (
+          <form onSubmit={handlePageSubmit} className="w-full">
+            <input
+              id="rail-jump-page-number"
+              name="railJumpPageNumber"
+              type="number"
+              min={1}
+              max={TOTAL_PAGES}
+              autoFocus
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              onBlur={() => setEditingPage(false)}
+              aria-label="أدخل رقم الصفحة"
+              className="font-mono-num h-7 w-full rounded-lg border border-[var(--accent)] bg-[var(--surface-elevated)] px-1 text-center text-[11px] font-semibold text-[var(--ink)] focus:outline-none"
+            />
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={openPageEditor}
+            title="اضغط لإدخال رقم الصفحة"
+            className="flex w-full flex-col items-center rounded-lg py-1 transition-colors hover:bg-[var(--accent-soft)]"
+          >
+            <span className="font-mono-num text-[11px] font-bold leading-tight text-[var(--ink)]">
+              {spreadDisplay.primary}
+            </span>
+            <span className="font-mono-num text-[9.5px] leading-tight text-[var(--ink-muted)]">
+              من {spreadDisplay.total} · {progressPercent}%
+            </span>
+          </button>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * Whisper-thin 2px brushed-brass reading progress hairline pinned along the top
+ * edge of the spread viewport (right-to-left Arabic reading flow).
+ */
+export function SpreadTopProgressHairline({ currentPage }: { currentPage: number }) {
+  const progressPercent = ((currentPage - 1) / Math.max(1, TOTAL_PAGES - 1)) * 100;
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-x-0 top-0 z-50 h-[2.5px] bg-[var(--border-hairline)]/40"
+    >
+      <div
+        className="h-full transition-all duration-300 ease-out"
+        style={{
+          width: `${progressPercent}%`,
+          marginRight: 0,
+          marginLeft: 'auto',
+          background: 'linear-gradient(to left, var(--brass-bottom), var(--brass-top))',
+        }}
+      />
+    </div>
+  );
+}

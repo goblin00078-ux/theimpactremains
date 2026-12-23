@@ -1,0 +1,673 @@
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { Toaster, toast as sonnerToast } from 'sonner';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { Minimize2 } from 'lucide-react';
+import {
+  auth,
+  signInWithGoogle,
+  signOutReader,
+  ensureAndLoadReaderProfile,
+  saveCloudProgress,
+  saveCloudPreferences,
+  loadCloudBookmarks,
+  upsertCloudBookmark,
+  deleteCloudBookmark,
+} from './lib/firebase';
+import {
+  loadLocalPage,
+  saveLocalPage,
+  loadLocalPrefs,
+  saveLocalPrefs,
+  loadLocalBookmarks,
+  saveLocalBookmarks,
+} from './lib/localStore';
+import { pageFlipAudio } from './lib/pageFlipAudio';
+import { TOTAL_PAGES, getChapterForPage, getPrintedPageLabel } from './data/bookData';
+import type { BookmarkItem, ReaderPreferences } from './types';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { TopBar } from './components/TopBar';
+import { BottomControlBar } from './components/BottomControlBar';
+import {
+  RightSpreadRail,
+  LeftSpreadRail,
+  SpreadTopProgressHairline,
+} from './components/SpreadSideRails';
+import { FlipBook } from './components/FlipBook';
+import { TableOfContentsDrawer } from './components/TableOfContentsDrawer';
+import { BookmarksDrawer } from './components/BookmarksDrawer';
+import { ThumbnailsModal } from './components/ThumbnailsModal';
+import { BookInfoModal } from './components/BookInfoModal';
+import { ShareQrModal } from './components/ShareQrModal';
+
+function useViewportLayout(): { canSpread: boolean; isLandscape: boolean } {
+  const measure = () => {
+    if (typeof window === 'undefined') return { canSpread: true, isLandscape: true };
+    const landscape = window.innerWidth > window.innerHeight;
+    return {
+      canSpread: landscape && window.innerWidth >= 680,
+      isLandscape: landscape && window.innerWidth >= 540,
+    };
+  };
+
+  const [layout, setLayout] = useState(measure);
+
+  useEffect(() => {
+    const check = () => setLayout(measure());
+    window.addEventListener('resize', check);
+    window.addEventListener('orientationchange', check);
+    return () => {
+      window.removeEventListener('resize', check);
+      window.removeEventListener('orientationchange', check);
+    };
+  }, []);
+
+  return layout;
+}
+
+function ReaderApp() {
+  const [currentPage, setCurrentPage] = useState<number>(() => loadLocalPage());
+  const [prefs, setPrefs] = useState<ReaderPreferences>(() => loadLocalPrefs());
+  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() => loadLocalBookmarks());
+  const [zoom, setZoom] = useState<number>(1);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [fsChromeVisible, setFsChromeVisible] = useState<boolean>(false);
+
+  // Overlays
+  const [tocOpen, setTocOpen] = useState(false);
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  // Auth & Cloud Sync
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [cloudReady, setCloudReady] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<string | null>(null);
+
+  const fsHideTimerRef = useRef<number | null>(null);
+  const saveDebounceRef = useRef<number | null>(null);
+  const lastSavedCloudPageRef = useRef<number>(currentPage);
+  const rootContainerRef = useRef<HTMLDivElement>(null);
+
+  const { canSpread, isLandscape } = useViewportLayout();
+  const isSpread = useMemo(() => {
+    if (prefs.viewMode === 'spread') return true;
+    if (prefs.viewMode === 'single') return false;
+    return canSpread;
+  }, [prefs.viewMode, canSpread]);
+
+  const useSideRails = !isFullscreen && (isSpread || isLandscape);
+
+  const activeOverlay = tocOpen
+    ? 'toc'
+    : thumbnailsOpen
+    ? 'thumbnails'
+    : bookmarksOpen
+    ? 'bookmarks'
+    : infoOpen
+    ? 'info'
+    : 'none';
+
+  const showToast = useCallback((message: string, durationMs = 2600) => {
+    sonnerToast(message, {
+      duration: durationMs,
+      className: 'luxury-toast',
+    });
+  }, []);
+
+  // Apply Tailwind dark mode class on <html>
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', prefs.theme === 'dark');
+  }, [prefs.theme]);
+
+  // Show gentle resume notice once on initial load if returning to a saved page > 1
+  useEffect(() => {
+    const initial = loadLocalPage();
+    if (initial > 1) {
+      showToast(`تم استكمال القراءة من صفحة ${initial}`, 3000);
+    }
+  }, [showToast]);
+
+  // Listen for browser fullscreen state + fallback pseudo-fullscreen toggle
+  useEffect(() => {
+    const onFsChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (!active) {
+        setFsChromeVisible(false);
+        if (fsHideTimerRef.current !== null) {
+          window.clearTimeout(fsHideTimerRef.current);
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Auto-hide fullscreen exit pill after 2.2s idle so pages stay completely pure
+  const wakeFullscreenChrome = useCallback(() => {
+    if (!isFullscreen) return;
+    setFsChromeVisible(true);
+    if (fsHideTimerRef.current !== null) {
+      window.clearTimeout(fsHideTimerRef.current);
+    }
+    fsHideTimerRef.current = window.setTimeout(() => {
+      setFsChromeVisible(false);
+    }, 2200);
+  }, [isFullscreen]);
+
+  // Firebase Auth listener & initial cloud hydration
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthLoading(false);
+      if (!nextUser) {
+        setCloudReady(false);
+        return;
+      }
+      try {
+        const localPage = loadLocalPage();
+        const localPrefs = loadLocalPrefs();
+        const profile = await ensureAndLoadReaderProfile(nextUser, localPage, localPrefs);
+        const cloudMarks = await loadCloudBookmarks(nextUser);
+
+        lastSavedCloudPageRef.current = profile.currentPage;
+        setCurrentPage(profile.currentPage);
+        saveLocalPage(profile.currentPage);
+        setPrefs(profile.prefs);
+        saveLocalPrefs(profile.prefs);
+        setBookmarks(cloudMarks);
+        saveLocalBookmarks(cloudMarks);
+        setCloudReady(true);
+
+        if (profile.currentPage > 1) {
+          showToast(`تمت مزامنة موقع قراءتك (صفحة ${profile.currentPage})`);
+        } else {
+          showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
+        }
+      } catch {
+        setCloudReady(false);
+        showToast('تعذرت مزامنة البيانات السحابية مؤقتاً');
+      }
+    });
+    return () => unsub();
+  }, [showToast]);
+
+  // Persist current page locally + debounced Firestore write (>= 1.2s)
+  useEffect(() => {
+    saveLocalPage(currentPage);
+
+    if (!user || !cloudReady) return;
+    if (currentPage === lastSavedCloudPageRef.current) return;
+
+    setSaveStatus('جارٍ الحفظ...');
+    if (saveDebounceRef.current !== null) {
+      window.clearTimeout(saveDebounceRef.current);
+    }
+    saveDebounceRef.current = window.setTimeout(async () => {
+      try {
+        await saveCloudProgress(user, currentPage);
+        lastSavedCloudPageRef.current = currentPage;
+        setSaveStatus('تم حفظ مكان القراءة');
+        window.setTimeout(() => setSaveStatus(null), 1800);
+      } catch {
+        setSaveStatus(null);
+      }
+    }, 1200);
+
+    return () => {
+      if (saveDebounceRef.current !== null) {
+        window.clearTimeout(saveDebounceRef.current);
+      }
+    };
+  }, [currentPage, user, cloudReady]);
+
+  const updatePrefs = useCallback(
+    (patch: Partial<ReaderPreferences>) => {
+      setPrefs((prev) => {
+        const next = { ...prev, ...patch };
+        saveLocalPrefs(next);
+        if (user && cloudReady) {
+          void saveCloudPreferences(user, next).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [user, cloudReady]
+  );
+
+  const handleFlipSound = useCallback(
+    (direction: 'next' | 'prev', heavy = false) => {
+      if (prefs.soundEnabled) {
+        pageFlipAudio.playFlip(direction, heavy);
+      }
+    },
+    [prefs.soundEnabled]
+  );
+
+  const requestFlip = useCallback((direction: 'next' | 'prev') => {
+    window.dispatchEvent(new CustomEvent('book:flip', { detail: { direction } }));
+  }, []);
+
+  const handleJumpToPage = useCallback(
+    (page: number) => {
+      const clamped = Math.max(1, Math.min(TOTAL_PAGES, Math.round(page)));
+      if (clamped === currentPage) return;
+      handleFlipSound(
+        clamped > currentPage ? 'next' : 'prev',
+        clamped === 1 || clamped === TOTAL_PAGES
+      );
+      setZoom(1);
+      setCurrentPage(clamped);
+    },
+    [currentPage, handleFlipSound]
+  );
+
+  const handleToggleFullscreen = useCallback(async () => {
+    try {
+      if (!isFullscreen) {
+        // Close any open overlays immediately so only pages remain
+        setTocOpen(false);
+        setBookmarksOpen(false);
+        setThumbnailsOpen(false);
+        setInfoOpen(false);
+        setShareOpen(false);
+        sonnerToast.dismiss();
+        setFsChromeVisible(false);
+
+        if (rootContainerRef.current?.requestFullscreen) {
+          await rootContainerRef.current.requestFullscreen();
+        } else {
+          setIsFullscreen(true);
+        }
+      } else {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        } else {
+          setIsFullscreen(false);
+        }
+      }
+    } catch {
+      // Fallback pure-canvas fullscreen if iframe/browser blocks Fullscreen API
+      setIsFullscreen((v) => !v);
+      setFsChromeVisible(false);
+    }
+  }, [isFullscreen]);
+
+  const bookmarkedPages = useMemo(
+    () => new Set(bookmarks.map((b) => b.pageNumber)),
+    [bookmarks]
+  );
+
+  const isCurrentBookmarked = bookmarkedPages.has(currentPage);
+
+  const handleSaveBookmark = useCallback(
+    async (pageNumber: number, label: string, note: string) => {
+      const existing = bookmarks.find((b) => b.pageNumber === pageNumber);
+      const optimistic: BookmarkItem = {
+        id: `page-${String(pageNumber).padStart(2, '0')}`,
+        pageNumber,
+        label: label.trim() || getChapterForPage(pageNumber).title,
+        note: note.trim(),
+        updatedAtMs: Date.now(),
+      };
+
+      const nextList = existing
+        ? bookmarks.map((b) => (b.pageNumber === pageNumber ? optimistic : b))
+        : [...bookmarks, optimistic].sort((a, b) => a.pageNumber - b.pageNumber);
+
+      setBookmarks(nextList);
+      saveLocalBookmarks(nextList);
+      showToast(existing ? 'تم تحديث الإشارة المرجعية' : `تم حفظ إشارة على صفحة ${pageNumber}`);
+
+      if (user && cloudReady) {
+        try {
+          const saved = await upsertCloudBookmark(
+            user,
+            pageNumber,
+            optimistic.label,
+            optimistic.note,
+            Boolean(existing)
+          );
+          setBookmarks((prev) => {
+            const synced = prev.map((b) => (b.pageNumber === saved.pageNumber ? saved : b));
+            saveLocalBookmarks(synced);
+            return synced;
+          });
+        } catch {
+          showToast('تم الحفظ محلياً فقط، تعذرت المزامنة السحابية');
+        }
+      }
+    },
+    [bookmarks, user, cloudReady, showToast]
+  );
+
+  const handleDeleteBookmark = useCallback(
+    async (pageNumber: number) => {
+      const nextList = bookmarks.filter((b) => b.pageNumber !== pageNumber);
+      setBookmarks(nextList);
+      saveLocalBookmarks(nextList);
+      showToast('تمت إزالة الإشارة المرجعية');
+
+      if (user && cloudReady) {
+        try {
+          await deleteCloudBookmark(user, pageNumber);
+        } catch {
+          showToast('تعذر حذف الإشارة من السحابة');
+        }
+      }
+    },
+    [bookmarks, user, cloudReady, showToast]
+  );
+
+  const handleQuickToggleBookmark = useCallback(() => {
+    if (isCurrentBookmarked) {
+      void handleDeleteBookmark(currentPage);
+    } else {
+      const label = getChapterForPage(currentPage).title || getPrintedPageLabel(currentPage);
+      void handleSaveBookmark(currentPage, label, '');
+    }
+  }, [isCurrentBookmarked, currentPage, handleDeleteBookmark, handleSaveBookmark]);
+
+  const handleSignIn = useCallback(async () => {
+    try {
+      await signInWithGoogle();
+    } catch {
+      showToast('تعذر إتمام تسجيل الدخول بحساب Google');
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await signOutReader();
+      showToast('تم تسجيل الخروج. يبقى تقدمك محفوظاً محلياً.');
+    } catch {
+      showToast('تعذر تسجيل الخروج');
+    }
+  }, [showToast]);
+
+  const handleToggleViewMode = useCallback(() => {
+    const nextMode = isSpread ? 'single' : 'spread';
+    updatePrefs({ viewMode: nextMode });
+    setZoom(1);
+    showToast(nextMode === 'spread' ? 'وضع الصفحتين المتقابلتين' : 'وضع الجوال (صفحة مفردة)');
+  }, [isSpread, updatePrefs, showToast]);
+
+  const handleToggleSound = useCallback(() => {
+    const next = !prefs.soundEnabled;
+    updatePrefs({ soundEnabled: next });
+    if (next) {
+      pageFlipAudio.playFlip('next', false);
+    }
+    showToast(next ? 'تم تفعيل صوت تقليب الورق' : 'تم كتم صوت تقليب الورق');
+  }, [prefs.soundEnabled, updatePrefs, showToast]);
+
+  const handleToggleTheme = useCallback(() => {
+    const next = prefs.theme === 'light' ? 'dark' : 'light';
+    updatePrefs({ theme: next });
+  }, [prefs.theme, updatePrefs]);
+
+  // Global keyboard shortcuts (RTL-native arrows)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        if (shareOpen || tocOpen || bookmarksOpen || thumbnailsOpen || infoOpen) {
+          setShareOpen(false);
+          setTocOpen(false);
+          setBookmarksOpen(false);
+          setThumbnailsOpen(false);
+          setInfoOpen(false);
+        } else if (isFullscreen && !document.fullscreenElement) {
+          setIsFullscreen(false);
+        }
+        return;
+      }
+
+      if (isTyping) return;
+      if (shareOpen || tocOpen || bookmarksOpen || thumbnailsOpen || infoOpen) return;
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        requestFlip('next');
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        requestFlip('prev');
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        handleJumpToPage(1);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        handleJumpToPage(TOTAL_PAGES);
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        void handleToggleFullscreen();
+      } else if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        handleToggleSound();
+      } else if (e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        handleQuickToggleBookmark();
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100));
+      } else if (e.key === '-') {
+        e.preventDefault();
+        setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    tocOpen,
+    bookmarksOpen,
+    thumbnailsOpen,
+    infoOpen,
+    shareOpen,
+    isFullscreen,
+    requestFlip,
+    handleJumpToPage,
+    handleToggleFullscreen,
+    handleToggleSound,
+    handleQuickToggleBookmark,
+  ]);
+
+  return (
+    <MotionConfig reducedMotion="user">
+    <div
+      ref={rootContainerRef}
+      dir="rtl"
+      onMouseMove={isFullscreen ? wakeFullscreenChrome : undefined}
+      onTouchStart={isFullscreen ? wakeFullscreenChrome : undefined}
+      className={`fixed inset-0 flex h-full w-full overflow-hidden bg-[var(--canvas)] text-[var(--ink)] ${
+        useSideRails ? 'flex-row' : 'flex-col'
+      }`}
+    >
+      {/* Whisper-thin top progress hairline for spread mode */}
+      {useSideRails && <SpreadTopProgressHairline currentPage={currentPage} />}
+
+      {/* Right vertical rail in spread mode (RTL start edge) OR TopBar in single/mobile mode */}
+      {useSideRails ? (
+        <RightSpreadRail
+          user={user}
+          authLoading={authLoading}
+          bookmarkCount={bookmarks.length}
+          activeOverlay={activeOverlay}
+          onOpenToc={() => setTocOpen(true)}
+          onOpenThumbnails={() => setThumbnailsOpen(true)}
+          onOpenBookmarks={() => setBookmarksOpen(true)}
+          onOpenInfo={() => setInfoOpen(true)}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          onGoHome={() => handleJumpToPage(1)}
+        />
+      ) : (
+        !isFullscreen && (
+          <TopBar
+            user={user}
+            authLoading={authLoading}
+            bookmarkCount={bookmarks.length}
+            activeOverlay={activeOverlay}
+            onOpenToc={() => setTocOpen(true)}
+            onOpenThumbnails={() => setThumbnailsOpen(true)}
+            onOpenBookmarks={() => setBookmarksOpen(true)}
+            onOpenInfo={() => setInfoOpen(true)}
+            onOpenShare={() => setShareOpen(true)}
+            isSpread={isSpread}
+            onToggleViewMode={handleToggleViewMode}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onGoHome={() => handleJumpToPage(1)}
+          />
+        )
+      )}
+
+      <main className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <FlipBook
+          currentPage={currentPage}
+          isSpread={isSpread}
+          isFullscreen={isFullscreen}
+          showChrome={fsChromeVisible}
+          zoom={zoom}
+          bookmarkedPages={bookmarkedPages}
+          hideSideArrows={useSideRails}
+          onPageChange={setCurrentPage}
+          onFlipSound={handleFlipSound}
+          onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}
+          onZoomChange={setZoom}
+        />
+
+        {/* Ultra-minimal floating Exit Fullscreen button (appears ONLY on hover/tap in fullscreen!) */}
+        <AnimatePresence>
+          {isFullscreen && fsChromeVisible && (
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, y: -10, scale: 0.96 }}
+              animate={{ opacity: 0.96, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+              onClick={handleToggleFullscreen}
+              aria-label="إنهاء وضع ملء الشاشة"
+              title="إنهاء ملء الشاشة (Esc أو F)"
+              className="glass-dock fixed top-4 left-4 z-50 flex h-10 items-center gap-2 rounded-full px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            >
+              <Minimize2 className="h-3.5 w-3.5" strokeWidth={2.2} />
+              إنهاء ملء الشاشة
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        {/* Quiet luxury Sonner toast host (hidden completely in pure fullscreen mode) */}
+        {!isFullscreen && (
+          <Toaster
+            position="bottom-center"
+            dir="rtl"
+            offset={useSideRails ? '22px' : '98px'}
+            toastOptions={{
+              className: 'luxury-toast',
+            }}
+          />
+        )}
+      </main>
+
+      {/* Left vertical rail in spread mode (RTL end edge) OR BottomControlBar in single/mobile mode */}
+      {useSideRails ? (
+        <LeftSpreadRail
+          currentPage={currentPage}
+          isSpread={isSpread}
+          soundEnabled={prefs.soundEnabled}
+          theme={prefs.theme}
+          zoom={zoom}
+          isBookmarked={isCurrentBookmarked}
+          saveStatusLabel={saveStatus}
+          onPrev={() => requestFlip('prev')}
+          onNext={() => requestFlip('next')}
+          onJumpToPage={handleJumpToPage}
+          onToggleViewMode={handleToggleViewMode}
+          onToggleSound={handleToggleSound}
+          onToggleTheme={handleToggleTheme}
+          onToggleBookmark={handleQuickToggleBookmark}
+          onOpenShare={() => setShareOpen(true)}
+          onZoomIn={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
+          onZoomOut={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100))}
+          onResetZoom={() => setZoom(1)}
+          onToggleFullscreen={handleToggleFullscreen}
+        />
+      ) : (
+        !isFullscreen && (
+          <BottomControlBar
+            currentPage={currentPage}
+            isSpread={isSpread}
+            soundEnabled={prefs.soundEnabled}
+            theme={prefs.theme}
+            zoom={zoom}
+            isBookmarked={isCurrentBookmarked}
+            saveStatusLabel={saveStatus}
+            onPrev={() => requestFlip('prev')}
+            onNext={() => requestFlip('next')}
+            onJumpToPage={handleJumpToPage}
+            onToggleViewMode={handleToggleViewMode}
+            onToggleSound={handleToggleSound}
+            onToggleTheme={handleToggleTheme}
+            onToggleBookmark={handleQuickToggleBookmark}
+            onOpenShare={() => setShareOpen(true)}
+            onZoomIn={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
+            onZoomOut={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100))}
+            onResetZoom={() => setZoom(1)}
+            onToggleFullscreen={handleToggleFullscreen}
+          />
+        )
+      )}
+
+      <TableOfContentsDrawer
+        open={tocOpen}
+        currentPage={currentPage}
+        onClose={() => setTocOpen(false)}
+        onSelectPage={handleJumpToPage}
+      />
+
+      <BookmarksDrawer
+        open={bookmarksOpen}
+        currentPage={currentPage}
+        bookmarks={bookmarks}
+        isSignedIn={Boolean(user && cloudReady)}
+        onClose={() => setBookmarksOpen(false)}
+        onSelectPage={handleJumpToPage}
+        onSaveBookmark={handleSaveBookmark}
+        onDeleteBookmark={handleDeleteBookmark}
+        onSignIn={handleSignIn}
+      />
+
+      <ThumbnailsModal
+        open={thumbnailsOpen}
+        currentPage={currentPage}
+        bookmarkedPages={bookmarkedPages}
+        onClose={() => setThumbnailsOpen(false)}
+        onSelectPage={handleJumpToPage}
+      />
+
+      <BookInfoModal
+        open={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        onOpenShare={() => setShareOpen(true)}
+      />
+
+      <ShareQrModal open={shareOpen} onClose={() => setShareOpen(false)} />
+    </div>
+    </MotionConfig>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <ReaderApp />
+    </ErrorBoundary>
+  );
+}
