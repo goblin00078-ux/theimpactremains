@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { BOOK_METADATA } from '../data/bookData';
+import { assetUrl } from '../lib/assetUrl';
 import { cn } from '../lib/cn';
 
 interface BookLogoProps {
@@ -77,7 +78,7 @@ export function BookLogo({ orientation = 'horizontal' }: BookLogoProps) {
 
       {/* Authentic cover calligraphy — razor-sharp transparent wordmark */}
       <img
-        src="/book-title-dark.png"
+        src={assetUrl('/book-title-dark.png')}
         alt={BOOK_METADATA.title}
         referrerPolicy="no-referrer"
         draggable={false}
@@ -87,7 +88,7 @@ export function BookLogo({ orientation = 'horizontal' }: BookLogoProps) {
         )}
       />
       <img
-        src="/book-title-light.png"
+        src={assetUrl('/book-title-light.png')}
         alt={BOOK_METADATA.title}
         referrerPolicy="no-referrer"
         draggable={false}
