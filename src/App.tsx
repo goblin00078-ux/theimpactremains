@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Minimize2, Maximize2 } from 'lucide-react';
+import { Minimize2 } from 'lucide-react';
 import {
   auth,
   signInWithGoogle,
@@ -79,6 +79,7 @@ function ReaderApp() {
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() => loadLocalBookmarks());
   const [zoom, setZoom] = useState<number>(1);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [fsWithRails, setFsWithRails] = useState<boolean>(false);
   const [fsChromeVisible, setFsChromeVisible] = useState<boolean>(false);
   const [chromeHidden, setChromeHidden] = useState<boolean>(false);
   const [pageAnnouncement, setPageAnnouncement] = useState<string>('');
@@ -116,15 +117,8 @@ function ReaderApp() {
     (window.matchMedia('(display-mode: standalone)').matches ||
       window.matchMedia('(display-mode: fullscreen)').matches);
 
-  const useSideRails = !isFullscreen && isLandscape;
+  const useSideRails = isLandscape && (!isFullscreen || fsWithRails);
   const anyOverlayOpen = tocOpen || bookmarksOpen || thumbnailsOpen || infoOpen || shareOpen;
-  const showLandscapeFsPrompt =
-    isLandscape &&
-    isCompactHeight &&
-    !isFullscreen &&
-    !chromeHidden &&
-    !isStandalonePwa &&
-    !anyOverlayOpen;
 
   // Reset hidden chrome whenever entering fullscreen or opening a drawer
   useEffect(() => {
@@ -179,10 +173,12 @@ function ReaderApp() {
 
   // Listen for browser fullscreen state + fallback pseudo-fullscreen toggle
   useEffect(() => {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
     const onFsChange = () => {
-      const active = Boolean(document.fullscreenElement);
+      const active = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
       setIsFullscreen(active);
       if (!active) {
+        setFsWithRails(false);
         setFsChromeVisible(false);
         if (fsHideTimerRef.current !== null) {
           window.clearTimeout(fsHideTimerRef.current);
@@ -190,7 +186,11 @@ function ReaderApp() {
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
   }, []);
 
   // Auto-hide fullscreen exit pill after 2.2s idle so pages stay completely pure
@@ -321,6 +321,29 @@ function ReaderApp() {
     [currentPage, handleFlipSound]
   );
 
+  const handleEnterFullscreenWithRails = useCallback(() => {
+    const el = rootContainerRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    if (isFullscreen) return;
+    setFsWithRails(true);
+    setChromeHidden(false);
+    setFsChromeVisible(false);
+    try {
+      if (el?.requestFullscreen) {
+        void Promise.resolve(el.requestFullscreen({ navigationUI: 'hide' })).catch(() => {
+          setIsFullscreen(true);
+        });
+      } else if (el?.webkitRequestFullscreen) {
+        void Promise.resolve(el.webkitRequestFullscreen()).catch(() => {
+          setIsFullscreen(true);
+        });
+      }
+    } catch {
+      // Browser blocked fullscreen request; keep normal reading view with rails
+    }
+  }, [isFullscreen]);
+
   const handleToggleFullscreen = useCallback(async () => {
     const el = rootContainerRef.current as
       | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
@@ -338,6 +361,7 @@ function ReaderApp() {
         setInfoOpen(false);
         setShareOpen(false);
         sonnerToast.dismiss();
+        setFsWithRails(false);
         setFsChromeVisible(false);
 
         if (el?.requestFullscreen) {
@@ -348,6 +372,7 @@ function ReaderApp() {
           setIsFullscreen(true);
         }
       } else {
+        setFsWithRails(false);
         if (document.fullscreenElement) {
           await document.exitFullscreen();
         } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
@@ -358,6 +383,7 @@ function ReaderApp() {
       }
     } catch {
       // Fallback pure-canvas fullscreen if iframe/browser blocks Fullscreen API (e.g. iPhone Safari)
+      setFsWithRails(false);
       setIsFullscreen((v) => !v);
       setFsChromeVisible(false);
     }
@@ -664,32 +690,19 @@ function ReaderApp() {
           onFlipSound={handleFlipSound}
           onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}
           onZoomChange={setZoom}
-          onToggleChrome={!isFullscreen ? () => setChromeHidden((v) => !v) : undefined}
+          onToggleChrome={
+            !isFullscreen || fsWithRails ? () => setChromeHidden((v) => !v) : undefined
+          }
+          onEnterFullscreenWithRails={
+            isSpread && isLandscape && isCompactHeight && !isFullscreen && !isStandalonePwa
+              ? handleEnterFullscreenWithRails
+              : undefined
+          }
         />
 
-        {/* One-tap fullscreen pill on landscape mobile browsers to collapse address bar */}
+        {/* Ultra-minimal floating Exit Fullscreen button (appears ONLY on hover/tap in pure fullscreen without rails!) */}
         <AnimatePresence>
-          {showLandscapeFsPrompt && (
-            <motion.button
-              key="landscape-fs-prompt"
-              type="button"
-              initial={{ opacity: 0, y: -12, scale: 0.94 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-              onClick={handleToggleFullscreen}
-              aria-label="إخفاء شريط المتصفح والدخول لملء الشاشة"
-              className="btn-brass fixed top-2.5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-semibold shadow-lg"
-            >
-              <Maximize2 className="h-3.5 w-3.5" strokeWidth={2.2} />
-              <span>ملء الشاشة الكامل</span>
-            </motion.button>
-          )}
-        </AnimatePresence>
-
-        {/* Ultra-minimal floating Exit Fullscreen button (appears ONLY on hover/tap in fullscreen!) */}
-        <AnimatePresence>
-          {isFullscreen && fsChromeVisible && (
+          {isFullscreen && !fsWithRails && fsChromeVisible && (
             <motion.button
               type="button"
               initial={{ opacity: 0, y: -10, scale: 0.96 }}

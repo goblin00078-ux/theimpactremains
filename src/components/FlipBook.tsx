@@ -91,6 +91,7 @@ interface FlipBookProps {
   onToggleZoom: () => void;
   onZoomChange?: (zoom: number) => void;
   onToggleChrome?: () => void;
+  onEnterFullscreenWithRails?: () => void;
   hideSideArrows?: boolean;
 }
 
@@ -630,6 +631,7 @@ export function FlipBook({
   onToggleZoom,
   onZoomChange,
   onToggleChrome,
+  onEnterFullscreenWithRails,
   hideSideArrows = false,
 }: FlipBookProps) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -1329,7 +1331,11 @@ export function FlipBook({
           return;
         }
         lastCenterTapRef.current = now;
-        if (onToggleChrome) {
+        if (onEnterFullscreenWithRails) {
+          // MUST run synchronously inside user gesture so Chrome/Android hides the browser bar
+          dismissSwipeHint();
+          onEnterFullscreenWithRails();
+        } else if (onToggleChrome) {
           if (singleTapTimerRef.current !== null) {
             window.clearTimeout(singleTapTimerRef.current);
           }
@@ -1763,9 +1769,14 @@ export function FlipBook({
       ref={stageRef}
       dir="ltr"
       onClick={(e) => {
-        if (e.target === e.currentTarget && onToggleChrome) {
-          dismissSwipeHint();
-          onToggleChrome();
+        if (e.target === e.currentTarget) {
+          if (onEnterFullscreenWithRails) {
+            dismissSwipeHint();
+            onEnterFullscreenWithRails();
+          } else if (onToggleChrome) {
+            dismissSwipeHint();
+            onToggleChrome();
+          }
         }
       }}
       className="reading-stage relative flex h-full min-h-0 w-full flex-1 items-center justify-center overflow-hidden select-none"
