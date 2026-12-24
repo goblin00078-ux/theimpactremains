@@ -6,6 +6,7 @@
     --font-display: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
     --font-sans: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    --safe-x: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
 
     /* Museum Alabaster Gallery Palette (Zero Brown Cast) */
     --canvas: #f5f5f3;

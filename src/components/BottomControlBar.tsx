@@ -140,7 +140,7 @@ export function BottomControlBar({
     'flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-right text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--accent-soft)] active:scale-[0.98]';
 
   return (
-    <footer className="pointer-events-auto relative z-40 shrink-0 px-2.5 pt-0.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-4">
+    <footer className="pointer-events-auto relative z-40 shrink-0 px-[max(0.625rem,var(--safe-x))] pt-0.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-[max(1.5rem,var(--safe-x))] sm:pb-4">
       <div className="glass-dock relative mx-auto max-w-4xl rounded-2xl px-3 py-2 sm:px-5 sm:py-2.5">
         {/* Top Row: Ultra-clean RTL Brass Progress Scrubber */}
         <div className="flex items-center gap-2.5">

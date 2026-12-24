@@ -64,7 +64,7 @@ export function PWAInstallButton({
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
                 dir="rtl"
-                className="fixed inset-0 z-[80] flex items-center justify-center bg-black/62 p-4 backdrop-blur-md"
+                className="fixed inset-0 z-[80] flex items-center justify-center bg-black/62 px-[max(1rem,var(--safe-x))] py-4 backdrop-blur-md"
                 onClick={() => setIosGuideOpen(false)}
               >
                 <motion.div

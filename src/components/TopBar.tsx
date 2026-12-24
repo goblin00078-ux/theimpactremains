@@ -89,7 +89,7 @@ export function TopBar({
       <header className="pointer-events-auto relative z-40 shrink-0 border-b border-[var(--border-hairline)] bg-[var(--surface)] pt-[env(safe-area-inset-top)] backdrop-blur-2xl">
         <div className="brass-hairline-top pointer-events-none h-[1.5px] w-full" />
 
-        <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-2 px-3 sm:h-[60px] sm:gap-8 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-2 px-[max(0.75rem,var(--safe-x))] sm:h-[60px] sm:gap-8 sm:px-[max(1.5rem,var(--safe-x))] lg:px-[max(2rem,var(--safe-x))]">
           {/* Zone 1: Single responsive BookLogo instance (prevents duplicate SVG gradient IDs) */}
           <button
             type="button"

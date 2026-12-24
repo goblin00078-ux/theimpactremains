@@ -591,7 +591,7 @@ function ReaderApp() {
       onMouseMove={isFullscreen ? wakeFullscreenChrome : undefined}
       onTouchStart={isFullscreen ? wakeFullscreenChrome : undefined}
       className={`fixed inset-0 flex w-full overflow-hidden bg-[var(--canvas)] text-[var(--ink)] ${
-        useSideRails ? 'flex-row' : 'flex-col'
+        useSideRails ? 'flex-row px-[var(--safe-x)]' : 'flex-col'
       }`}
     >
       {/* Screen reader live announcement on page change */}

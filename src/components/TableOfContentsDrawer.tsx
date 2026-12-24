@@ -66,7 +66,7 @@ export function TableOfContentsDrawer({
             exit={{ x: '100%' }}
             transition={{ type: 'spring', stiffness: 360, damping: 36 }}
             onClick={(e) => e.stopPropagation()}
-            className="luxury-panel flex h-full w-[88vw] max-w-sm flex-col text-[var(--ink)]"
+            className="luxury-panel flex h-full w-[88vw] max-w-sm flex-col pr-[env(safe-area-inset-right)] text-[var(--ink)]"
           >
             <div className="brass-hairline-top h-[1.5px] w-full shrink-0" />
             <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-4">
