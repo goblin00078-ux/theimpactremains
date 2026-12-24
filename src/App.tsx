@@ -98,7 +98,7 @@ function ReaderApp() {
     return canSpread;
   }, [prefs.viewMode, canSpread]);
 
-  const useSideRails = !isFullscreen && (isSpread || isLandscape);
+  const useSideRails = !isFullscreen && isLandscape;
 
   const activeOverlay = tocOpen
     ? 'toc'

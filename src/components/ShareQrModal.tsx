@@ -290,11 +290,11 @@ function renderLuxuryQrPoster(
   // Footer scan invitation & requested description (zero raw URL text printed!)
   ctx.fillStyle = '#171614';
   ctx.font = '600 32px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText('امسح الرمز لتصفح الكتاب كاملاً', W / 2, 1206);
+  ctx.fillText('امسح الرمز لتصفح الكتاب كاملاً', W / 2, 1200);
 
   ctx.fillStyle = '#8a5f26';
-  ctx.font = '500 26px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText('كتاب يعكس مسيرة عقود في عالم الصحافة والإعلام', W / 2, 1266);
+  ctx.font = '600 35px "IBM Plex Sans Arabic", system-ui, sans-serif';
+  ctx.fillText('كتاب يعكس مسيرتنا في الصحافة والإعلام', W / 2, 1268);
 }
 
 export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
@@ -365,7 +365,7 @@ export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
     try {
       await navigator.share({
         title: `${BOOK_METADATA.title} — ${BOOK_METADATA.author}`,
-        text: 'كتاب يعكس مسيرة عقود في عالم الصحافة والإعلام',
+        text: 'كتاب يعكس مسيرتنا في الصحافة والإعلام',
         url: liveUrl,
       });
     } catch {

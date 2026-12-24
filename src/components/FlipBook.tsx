@@ -647,6 +647,7 @@ export function FlipBook({
 
   const pageDimensions = useMemo(() => {
     const isCompactHeight = stageSize.height < 520;
+    const isNarrowPortraitSpread = isSpread && !hideSideArrows && stageSize.width < 640;
     const padX = isFullscreen
       ? isSpread
         ? 24
@@ -656,7 +657,9 @@ export function FlipBook({
         ? 28
         : stageSize.width > 980
         ? 148
-        : 28
+        : isNarrowPortraitSpread
+        ? 8
+        : 24
       : 10;
     const padY = isFullscreen
       ? 12
@@ -670,7 +673,7 @@ export function FlipBook({
       ? 36
       : 14;
 
-    const frameW = isSpread ? 14 : 4;
+    const frameW = isSpread ? (isNarrowPortraitSpread ? 10 : 14) : 4;
     const availW = Math.max(100, stageSize.width - padX - frameW);
     const availH = Math.max(140, stageSize.height - padY);
 
