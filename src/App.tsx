@@ -107,12 +107,12 @@ function ReaderApp() {
   const useSideRails = !isFullscreen && isLandscape;
   const anyOverlayOpen = tocOpen || bookmarksOpen || thumbnailsOpen || infoOpen || shareOpen;
 
-  // Reset hidden mobile chrome whenever switching layout, entering fullscreen, or opening a drawer
+  // Reset hidden chrome whenever entering fullscreen or opening a drawer
   useEffect(() => {
-    if (useSideRails || isFullscreen || anyOverlayOpen) {
+    if (isFullscreen || anyOverlayOpen) {
       setChromeHidden(false);
     }
-  }, [useSideRails, isFullscreen, anyOverlayOpen]);
+  }, [isFullscreen, anyOverlayOpen]);
 
   // Announce page and chapter changes politely for screen readers
   useEffect(() => {
@@ -303,6 +303,13 @@ function ReaderApp() {
   );
 
   const handleToggleFullscreen = useCallback(async () => {
+    const el = rootContainerRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
     try {
       if (!isFullscreen) {
         // Close any open overlays immediately so only pages remain
@@ -314,20 +321,24 @@ function ReaderApp() {
         sonnerToast.dismiss();
         setFsChromeVisible(false);
 
-        if (rootContainerRef.current?.requestFullscreen) {
-          await rootContainerRef.current.requestFullscreen();
+        if (el?.requestFullscreen) {
+          await el.requestFullscreen({ navigationUI: 'hide' });
+        } else if (el?.webkitRequestFullscreen) {
+          await el.webkitRequestFullscreen();
         } else {
           setIsFullscreen(true);
         }
       } else {
         if (document.fullscreenElement) {
           await document.exitFullscreen();
+        } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
         } else {
           setIsFullscreen(false);
         }
       }
     } catch {
-      // Fallback pure-canvas fullscreen if iframe/browser blocks Fullscreen API
+      // Fallback pure-canvas fullscreen if iframe/browser blocks Fullscreen API (e.g. iPhone Safari)
       setIsFullscreen((v) => !v);
       setFsChromeVisible(false);
     }
@@ -534,7 +545,7 @@ function ReaderApp() {
       dir="rtl"
       onMouseMove={isFullscreen ? wakeFullscreenChrome : undefined}
       onTouchStart={isFullscreen ? wakeFullscreenChrome : undefined}
-      className={`fixed inset-0 flex h-full w-full overflow-hidden bg-[var(--canvas)] text-[var(--ink)] ${
+      className={`fixed inset-0 flex h-[100dvh] w-full overflow-hidden bg-[var(--canvas)] text-[var(--ink)] ${
         useSideRails ? 'flex-row' : 'flex-col'
       }`}
     >
@@ -547,23 +558,25 @@ function ReaderApp() {
       <OfflineIndicator />
 
       {/* Whisper-thin top progress hairline for spread mode */}
-      {useSideRails && <SpreadTopProgressHairline currentPage={currentPage} />}
+      {useSideRails && !chromeHidden && <SpreadTopProgressHairline currentPage={currentPage} />}
 
       {/* Right vertical rail in spread mode (RTL start edge) OR TopBar in single/mobile mode */}
       {useSideRails ? (
-        <RightSpreadRail
-          user={user}
-          authLoading={authLoading}
-          bookmarkCount={bookmarks.length}
-          activeOverlay={activeOverlay}
-          onOpenToc={() => setTocOpen(true)}
-          onOpenThumbnails={() => setThumbnailsOpen(true)}
-          onOpenBookmarks={() => setBookmarksOpen(true)}
-          onOpenInfo={() => setInfoOpen(true)}
-          onSignIn={handleSignIn}
-          onSignOut={handleSignOut}
-          onGoHome={() => handleJumpToPage(1)}
-        />
+        !chromeHidden && (
+          <RightSpreadRail
+            user={user}
+            authLoading={authLoading}
+            bookmarkCount={bookmarks.length}
+            activeOverlay={activeOverlay}
+            onOpenToc={() => setTocOpen(true)}
+            onOpenThumbnails={() => setThumbnailsOpen(true)}
+            onOpenBookmarks={() => setBookmarksOpen(true)}
+            onOpenInfo={() => setInfoOpen(true)}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onGoHome={() => handleJumpToPage(1)}
+          />
+        )
       ) : (
         <AnimatePresence initial={false}>
           {!isFullscreen && !chromeHidden && (
@@ -609,9 +622,7 @@ function ReaderApp() {
           onFlipSound={handleFlipSound}
           onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}
           onZoomChange={setZoom}
-          onToggleChrome={
-            !useSideRails && !isFullscreen ? () => setChromeHidden((v) => !v) : undefined
-          }
+          onToggleChrome={!isFullscreen ? () => setChromeHidden((v) => !v) : undefined}
         />
 
         {/* Ultra-minimal floating Exit Fullscreen button (appears ONLY on hover/tap in fullscreen!) */}
@@ -649,27 +660,29 @@ function ReaderApp() {
 
       {/* Left vertical rail in spread mode (RTL end edge) OR BottomControlBar in single/mobile mode */}
       {useSideRails ? (
-        <LeftSpreadRail
-          currentPage={currentPage}
-          isSpread={isSpread}
-          soundEnabled={prefs.soundEnabled}
-          theme={prefs.theme}
-          zoom={zoom}
-          isBookmarked={isCurrentBookmarked}
-          saveStatusLabel={saveStatus}
-          onPrev={() => requestFlip('prev')}
-          onNext={() => requestFlip('next')}
-          onJumpToPage={handleJumpToPage}
-          onToggleViewMode={handleToggleViewMode}
-          onToggleSound={handleToggleSound}
-          onToggleTheme={handleToggleTheme}
-          onToggleBookmark={handleQuickToggleBookmark}
-          onOpenShare={() => setShareOpen(true)}
-          onZoomIn={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
-          onZoomOut={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100))}
-          onResetZoom={() => setZoom(1)}
-          onToggleFullscreen={handleToggleFullscreen}
-        />
+        !chromeHidden && (
+          <LeftSpreadRail
+            currentPage={currentPage}
+            isSpread={isSpread}
+            soundEnabled={prefs.soundEnabled}
+            theme={prefs.theme}
+            zoom={zoom}
+            isBookmarked={isCurrentBookmarked}
+            saveStatusLabel={saveStatus}
+            onPrev={() => requestFlip('prev')}
+            onNext={() => requestFlip('next')}
+            onJumpToPage={handleJumpToPage}
+            onToggleViewMode={handleToggleViewMode}
+            onToggleSound={handleToggleSound}
+            onToggleTheme={handleToggleTheme}
+            onToggleBookmark={handleQuickToggleBookmark}
+            onOpenShare={() => setShareOpen(true)}
+            onZoomIn={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
+            onZoomOut={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100))}
+            onResetZoom={() => setZoom(1)}
+            onToggleFullscreen={handleToggleFullscreen}
+          />
+        )
       ) : (
         <AnimatePresence initial={false}>
           {!isFullscreen && !chromeHidden && (

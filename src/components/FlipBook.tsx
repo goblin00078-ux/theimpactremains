@@ -782,11 +782,15 @@ export function FlipBook({
     const isNarrowPortraitSpread = isSpread && !hideSideArrows && stageSize.width < 640;
     const padX = isFullscreen
       ? isSpread
-        ? 24
-        : 8
+        ? isCompactHeight
+          ? 8
+          : 20
+        : 6
       : isSpread
       ? hideSideArrows
-        ? 28
+        ? isCompactHeight
+          ? 10
+          : 24
         : stageSize.width > 980
         ? 148
         : isNarrowPortraitSpread
@@ -794,18 +798,20 @@ export function FlipBook({
         : 24
       : 10;
     const padY = isFullscreen
-      ? 12
+      ? isCompactHeight
+        ? 4
+        : 10
       : isCompactHeight
-      ? 8
+      ? 4
       : hideSideArrows
       ? stageSize.height > 640
-        ? 28
-        : 14
+        ? 24
+        : 10
       : stageSize.height > 640
       ? 36
       : 14;
 
-    const frameW = isSpread ? (isNarrowPortraitSpread ? 10 : 14) : 4;
+    const frameW = isSpread ? (isNarrowPortraitSpread || isCompactHeight ? 8 : 14) : 4;
     const availW = Math.max(100, stageSize.width - padX - frameW);
     const availH = Math.max(140, stageSize.height - padY);
 
