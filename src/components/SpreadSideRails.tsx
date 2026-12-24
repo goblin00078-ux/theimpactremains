@@ -22,7 +22,7 @@ import {
   ChevronLeft,
 } from 'lucide-react';
 import { BookLogo } from './BookLogo';
-import { TOTAL_PAGES, getChapterForPage } from '../data/bookData';
+import { BOOK_METADATA, TOTAL_PAGES, getChapterForPage } from '../data/bookData';
 import type { ThemeMode } from '../types';
 import { cn } from '../lib/cn';
 
@@ -309,7 +309,7 @@ export function LeftSpreadRail({
     if (rightPdf >= 6 && leftPdf <= 85) {
       return {
         primary: `${rightPdf - 5}–${leftPdf - 5}`,
-        total: '86',
+        total: String(BOOK_METADATA.printedPagesCount),
       };
     }
     return {

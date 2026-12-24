@@ -15,8 +15,10 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { BookLogo } from './BookLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 import { PDF_DOWNLOAD_URL } from '../data/bookData';
 import { cn } from '../lib/cn';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface TopBarProps {
   user: User | null;
@@ -54,6 +56,9 @@ export function TopBar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const mobileSheetRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap(mobileSheetRef, mobileMenuOpen);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -256,6 +261,7 @@ export function TopBar({
             onClick={() => setMobileMenuOpen(false)}
           >
             <motion.div
+              ref={mobileSheetRef}
               key="mobile-menu-sheet"
               role="dialog"
               aria-modal="true"
@@ -367,6 +373,10 @@ export function TopBar({
                   <QrCode className="h-4 w-4 text-[var(--accent)]" />
                   مشاركة الكتاب (QR / رابط)
                 </button>
+                <PWAInstallButton
+                  variant="menu-item"
+                  onActionComplete={() => setMobileMenuOpen(false)}
+                />
 
                 <div className="my-1.5 border-t border-[var(--border-hairline)]" />
 

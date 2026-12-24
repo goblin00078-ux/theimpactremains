@@ -16,7 +16,14 @@ import {
   QrCode,
   Plus,
 } from 'lucide-react';
-import { TOTAL_PAGES, getChapterForPage, getPrintedPageLabel } from '../data/bookData';
+import {
+  BOOK_METADATA,
+  PAGE_ASPECT_RATIO,
+  TOTAL_PAGES,
+  getChapterForPage,
+  getPageThumbUrl,
+  getPrintedPageLabel,
+} from '../data/bookData';
 import type { ThemeMode } from '../types';
 import { cn } from '../lib/cn';
 
@@ -66,7 +73,10 @@ export function BottomControlBar({
   const [editingPage, setEditingPage] = useState(false);
   const [pageInput, setPageInput] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
+  const [scrubPage, setScrubPage] = useState<number | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
+  const sliderRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -81,6 +91,12 @@ export function BottomControlBar({
 
   const activeChapter = getChapterForPage(currentPage);
   const progressPercent = Math.round(((currentPage - 1) / Math.max(1, TOTAL_PAGES - 1)) * 100);
+  const previewPage = scrubPage ?? currentPage;
+  const previewRatio = (previewPage - 1) / Math.max(1, TOTAL_PAGES - 1);
+  // Clamp horizontal center so the floating preview never clips past dock edges in RTL
+  const previewRightPercent = Math.max(12, Math.min(88, previewRatio * 100));
+  const previewChapter = getChapterForPage(previewPage);
+  const previewLabel = getPrintedPageLabel(previewPage);
 
   const spreadDisplay = (() => {
     if (!isSpread || currentPage === 1 || currentPage === TOTAL_PAGES) {
@@ -132,7 +148,51 @@ export function BottomControlBar({
             {progressPercent}%
           </span>
 
-          <div className="relative flex flex-1 items-center py-0.5">
+          <div
+            className="relative flex flex-1 items-center py-0.5"
+            onPointerLeave={() => {
+              if (!isScrubbing) setScrubPage(null);
+            }}
+          >
+            {/* Floating Kindle-style mini-thumbnail preview above the RTL scrubber */}
+            <AnimatePresence>
+              {scrubPage !== null && (
+                <motion.div
+                  key="scrub-preview"
+                  initial={{ opacity: 0, y: 6, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.95 }}
+                  transition={{ duration: 0.14 }}
+                  aria-hidden="true"
+                  style={{ right: `${previewRightPercent}%` }}
+                  className="luxury-panel pointer-events-none absolute bottom-8 z-50 flex w-28 translate-x-1/2 flex-col items-center gap-1.5 overflow-hidden rounded-xl p-1.5 shadow-xl sm:bottom-9 sm:w-32"
+                >
+                  <div
+                    className="w-full overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--canvas-mid)]"
+                    style={{ aspectRatio: String(PAGE_ASPECT_RATIO) }}
+                  >
+                    <img
+                      src={getPageThumbUrl(previewPage)}
+                      alt=""
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="w-full px-0.5 text-center">
+                    <p className="truncate text-[10px] font-semibold text-[var(--ink)]">
+                      {previewChapter.title}
+                    </p>
+                    <p className="font-mono-num text-[9.5px] text-[var(--ink-muted)]">
+                      {previewPage >= 6 && previewPage <= 85
+                        ? `ص ${previewLabel} · ملف ${previewPage}`
+                        : previewLabel}
+                    </p>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <div className="pointer-events-none absolute inset-x-0 h-[3px] overflow-hidden rounded-full bg-[var(--border-hairline)]">
               <div
                 className="h-full rounded-full transition-all duration-200"
@@ -145,6 +205,7 @@ export function BottomControlBar({
               />
             </div>
             <input
+              ref={sliderRef}
               id="reading-progress-slider"
               name="readingProgress"
               type="range"
@@ -152,7 +213,36 @@ export function BottomControlBar({
               min={1}
               max={TOTAL_PAGES}
               value={currentPage}
-              onChange={(e) => onJumpToPage(Number(e.target.value))}
+              onPointerDown={(e) => {
+                setIsScrubbing(true);
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = Math.max(0, Math.min(1, (rect.right - e.clientX) / Math.max(1, rect.width)));
+                setScrubPage(Math.max(1, Math.min(TOTAL_PAGES, Math.round(1 + ratio * (TOTAL_PAGES - 1)))));
+              }}
+              onPointerMove={(e) => {
+                if (e.pointerType === 'mouse' || isScrubbing) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = Math.max(0, Math.min(1, (rect.right - e.clientX) / Math.max(1, rect.width)));
+                  setScrubPage(Math.max(1, Math.min(TOTAL_PAGES, Math.round(1 + ratio * (TOTAL_PAGES - 1)))));
+                }
+              }}
+              onPointerUp={() => {
+                setIsScrubbing(false);
+                setScrubPage(null);
+              }}
+              onPointerCancel={() => {
+                setIsScrubbing(false);
+                setScrubPage(null);
+              }}
+              onBlur={() => {
+                setIsScrubbing(false);
+                setScrubPage(null);
+              }}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                setScrubPage(next);
+                onJumpToPage(next);
+              }}
               aria-label="الانتقال السريع بين صفحات الكتاب"
               className="book-slider relative z-10 w-full"
             />
@@ -207,7 +297,9 @@ export function BottomControlBar({
                 </span>
                 <span className="text-[var(--border-strong)]">/</span>
                 <span className="font-mono-num text-[11px] text-[var(--ink-muted)] sm:text-xs">
-                  {currentPage >= 6 && currentPage <= 85 && isSpread ? '86' : TOTAL_PAGES}
+                  {currentPage >= 6 && currentPage <= 85 && isSpread
+                    ? BOOK_METADATA.printedPagesCount
+                    : TOTAL_PAGES}
                 </span>
               </button>
             )}

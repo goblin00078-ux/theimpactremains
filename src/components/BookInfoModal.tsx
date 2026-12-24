@@ -1,7 +1,10 @@
+import { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Download, QrCode } from 'lucide-react';
 import { BOOK_METADATA, PDF_DOWNLOAD_URL, getPageThumbUrl } from '../data/bookData';
 import { assetUrl } from '../lib/assetUrl';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface BookInfoModalProps {
   open: boolean;
@@ -10,6 +13,9 @@ interface BookInfoModalProps {
 }
 
 export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
+
   return (
     <AnimatePresence>
       {open && (
@@ -23,6 +29,7 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
           onClick={onClose}
         >
           <motion.div
+            ref={dialogRef}
             key="info-dialog"
             role="dialog"
             aria-modal="true"
@@ -108,6 +115,7 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
                       <QrCode className="h-4 w-4 shrink-0" />
                       مشاركة / QR
                     </motion.button>
+                    <PWAInstallButton variant="button" />
                   </div>
                 </div>
               </div>
@@ -129,6 +137,9 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
                   <dt className="text-[11px] font-medium text-[var(--ink-muted)]">عدد الصفحات</dt>
                   <dd className="font-mono-num mt-1 text-[13px] font-semibold text-[var(--ink)] sm:text-sm sm:font-medium">
                     {BOOK_METADATA.totalPdfPages} صفحة
+                    <span className="mt-0.5 block text-[10px] font-normal text-[var(--ink-muted)]">
+                      ({BOOK_METADATA.printedPagesCount} مرقّمة)
+                    </span>
                   </dd>
                 </div>
                 <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-3 py-2.5 text-center sm:text-right">

@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { X, Copy, Check, Download, Share2 } from 'lucide-react';
 import { BOOK_METADATA } from '../data/bookData';
 import { assetUrl } from '../lib/assetUrl';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface ShareQrModalProps {
   open: boolean;
@@ -299,8 +300,11 @@ function renderLuxuryQrPoster(
 
 export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const [shareUrl, setShareUrl] = useState('');
+
+  useFocusTrap(dialogRef, open);
 
   useEffect(() => {
     if (!open) return;
@@ -388,6 +392,7 @@ export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
           onClick={onClose}
         >
           <motion.div
+            ref={dialogRef}
             key="share-qr-dialog"
             role="dialog"
             aria-modal="true"
@@ -423,7 +428,7 @@ export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
               </div>
 
               <p className="mt-3 text-center text-[11px] text-[var(--ink-muted)]">
-                يتولّد الرمز تلقائياً من رابط الموقع الحالي بعد الرفع
+                امسح الرمز لفتح الكتاب مباشرة أو انسخ الرابط للمشاركة
               </p>
 
               {/* Direct link copy strip */}

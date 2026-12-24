@@ -16,7 +16,7 @@ export const BOOK_METADATA = {
   year: '1448 هـ',
   depositNumber: '1448/5511',
   isbn: '978-603-06-9645-1',
-  printedPagesCount: 86,
+  printedPagesCount: 80,
   totalPdfPages: TOTAL_PAGES,
   summary:
     'رحلة امتدت لعقود في دروب الصحافة، بين الخبر والحقيقة وواقع الحاضر وآفاق المستقبل. يروي فيها المؤلف جانباً من تجربته المهنية والإنسانية، ومواقف صنعت وعيه وقناعاته.',
@@ -24,12 +24,21 @@ export const BOOK_METADATA = {
 
 export function getPageImageUrl(pdfPage: number): string {
   const clamped = Math.max(1, Math.min(TOTAL_PAGES, Math.round(pdfPage)));
-  return assetUrl(`/book-pages/page-${String(clamped).padStart(2, '0')}.jpg`);
+  return assetUrl(`/book-pages/page-${String(clamped).padStart(2, '0')}.webp`);
 }
 
 export function getPageThumbUrl(pdfPage: number): string {
   const clamped = Math.max(1, Math.min(TOTAL_PAGES, Math.round(pdfPage)));
   return assetUrl(`/book-thumbs/thumb-${String(clamped).padStart(2, '0')}.jpg`);
+}
+
+export function estimateRemainingReadingMinutes(currentPdfPage: number): number {
+  const lastContentPage = 85;
+  const firstContentPage = 6;
+  if (currentPdfPage >= lastContentPage) return 0;
+  const start = Math.max(firstContentPage, currentPdfPage);
+  const remaining = lastContentPage - start;
+  return Math.max(1, Math.round(remaining * 1.1));
 }
 
 /**

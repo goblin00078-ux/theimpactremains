@@ -1,7 +1,14 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Search } from 'lucide-react';
-import { TABLE_OF_CONTENTS, getChapterForPage, BOOK_METADATA } from '../data/bookData';
+import { X, Search, Clock } from 'lucide-react';
+import {
+  TABLE_OF_CONTENTS,
+  TOTAL_PAGES,
+  getChapterForPage,
+  estimateRemainingReadingMinutes,
+  BOOK_METADATA,
+} from '../data/bookData';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { cn } from '../lib/cn';
 
 interface TableOfContentsDrawerProps {
@@ -18,7 +25,12 @@ export function TableOfContentsDrawer({
   onSelectPage,
 }: TableOfContentsDrawerProps) {
   const [query, setQuery] = useState('');
+  const drawerRef = useRef<HTMLElement>(null);
+  useFocusTrap(drawerRef, open);
+
   const activeChapter = getChapterForPage(currentPage);
+  const progressPercent = Math.round(((currentPage - 1) / Math.max(1, TOTAL_PAGES - 1)) * 100);
+  const remainingMinutes = estimateRemainingReadingMinutes(currentPage);
 
   const filtered = useMemo(() => {
     const q = query.trim();
@@ -44,6 +56,7 @@ export function TableOfContentsDrawer({
           onClick={onClose}
         >
           <motion.aside
+            ref={drawerRef}
             key="toc-drawer"
             role="dialog"
             aria-modal="true"
@@ -71,6 +84,35 @@ export function TableOfContentsDrawer({
               >
                 <X className="h-5 w-5" />
               </button>
+            </div>
+
+            {/* Quiet reading stats bar */}
+            <div className="border-b border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-5 py-2.5">
+              <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                <span>
+                  نسبة الإنجاز{' '}
+                  <strong className="font-mono-num font-semibold text-[var(--accent)]">
+                    {progressPercent}%
+                  </strong>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="h-3 w-3 text-[var(--accent)]/80" />
+                  {remainingMinutes === 0
+                    ? 'اكتملت القراءة'
+                    : `يتبقى نحو ${remainingMinutes} د`}
+                </span>
+              </div>
+              <div className="mt-1.5 h-[3px] w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${progressPercent}%`,
+                    marginRight: 0,
+                    marginLeft: 'auto',
+                    background: 'linear-gradient(to left, var(--brass-bottom), var(--brass-top))',
+                  }}
+                />
+              </div>
             </div>
 
             <div className="border-b border-[var(--border-hairline)] px-4 py-3">

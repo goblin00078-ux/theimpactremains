@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Bookmark } from 'lucide-react';
 import {
@@ -6,6 +7,7 @@ import {
   getPrintedPageLabel,
   PAGE_ASPECT_RATIO,
 } from '../data/bookData';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { cn } from '../lib/cn';
 
 interface ThumbnailsModalProps {
@@ -25,6 +27,9 @@ export function ThumbnailsModal({
   onClose,
   onSelectPage,
 }: ThumbnailsModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
+
   return (
     <AnimatePresence>
       {open && (
@@ -38,6 +43,7 @@ export function ThumbnailsModal({
           onClick={onClose}
         >
           <motion.div
+            ref={dialogRef}
             key="thumbs-dialog"
             role="dialog"
             aria-modal="true"

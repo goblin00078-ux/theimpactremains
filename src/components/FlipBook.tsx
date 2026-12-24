@@ -8,7 +8,8 @@ import {
   memo,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { ChevronLeft, ChevronRight, BookOpen } from 'lucide-react';
+import { ChevronLeft, ChevronRight, BookOpen, MoveRight } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   PAGE_ASPECT_RATIO,
   TOTAL_PAGES,
@@ -89,7 +90,27 @@ interface FlipBookProps {
   onFlipSound: (direction: 'next' | 'prev', heavy?: boolean) => void;
   onToggleZoom: () => void;
   onZoomChange?: (zoom: number) => void;
+  onToggleChrome?: () => void;
   hideSideArrows?: boolean;
+}
+
+const SWIPE_HINT_STORAGE_KEY = 'yabqa_athar_swipe_hint_seen_v1';
+
+function hasSeenSwipeHint(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return window.localStorage.getItem(SWIPE_HINT_STORAGE_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+function markSwipeHintSeen() {
+  try {
+    window.localStorage.setItem(SWIPE_HINT_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage quota / private browsing errors
+  }
 }
 
 interface Pt {
@@ -608,6 +629,7 @@ export function FlipBook({
   onFlipSound,
   onToggleZoom,
   onZoomChange,
+  onToggleChrome,
   hideSideArrows = false,
 }: FlipBookProps) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -636,9 +658,18 @@ export function FlipBook({
 
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isInteracting, setIsInteracting] = useState(false);
+  const [showSwipeHint, setShowSwipeHint] = useState<boolean>(() => !hasSeenSwipeHint());
   const activePointersRef = useRef<Map<number, Pt>>(new Map());
   const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(null);
   const lastCenterTapRef = useRef<number>(0);
+  const singleTapTimerRef = useRef<number | null>(null);
+
+  const dismissSwipeHint = useCallback(() => {
+    setShowSwipeHint((prev) => {
+      if (prev) markSwipeHintSeen();
+      return false;
+    });
+  }, []);
 
   const dragStateRef = useRef<{
     pointerId: number;
@@ -739,6 +770,7 @@ export function FlipBook({
     return () => {
       if (animFrameRef.current !== null) cancelAnimationFrame(animFrameRef.current);
       if (moveRafRef.current !== null) cancelAnimationFrame(moveRafRef.current);
+      if (singleTapTimerRef.current !== null) window.clearTimeout(singleTapTimerRef.current);
     };
   }, []);
 
@@ -858,6 +890,11 @@ export function FlipBook({
       if (direction === 'prev' && !canGoPrev) return;
 
       setPeek(null);
+      dismissSwipeHint();
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
       const fromSpread = currentSpreadIndex;
       const toSpread =
         direction === 'next'
@@ -898,7 +935,7 @@ export function FlipBook({
         true
       );
     },
-    [canGoNext, canGoPrev, currentSpreadIndex, currentPage, isSpread, onFlipSound, animatePeelTo, pageW, pageH]
+    [canGoNext, canGoPrev, currentSpreadIndex, currentPage, isSpread, onFlipSound, animatePeelTo, pageW, pageH, dismissSwipeHint]
   );
 
   useEffect(() => {
@@ -1082,6 +1119,11 @@ export function FlipBook({
     if (dist > 6 && !drag.moved) {
       drag.moved = true;
       setPeek(null);
+      dismissSwipeHint();
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
 
       // Lock swipe direction from ACTUAL finger movement on thumb/body drags!
       if (drag.mode === 'pending') {
@@ -1251,15 +1293,29 @@ export function FlipBook({
       const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
       const corner: 'top' | 'bottom' = relY < 0.45 ? 'top' : 'bottom';
 
-      // Safe center double-tap zoom (never hijacks rapid edge taps to flip!)
+      // Safe center single-tap chrome toggle + double-tap zoom (never hijacks edge flips)
       if (relX >= 0.32 && relX <= 0.68 && !(isSpread && (currentSpread.isCoverFront || currentSpread.isCoverBack))) {
         const now = performance.now();
         if (now - lastCenterTapRef.current < 280) {
           lastCenterTapRef.current = 0;
+          if (singleTapTimerRef.current !== null) {
+            window.clearTimeout(singleTapTimerRef.current);
+            singleTapTimerRef.current = null;
+          }
           onToggleZoom();
           return;
         }
         lastCenterTapRef.current = now;
+        if (onToggleChrome) {
+          if (singleTapTimerRef.current !== null) {
+            window.clearTimeout(singleTapTimerRef.current);
+          }
+          singleTapTimerRef.current = window.setTimeout(() => {
+            singleTapTimerRef.current = null;
+            dismissSwipeHint();
+            onToggleChrome();
+          }, 260);
+        }
         return;
       }
 
@@ -1742,6 +1798,33 @@ export function FlipBook({
           <ChevronLeft className="h-5 w-5" strokeWidth={2} />
         </button>
       )}
+
+      {/* One-time gentle RTL flip hint for first-time readers (dismissed permanently after first interaction) */}
+      <AnimatePresence>
+        {showSwipeHint && !isFullscreen && (
+          <motion.button
+            key="swipe-hint"
+            type="button"
+            dir="rtl"
+            onClick={dismissSwipeHint}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ delay: 0.9, duration: 0.3 }}
+            aria-label="إخفاء تلميح التقليب"
+            className="glass-dock pointer-events-auto absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-medium text-[var(--ink)] shadow-lg sm:bottom-5 sm:text-xs"
+          >
+            <motion.span
+              animate={{ x: [-3, 4, -3] }}
+              transition={{ repeat: Infinity, duration: 1.8, ease: 'easeInOut' }}
+              className="flex items-center text-[var(--accent)]"
+            >
+              <MoveRight className="h-3.5 w-3.5" strokeWidth={2.2} />
+            </motion.span>
+            <span>اسحب من اليسار لليمين للتقليب</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -39,6 +39,7 @@ import { BookmarksDrawer } from './components/BookmarksDrawer';
 import { ThumbnailsModal } from './components/ThumbnailsModal';
 import { BookInfoModal } from './components/BookInfoModal';
 import { ShareQrModal } from './components/ShareQrModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 function useViewportLayout(): { canSpread: boolean; isLandscape: boolean } {
   const measure = () => {
@@ -72,6 +73,9 @@ function ReaderApp() {
   const [zoom, setZoom] = useState<number>(1);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [fsChromeVisible, setFsChromeVisible] = useState<boolean>(false);
+  const [chromeHidden, setChromeHidden] = useState<boolean>(false);
+  const [pageAnnouncement, setPageAnnouncement] = useState<string>('');
+  const hasMountedPageRef = useRef(false);
 
   // Overlays
   const [tocOpen, setTocOpen] = useState(false);
@@ -101,6 +105,29 @@ function ReaderApp() {
   }, [prefs.viewMode, canSpread]);
 
   const useSideRails = !isFullscreen && isLandscape;
+  const anyOverlayOpen = tocOpen || bookmarksOpen || thumbnailsOpen || infoOpen || shareOpen;
+
+  // Reset hidden mobile chrome whenever switching layout, entering fullscreen, or opening a drawer
+  useEffect(() => {
+    if (useSideRails || isFullscreen || anyOverlayOpen) {
+      setChromeHidden(false);
+    }
+  }, [useSideRails, isFullscreen, anyOverlayOpen]);
+
+  // Announce page and chapter changes politely for screen readers
+  useEffect(() => {
+    if (!hasMountedPageRef.current) {
+      hasMountedPageRef.current = true;
+      return;
+    }
+    const chapter = getChapterForPage(currentPage);
+    const label = getPrintedPageLabel(currentPage);
+    setPageAnnouncement(
+      currentPage >= 6 && currentPage <= 85
+        ? `الصفحة ${label} من ${TOTAL_PAGES}، فصل ${chapter.title}`
+        : `${label}، صفحة ملف ${currentPage} من ${TOTAL_PAGES}`
+    );
+  }, [currentPage]);
 
   const activeOverlay = tocOpen
     ? 'toc'
@@ -311,7 +338,18 @@ function ReaderApp() {
     [bookmarks]
   );
 
-  const isCurrentBookmarked = bookmarkedPages.has(currentPage);
+  const visibleSpreadPages = useMemo(() => {
+    if (!isSpread || currentPage === 1 || currentPage === TOTAL_PAGES) {
+      return [currentPage];
+    }
+    const rightPdf = currentPage % 2 === 0 ? currentPage : currentPage - 1;
+    return [rightPdf, rightPdf + 1];
+  }, [isSpread, currentPage]);
+
+  const isCurrentBookmarked = useMemo(
+    () => visibleSpreadPages.some((p) => bookmarkedPages.has(p)),
+    [visibleSpreadPages, bookmarkedPages]
+  );
 
   const handleSaveBookmark = useCallback(
     async (pageNumber: number, label: string, note: string) => {
@@ -373,13 +411,14 @@ function ReaderApp() {
   );
 
   const handleQuickToggleBookmark = useCallback(() => {
-    if (isCurrentBookmarked) {
-      void handleDeleteBookmark(currentPage);
+    const markedVisiblePage = visibleSpreadPages.find((p) => bookmarkedPages.has(p));
+    if (markedVisiblePage !== undefined) {
+      void handleDeleteBookmark(markedVisiblePage);
     } else {
       const label = getChapterForPage(currentPage).title || getPrintedPageLabel(currentPage);
       void handleSaveBookmark(currentPage, label, '');
     }
-  }, [isCurrentBookmarked, currentPage, handleDeleteBookmark, handleSaveBookmark]);
+  }, [visibleSpreadPages, bookmarkedPages, currentPage, handleDeleteBookmark, handleSaveBookmark]);
 
   const handleSignIn = useCallback(async () => {
     try {
@@ -499,6 +538,14 @@ function ReaderApp() {
         useSideRails ? 'flex-row' : 'flex-col'
       }`}
     >
+      {/* Screen reader live announcement on page change */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {pageAnnouncement}
+      </div>
+
+      {/* Offline / online indicator for PWA offline reading */}
+      <OfflineIndicator />
+
       {/* Whisper-thin top progress hairline for spread mode */}
       {useSideRails && <SpreadTopProgressHairline currentPage={currentPage} />}
 
@@ -518,24 +565,35 @@ function ReaderApp() {
           onGoHome={() => handleJumpToPage(1)}
         />
       ) : (
-        !isFullscreen && (
-          <TopBar
-            user={user}
-            authLoading={authLoading}
-            bookmarkCount={bookmarks.length}
-            activeOverlay={activeOverlay}
-            onOpenToc={() => setTocOpen(true)}
-            onOpenThumbnails={() => setThumbnailsOpen(true)}
-            onOpenBookmarks={() => setBookmarksOpen(true)}
-            onOpenInfo={() => setInfoOpen(true)}
-            onOpenShare={() => setShareOpen(true)}
-            isSpread={isSpread}
-            onToggleViewMode={handleToggleViewMode}
-            onSignIn={handleSignIn}
-            onSignOut={handleSignOut}
-            onGoHome={() => handleJumpToPage(1)}
-          />
-        )
+        <AnimatePresence initial={false}>
+          {!isFullscreen && !chromeHidden && (
+            <motion.div
+              key="topbar-shell"
+              initial={{ opacity: 0, y: -16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -16 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-40 shrink-0"
+            >
+              <TopBar
+                user={user}
+                authLoading={authLoading}
+                bookmarkCount={bookmarks.length}
+                activeOverlay={activeOverlay}
+                onOpenToc={() => setTocOpen(true)}
+                onOpenThumbnails={() => setThumbnailsOpen(true)}
+                onOpenBookmarks={() => setBookmarksOpen(true)}
+                onOpenInfo={() => setInfoOpen(true)}
+                onOpenShare={() => setShareOpen(true)}
+                isSpread={isSpread}
+                onToggleViewMode={handleToggleViewMode}
+                onSignIn={handleSignIn}
+                onSignOut={handleSignOut}
+                onGoHome={() => handleJumpToPage(1)}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       )}
 
       <main className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -551,6 +609,9 @@ function ReaderApp() {
           onFlipSound={handleFlipSound}
           onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}
           onZoomChange={setZoom}
+          onToggleChrome={
+            !useSideRails && !isFullscreen ? () => setChromeHidden((v) => !v) : undefined
+          }
         />
 
         {/* Ultra-minimal floating Exit Fullscreen button (appears ONLY on hover/tap in fullscreen!) */}
@@ -610,29 +671,40 @@ function ReaderApp() {
           onToggleFullscreen={handleToggleFullscreen}
         />
       ) : (
-        !isFullscreen && (
-          <BottomControlBar
-            currentPage={currentPage}
-            isSpread={isSpread}
-            soundEnabled={prefs.soundEnabled}
-            theme={prefs.theme}
-            zoom={zoom}
-            isBookmarked={isCurrentBookmarked}
-            saveStatusLabel={saveStatus}
-            onPrev={() => requestFlip('prev')}
-            onNext={() => requestFlip('next')}
-            onJumpToPage={handleJumpToPage}
-            onToggleViewMode={handleToggleViewMode}
-            onToggleSound={handleToggleSound}
-            onToggleTheme={handleToggleTheme}
-            onToggleBookmark={handleQuickToggleBookmark}
-            onOpenShare={() => setShareOpen(true)}
-            onZoomIn={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
-            onZoomOut={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100))}
-            onResetZoom={() => setZoom(1)}
-            onToggleFullscreen={handleToggleFullscreen}
-          />
-        )
+        <AnimatePresence initial={false}>
+          {!isFullscreen && !chromeHidden && (
+            <motion.div
+              key="bottombar-shell"
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 16 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-40 shrink-0"
+            >
+              <BottomControlBar
+                currentPage={currentPage}
+                isSpread={isSpread}
+                soundEnabled={prefs.soundEnabled}
+                theme={prefs.theme}
+                zoom={zoom}
+                isBookmarked={isCurrentBookmarked}
+                saveStatusLabel={saveStatus}
+                onPrev={() => requestFlip('prev')}
+                onNext={() => requestFlip('next')}
+                onJumpToPage={handleJumpToPage}
+                onToggleViewMode={handleToggleViewMode}
+                onToggleSound={handleToggleSound}
+                onToggleTheme={handleToggleTheme}
+                onToggleBookmark={handleQuickToggleBookmark}
+                onOpenShare={() => setShareOpen(true)}
+                onZoomIn={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
+                onZoomOut={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100))}
+                onResetZoom={() => setZoom(1)}
+                onToggleFullscreen={handleToggleFullscreen}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       )}
 
       <TableOfContentsDrawer
@@ -645,6 +717,7 @@ function ReaderApp() {
       <BookmarksDrawer
         open={bookmarksOpen}
         currentPage={currentPage}
+        isSpread={isSpread}
         bookmarks={bookmarks}
         isSignedIn={Boolean(user && cloudReady)}
         onClose={() => setBookmarksOpen(false)}

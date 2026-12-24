@@ -1,14 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Bookmark, Trash2, Cloud } from 'lucide-react';
 import type { BookmarkItem } from '../types';
-import { getChapterForPage, getPrintedPageLabel } from '../data/bookData';
+import { TOTAL_PAGES, getChapterForPage, getPrintedPageLabel } from '../data/bookData';
 import { FIELD_LIMITS } from '../lib/firebase';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import { cn } from '../lib/cn';
 
 interface BookmarksDrawerProps {
   open: boolean;
   currentPage: number;
+  isSpread?: boolean;
   bookmarks: BookmarkItem[];
   isSignedIn: boolean;
   onClose: () => void;
@@ -21,6 +23,7 @@ interface BookmarksDrawerProps {
 export function BookmarksDrawer({
   open,
   currentPage,
+  isSpread = false,
   bookmarks,
   isSignedIn,
   onClose,
@@ -29,21 +32,45 @@ export function BookmarksDrawer({
   onDeleteBookmark,
   onSignIn,
 }: BookmarksDrawerProps) {
-  const existingForCurrent = bookmarks.find((b) => b.pageNumber === currentPage);
-  const defaultLabel = getChapterForPage(currentPage).title;
+  const drawerRef = useRef<HTMLElement>(null);
+  useFocusTrap(drawerRef, open);
 
-  const [label, setLabel] = useState(existingForCurrent?.label ?? defaultLabel);
-  const [note, setNote] = useState(existingForCurrent?.note ?? '');
+  const hasTwoVisiblePages = isSpread && currentPage >= 2 && currentPage < TOTAL_PAGES;
+  const rightSpreadPage = hasTwoVisiblePages
+    ? currentPage % 2 === 0
+      ? currentPage
+      : currentPage - 1
+    : currentPage;
+  const leftSpreadPage = hasTwoVisiblePages ? rightSpreadPage + 1 : null;
+
+  const [selectedPage, setSelectedPage] = useState<number>(currentPage);
+
+  useEffect(() => {
+    if (open) {
+      setSelectedPage(hasTwoVisiblePages ? rightSpreadPage : currentPage);
+    }
+  }, [open, currentPage, hasTwoVisiblePages, rightSpreadPage]);
+
+  const targetPage =
+    hasTwoVisiblePages && (selectedPage === rightSpreadPage || selectedPage === leftSpreadPage)
+      ? selectedPage
+      : currentPage;
+
+  const existingForTarget = bookmarks.find((b) => b.pageNumber === targetPage);
+  const defaultLabel = getChapterForPage(targetPage).title;
+
+  const [label, setLabel] = useState(existingForTarget?.label ?? defaultLabel);
+  const [note, setNote] = useState(existingForTarget?.note ?? '');
 
   useEffect(() => {
     if (!open) return;
-    const match = bookmarks.find((b) => b.pageNumber === currentPage);
-    setLabel(match?.label ?? getChapterForPage(currentPage).title);
+    const match = bookmarks.find((b) => b.pageNumber === targetPage);
+    setLabel(match?.label ?? getChapterForPage(targetPage).title);
     setNote(match?.note ?? '');
-  }, [open, currentPage, bookmarks]);
+  }, [open, targetPage, bookmarks]);
 
   const handleSave = () => {
-    onSaveBookmark(currentPage, label.trim() || defaultLabel, note.trim());
+    onSaveBookmark(targetPage, label.trim() || defaultLabel, note.trim());
   };
 
   return (
@@ -59,6 +86,7 @@ export function BookmarksDrawer({
           onClick={onClose}
         >
           <motion.aside
+            ref={drawerRef}
             key="bm-drawer"
             role="dialog"
             aria-modal="true"
@@ -89,9 +117,44 @@ export function BookmarksDrawer({
             </div>
 
             <div className="border-b border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-4">
+              {hasTwoVisiblePages && leftSpreadPage !== null && (
+                <div
+                  role="group"
+                  aria-label="اختر الصفحة لحفظ الإشارة المرجعية"
+                  className="mb-3 grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] p-1"
+                >
+                  {[
+                    { page: rightSpreadPage, sideLabel: 'اليمنى' },
+                    { page: leftSpreadPage, sideLabel: 'اليسرى' },
+                  ].map(({ page, sideLabel }) => {
+                    const active = targetPage === page;
+                    const marked = bookmarks.some((b) => b.pageNumber === page);
+                    return (
+                      <button
+                        key={page}
+                        type="button"
+                        onClick={() => setSelectedPage(page)}
+                        aria-pressed={active}
+                        className={cn(
+                          'flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors',
+                          active
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                            : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        )}
+                      >
+                        <Bookmark className={cn('h-3 w-3', marked && 'fill-current')} />
+                        <span>
+                          {sideLabel} · {getPrintedPageLabel(page)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
-                <span>الصفحة الحالية · {getPrintedPageLabel(currentPage)}</span>
-                <span className="font-mono-num">ملف {currentPage}</span>
+                <span>الصفحة المحددة · {getPrintedPageLabel(targetPage)}</span>
+                <span className="font-mono-num">ملف {targetPage}</span>
               </div>
               <input
                 id="bookmark-label-input"
@@ -121,13 +184,13 @@ export function BookmarksDrawer({
                   className="btn-brass flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold"
                 >
                   <Bookmark className="h-4 w-4" />
-                  {existingForCurrent ? 'تحديث الإشارة' : 'حفظ إشارة لهذه الصفحة'}
+                  {existingForTarget ? 'تحديث الإشارة' : 'حفظ إشارة لهذه الصفحة'}
                 </motion.button>
-                {existingForCurrent && (
+                {existingForTarget && (
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.92 }}
-                    onClick={() => onDeleteBookmark(currentPage)}
+                    onClick={() => onDeleteBookmark(targetPage)}
                     aria-label="حذف الإشارة"
                     className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-hairline)] text-[var(--ink-muted)] transition-colors hover:text-red-700"
                   >
@@ -158,7 +221,9 @@ export function BookmarksDrawer({
                         exit={{ opacity: 0, x: 24, transition: { duration: 0.16 } }}
                         className={cn(
                           'rounded-xl border p-3 transition-colors',
-                          bm.pageNumber === currentPage
+                          bm.pageNumber === currentPage ||
+                            (hasTwoVisiblePages &&
+                              (bm.pageNumber === rightSpreadPage || bm.pageNumber === leftSpreadPage))
                             ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)]/50'
                             : 'border-[var(--border-hairline)] bg-[var(--surface-elevated)] hover:border-[var(--accent)]/45'
                         )}
