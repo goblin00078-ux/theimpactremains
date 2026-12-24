@@ -558,25 +558,48 @@ function ReaderApp() {
       <OfflineIndicator />
 
       {/* Whisper-thin top progress hairline for spread mode */}
-      {useSideRails && !chromeHidden && <SpreadTopProgressHairline currentPage={currentPage} />}
+      <AnimatePresence initial={false}>
+        {useSideRails && !chromeHidden && (
+          <motion.div
+            key="spread-hairline-shell"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+          >
+            <SpreadTopProgressHairline currentPage={currentPage} />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Right vertical rail in spread mode (RTL start edge) OR TopBar in single/mobile mode */}
       {useSideRails ? (
-        !chromeHidden && (
-          <RightSpreadRail
-            user={user}
-            authLoading={authLoading}
-            bookmarkCount={bookmarks.length}
-            activeOverlay={activeOverlay}
-            onOpenToc={() => setTocOpen(true)}
-            onOpenThumbnails={() => setThumbnailsOpen(true)}
-            onOpenBookmarks={() => setBookmarksOpen(true)}
-            onOpenInfo={() => setInfoOpen(true)}
-            onSignIn={handleSignIn}
-            onSignOut={handleSignOut}
-            onGoHome={() => handleJumpToPage(1)}
-          />
-        )
+        <AnimatePresence initial={false}>
+          {!chromeHidden && (
+            <motion.div
+              key="right-rail-shell"
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 24 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-40 h-full shrink-0"
+            >
+              <RightSpreadRail
+                user={user}
+                authLoading={authLoading}
+                bookmarkCount={bookmarks.length}
+                activeOverlay={activeOverlay}
+                onOpenToc={() => setTocOpen(true)}
+                onOpenThumbnails={() => setThumbnailsOpen(true)}
+                onOpenBookmarks={() => setBookmarksOpen(true)}
+                onOpenInfo={() => setInfoOpen(true)}
+                onSignIn={handleSignIn}
+                onSignOut={handleSignOut}
+                onGoHome={() => handleJumpToPage(1)}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       ) : (
         <AnimatePresence initial={false}>
           {!isFullscreen && !chromeHidden && (
@@ -660,29 +683,40 @@ function ReaderApp() {
 
       {/* Left vertical rail in spread mode (RTL end edge) OR BottomControlBar in single/mobile mode */}
       {useSideRails ? (
-        !chromeHidden && (
-          <LeftSpreadRail
-            currentPage={currentPage}
-            isSpread={isSpread}
-            soundEnabled={prefs.soundEnabled}
-            theme={prefs.theme}
-            zoom={zoom}
-            isBookmarked={isCurrentBookmarked}
-            saveStatusLabel={saveStatus}
-            onPrev={() => requestFlip('prev')}
-            onNext={() => requestFlip('next')}
-            onJumpToPage={handleJumpToPage}
-            onToggleViewMode={handleToggleViewMode}
-            onToggleSound={handleToggleSound}
-            onToggleTheme={handleToggleTheme}
-            onToggleBookmark={handleQuickToggleBookmark}
-            onOpenShare={() => setShareOpen(true)}
-            onZoomIn={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
-            onZoomOut={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100))}
-            onResetZoom={() => setZoom(1)}
-            onToggleFullscreen={handleToggleFullscreen}
-          />
-        )
+        <AnimatePresence initial={false}>
+          {!chromeHidden && (
+            <motion.div
+              key="left-rail-shell"
+              initial={{ opacity: 0, x: -24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -24 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-40 h-full shrink-0"
+            >
+              <LeftSpreadRail
+                currentPage={currentPage}
+                isSpread={isSpread}
+                soundEnabled={prefs.soundEnabled}
+                theme={prefs.theme}
+                zoom={zoom}
+                isBookmarked={isCurrentBookmarked}
+                saveStatusLabel={saveStatus}
+                onPrev={() => requestFlip('prev')}
+                onNext={() => requestFlip('next')}
+                onJumpToPage={handleJumpToPage}
+                onToggleViewMode={handleToggleViewMode}
+                onToggleSound={handleToggleSound}
+                onToggleTheme={handleToggleTheme}
+                onToggleBookmark={handleQuickToggleBookmark}
+                onOpenShare={() => setShareOpen(true)}
+                onZoomIn={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100))}
+                onZoomOut={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100))}
+                onResetZoom={() => setZoom(1)}
+                onToggleFullscreen={handleToggleFullscreen}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       ) : (
         <AnimatePresence initial={false}>
           {!isFullscreen && !chromeHidden && (

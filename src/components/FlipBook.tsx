@@ -1285,9 +1285,22 @@ export function FlipBook({
         const now = performance.now();
         if (now - lastCenterTapRef.current < 280) {
           lastCenterTapRef.current = 0;
+          if (singleTapTimerRef.current !== null) {
+            window.clearTimeout(singleTapTimerRef.current);
+            singleTapTimerRef.current = null;
+          }
           onToggleZoom();
         } else {
           lastCenterTapRef.current = now;
+          if (onToggleChrome) {
+            if (singleTapTimerRef.current !== null) {
+              window.clearTimeout(singleTapTimerRef.current);
+            }
+            singleTapTimerRef.current = window.setTimeout(() => {
+              singleTapTimerRef.current = null;
+              onToggleChrome();
+            }, 260);
+          }
         }
       }
       return;
@@ -1299,8 +1312,12 @@ export function FlipBook({
       const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
       const corner: 'top' | 'bottom' = relY < 0.45 ? 'top' : 'bottom';
 
-      // Safe center single-tap chrome toggle + double-tap zoom (never hijacks edge flips)
-      if (relX >= 0.32 && relX <= 0.68 && !(isSpread && (currentSpread.isCoverFront || currentSpread.isCoverBack))) {
+      // Safe center single-tap chrome toggle + double-tap zoom (outer 24% edges stay instant flip zones)
+      if (
+        relX >= 0.24 &&
+        relX <= 0.76 &&
+        !(isSpread && (currentSpread.isCoverFront || currentSpread.isCoverBack))
+      ) {
         const now = performance.now();
         if (now - lastCenterTapRef.current < 280) {
           lastCenterTapRef.current = 0;
@@ -1329,9 +1346,9 @@ export function FlipBook({
         triggerFlip('next', corner);
       } else if (isSpread && currentSpread.isCoverBack && canGoPrev) {
         triggerFlip('prev', corner);
-      } else if (relX < 0.32 && canGoNext) {
+      } else if (relX < 0.24 && canGoNext) {
         triggerFlip('next', corner);
-      } else if (relX > 0.68 && canGoPrev) {
+      } else if (relX > 0.76 && canGoPrev) {
         triggerFlip('prev', corner);
       }
       return;
@@ -1745,6 +1762,12 @@ export function FlipBook({
     <div
       ref={stageRef}
       dir="ltr"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onToggleChrome) {
+          dismissSwipeHint();
+          onToggleChrome();
+        }
+      }}
       className="reading-stage relative flex h-full min-h-0 w-full flex-1 items-center justify-center overflow-hidden select-none"
     >
       {/* Floating desk side arrow: Previous (RIGHT side in Arabic RTL) */}
