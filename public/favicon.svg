@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e2228" />
+      <stop offset="100%" stop-color="#111316" />
+    </linearGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f0d5a4" />
+      <stop offset="50%" stop-color="#c89752" />
+      <stop offset="100%" stop-color="#95682e" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#bg)" />
+  <rect x="1.5" y="1.5" width="61" height="61" rx="12.5" fill="none" stroke="url(#brass)" stroke-opacity="0.35" stroke-width="1.5" />
+  <rect x="12" y="12" width="40" height="40" rx="4" fill="#c89752" fill-opacity="0.12" stroke="url(#brass)" stroke-width="2.2" />
+  <rect x="12" y="12" width="40" height="40" rx="4" fill="none" stroke="url(#brass)" stroke-width="1.8" transform="rotate(45 32 32)" opacity="0.86" />
+  <path d="M19.5 37.5 C24.5 35.6 28.8 36.8 32 39.8 C35.2 36.8 39.5 35.6 44.5 37.5" fill="none" stroke="url(#brass)" stroke-width="2.6" stroke-linecap="round" />
+  <path d="M32 18.2 L36.8 29.8 L32 35.8 L27.2 29.8 Z" fill="url(#brass)" />
+  <circle cx="32" cy="28.6" r="1.9" fill="#15181c" />
+</svg>

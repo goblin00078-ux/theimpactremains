@@ -4,6 +4,8 @@ import {
   useState,
   useCallback,
   useMemo,
+  useId,
+  memo,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { ChevronLeft, ChevronRight, BookOpen } from 'lucide-react';
@@ -12,9 +14,69 @@ import {
   TOTAL_PAGES,
   TOTAL_SPREADS,
   getPageImageUrl,
+  getPageThumbUrl,
   getSpreadIndexForPage,
   getSpreadState,
 } from '../data/bookData';
+
+// Bounded in-memory decoded image cache so flipped pages stay hot in RAM/GPU
+const MAX_CACHED_IMAGES = 28;
+const decodedImageCache = new Map<number, HTMLImageElement>();
+const inFlightPreloads = new Set<number>();
+const decodedReadyPages = new Set<number>();
+
+function touchCachedImage(page: number, img: HTMLImageElement) {
+  if (decodedImageCache.has(page)) {
+    decodedImageCache.delete(page);
+  }
+  decodedImageCache.set(page, img);
+  while (decodedImageCache.size > MAX_CACHED_IMAGES) {
+    const oldestKey = decodedImageCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    decodedImageCache.delete(oldestKey);
+    decodedReadyPages.delete(oldestKey);
+  }
+}
+
+function preloadAndDecodePage(page: number): Promise<void> {
+  if (page < 1 || page > TOTAL_PAGES) return Promise.resolve();
+  const existing = decodedImageCache.get(page);
+  if (existing && decodedReadyPages.has(page)) {
+    touchCachedImage(page, existing);
+    return Promise.resolve();
+  }
+  if (inFlightPreloads.has(page)) return Promise.resolve();
+
+  inFlightPreloads.add(page);
+  return new Promise<void>((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.src = getPageImageUrl(page);
+
+    const finalize = (ok: boolean) => {
+      inFlightPreloads.delete(page);
+      if (ok) {
+        touchCachedImage(page, img);
+        decodedReadyPages.add(page);
+      }
+      resolve();
+    };
+
+    if (typeof img.decode === 'function') {
+      img
+        .decode()
+        .then(() => finalize(true))
+        .catch(() => {
+          if (img.complete && img.naturalWidth > 0) finalize(true);
+          else finalize(false);
+        });
+    } else {
+      img.onload = () => finalize(true);
+      img.onerror = () => finalize(false);
+    }
+  });
+}
 
 interface FlipBookProps {
   currentPage: number;
@@ -221,26 +283,37 @@ function computePeelGeometry(
   };
 }
 
-function PageImage({
+const PageImage = memo(function PageImage({
   pageNumber,
   alt,
+  priority = false,
   className = '',
 }: {
   pageNumber: number | null;
   alt: string;
+  priority?: boolean;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  const [retryCount, setRetryCount] = useState(0);
+  const isPreDecoded = pageNumber !== null && decodedReadyPages.has(pageNumber);
+  const [status, setStatus] = useState<{
+    page: number | null;
+    loaded: boolean;
+    failed: boolean;
+    retryCount: number;
+  }>(() => ({
+    page: pageNumber,
+    loaded: isPreDecoded,
+    failed: false,
+    retryCount: 0,
+  }));
   const retryTimerRef = useRef<number | null>(null);
 
+  const effectiveLoaded =
+    isPreDecoded || (status.page === pageNumber && status.loaded);
+  const effectiveFailed = status.page === pageNumber && status.failed;
+  const effectiveRetry = status.page === pageNumber ? status.retryCount : 0;
+
   useEffect(() => {
-    setFailed(false);
-    setRetryCount(0);
-    if (retryTimerRef.current !== null) {
-      window.clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
     return () => {
       if (retryTimerRef.current !== null) {
         window.clearTimeout(retryTimerRef.current);
@@ -253,7 +326,7 @@ function PageImage({
     return <div className={`h-full w-full bg-[#fbfaf7] ${className}`} />;
   }
 
-  if (failed) {
+  if (effectiveFailed) {
     return (
       <div
         className={`flex h-full w-full flex-col items-center justify-center gap-3 bg-[#fbfaf7] p-6 text-center text-[#5d5a55] ${className}`}
@@ -265,31 +338,61 @@ function PageImage({
   }
 
   const baseUrl = getPageImageUrl(pageNumber);
-  const src = retryCount > 0 ? `${baseUrl}?r=${retryCount}` : baseUrl;
+  const src = effectiveRetry > 0 ? `${baseUrl}?r=${effectiveRetry}` : baseUrl;
+
+  const handleLoad = (img: HTMLImageElement) => {
+    touchCachedImage(pageNumber, img);
+    decodedReadyPages.add(pageNumber);
+    setStatus({ page: pageNumber, loaded: true, failed: false, retryCount: effectiveRetry });
+  };
 
   const handleError = () => {
-    if (retryCount < 2) {
-      const delay = retryCount === 0 ? 450 : 1200;
+    if (effectiveRetry < 2) {
+      const delay = effectiveRetry === 0 ? 400 : 1000;
       retryTimerRef.current = window.setTimeout(() => {
         retryTimerRef.current = null;
-        setRetryCount((c) => c + 1);
+        setStatus({
+          page: pageNumber,
+          loaded: false,
+          failed: false,
+          retryCount: effectiveRetry + 1,
+        });
       }, delay);
     } else {
-      setFailed(true);
+      setStatus({ page: pageNumber, loaded: false, failed: true, retryCount: effectiveRetry });
     }
   };
 
   return (
-    <img
-      src={src}
-      alt={alt}
-      referrerPolicy="no-referrer"
-      draggable={false}
-      onError={handleError}
-      className={`h-full w-full select-none object-contain ${className}`}
-    />
+    <div className="relative h-full w-full bg-[#fbfaf7]">
+      {/* Lightweight blurred thumbnail preview avoids white flash while full page decodes */}
+      {!effectiveLoaded && (
+        <img
+          src={getPageThumbUrl(pageNumber)}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          className="pointer-events-none absolute inset-0 h-full w-full scale-[1.01] select-none object-contain blur-[2px]"
+        />
+      )}
+      <img
+        src={src}
+        alt={alt}
+        decoding={effectiveLoaded ? 'sync' : 'async'}
+        fetchPriority={priority ? 'high' : 'auto'}
+        referrerPolicy="no-referrer"
+        draggable={false}
+        onLoad={(e) => handleLoad(e.currentTarget)}
+        onError={handleError}
+        className={`relative h-full w-full select-none object-contain transition-opacity duration-150 ${
+          effectiveLoaded ? 'opacity-100' : 'opacity-0'
+        } ${className}`}
+      />
+    </div>
   );
-}
+});
 
 /**
  * Static natural coated-paper / silk-laminated cover sheen overlay.
@@ -316,6 +419,8 @@ function StaticPageSheen({ isCover }: { isCover: boolean }) {
  * Woven burgundy & gold silk bookmark ribbon peeking from the top edge.
  */
 function BookmarkRibbon({ side }: { side: 'right' | 'left' }) {
+  const rawId = useId();
+  const gradId = `silkRibbon-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   return (
     <div
       aria-label="صفحة محفوظة بإشارة مرجعية"
@@ -325,13 +430,13 @@ function BookmarkRibbon({ side }: { side: 'right' | 'left' }) {
     >
       <svg viewBox="0 0 24 72" className="h-full w-full" aria-hidden="true">
         <defs>
-          <linearGradient id="silkRibbon" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0%" stopColor="#6D2118" />
             <stop offset="45%" stopColor="#A13628" />
             <stop offset="100%" stopColor="#5C1B13" />
           </linearGradient>
         </defs>
-        <path d="M0 0 H24 V72 L12 58 L0 72 Z" fill="url(#silkRibbon)" />
+        <path d="M0 0 H24 V72 L12 58 L0 72 Z" fill={`url(#${gradId})`} />
         <path d="M3 0 V66 M21 0 V66" stroke="#E0B16B" strokeWidth="0.9" opacity="0.72" />
       </svg>
     </div>
@@ -378,13 +483,12 @@ function FoldedLeafOverlay({
         height: `${H}px`,
       }}
     >
-      {/* 1. Flat un-peeled remainder of turning front page */}
+      {/* 1. Flat un-peeled remainder of turning front page (no mix-blend-mode inside moving flap for 60fps mobile GPU) */}
       <div
         className="absolute inset-0 overflow-hidden bg-[#fbfaf7]"
-        style={{ clipPath: flatClip, WebkitClipPath: flatClip }}
+        style={{ clipPath: flatClip, WebkitClipPath: flatClip, willChange: 'clip-path' }}
       >
-        <PageImage pageNumber={frontPage} alt="" />
-        <StaticPageSheen isCover={frontPage === 1 || frontPage === TOTAL_PAGES} />
+        <PageImage pageNumber={frontPage} alt="" priority />
 
         {/* Soft ambient shadow cast onto flat resting sheet next to the fold crease */}
         <div
@@ -396,87 +500,74 @@ function FoldedLeafOverlay({
             height: `${diagSpan}px`,
             transformOrigin: `0px ${diagSpan / 2}px`,
             transform: `rotate(${geom.foldAngleDeg}deg)`,
-            background: `linear-gradient(to right, rgba(0,0,0,${(0.24 * shadowStrength).toFixed(
+            background: `linear-gradient(to right, rgba(0,0,0,${(0.28 * shadowStrength).toFixed(
               3
-            )}) 0%, rgba(0,0,0,${(0.09 * shadowStrength).toFixed(3)}) 22%, rgba(0,0,0,0) 100%)`,
+            )}) 0%, rgba(0,0,0,${(0.1 * shadowStrength).toFixed(3)}) 24%, rgba(0,0,0,0) 100%)`,
           }}
         />
       </div>
 
-      {/* 2. Reflected real folded back flap (exact physical geometry + drop shadow) */}
+      {/* 2. Reflected real folded back flap (avoids per-frame CSS filter drop-shadow readbacks on mobile) */}
       <div
         className="pointer-events-none absolute inset-0 z-10"
         style={{
-          filter: `drop-shadow(${(geom.normal.x * 8 * shadowStrength).toFixed(1)}px ${(
-            (geom.normal.y * 5 + 3) *
-            shadowStrength
-          ).toFixed(1)}px ${Math.round(14 + 10 * shadowStrength)}px rgba(0,0,0,${(
-            0.28 * shadowStrength
-          ).toFixed(3)}))`,
+          transformOrigin: '0 0',
+          transform: geom.reflectMatrix,
+          willChange: 'transform',
         }}
       >
         <div
-          className="absolute inset-0"
-          style={{
-            transformOrigin: '0 0',
-            transform: geom.reflectMatrix,
-            willChange: 'transform',
-          }}
+          className="absolute inset-0 overflow-hidden bg-[#faf8f3]"
+          style={{ clipPath: peeledClip, WebkitClipPath: peeledClip, willChange: 'clip-path' }}
         >
-          <div
-            className="absolute inset-0 overflow-hidden bg-[#faf8f3]"
-            style={{ clipPath: peeledClip, WebkitClipPath: peeledClip }}
-          >
-            {translucentSingleBack ? (
-              <>
-                <div className="absolute inset-0 bg-gradient-to-br from-[#faf8f2] via-[#f4f1ea] to-[#ebe7de]" />
-                {frontPage && (
-                  <img
-                    src={getPageImageUrl(frontPage)}
-                    alt=""
-                    draggable={false}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full select-none object-contain opacity-[0.14]"
-                    style={{ transform: 'scaleX(-1)' }}
-                  />
-                )}
-              </>
-            ) : backPage ? (
-              <>
+          {translucentSingleBack ? (
+            <>
+              <div className="absolute inset-0 bg-gradient-to-br from-[#faf8f2] via-[#f4f1ea] to-[#ebe7de]" />
+              {frontPage && (
                 <img
-                  src={getPageImageUrl(backPage)}
+                  src={getPageImageUrl(frontPage)}
                   alt=""
+                  decoding="sync"
                   draggable={false}
                   referrerPolicy="no-referrer"
-                  className="h-full w-full select-none object-contain"
+                  className="h-full w-full select-none object-contain opacity-[0.14]"
                   style={{ transform: 'scaleX(-1)' }}
                 />
-                <StaticPageSheen isCover={backPage === 1 || backPage === TOTAL_PAGES} />
-              </>
-            ) : (
-              <div className="h-full w-full bg-[#fbfaf7]" />
-            )}
-
-            {/* Rolled cylindrical crease highlight on the lifted paper flap */}
-            <div
-              className="pointer-events-none absolute"
-              style={{
-                left: `${geom.midPt.x}px`,
-                top: `${geom.midPt.y - diagSpan / 2}px`,
-                width: `${Math.max(48, Math.round(W * 0.22))}px`,
-                height: `${diagSpan}px`,
-                transformOrigin: `0px ${diagSpan / 2}px`,
-                transform: `rotate(${geom.foldAngleDeg + 180}deg)`,
-                background: `linear-gradient(to right, rgba(0,0,0,${(
-                  0.24 * shadowStrength
-                ).toFixed(3)}) 0%, rgba(255,255,255,${(0.32 * shadowStrength).toFixed(
-                  3
-                )}) 16%, rgba(255,255,255,${(0.1 * shadowStrength).toFixed(
-                  3
-                )}) 34%, rgba(0,0,0,0.03) 64%, rgba(0,0,0,0) 100%)`,
-              }}
+              )}
+            </>
+          ) : backPage ? (
+            <img
+              src={getPageImageUrl(backPage)}
+              alt=""
+              decoding="sync"
+              draggable={false}
+              referrerPolicy="no-referrer"
+              className="h-full w-full select-none object-contain"
+              style={{ transform: 'scaleX(-1)' }}
             />
-          </div>
+          ) : (
+            <div className="h-full w-full bg-[#fbfaf7]" />
+          )}
+
+          {/* Rolled cylindrical crease highlight on the lifted paper flap */}
+          <div
+            className="pointer-events-none absolute"
+            style={{
+              left: `${geom.midPt.x}px`,
+              top: `${geom.midPt.y - diagSpan / 2}px`,
+              width: `${Math.max(48, Math.round(W * 0.24))}px`,
+              height: `${diagSpan}px`,
+              transformOrigin: `0px ${diagSpan / 2}px`,
+              transform: `rotate(${geom.foldAngleDeg + 180}deg)`,
+              background: `linear-gradient(to right, rgba(0,0,0,${(
+                0.28 * shadowStrength
+              ).toFixed(3)}) 0%, rgba(255,255,255,${(0.36 * shadowStrength).toFixed(
+                3
+              )}) 16%, rgba(255,255,255,${(0.1 * shadowStrength).toFixed(
+                3
+              )}) 34%, rgba(0,0,0,0.03) 64%, rgba(0,0,0,0) 100%)`,
+            }}
+          />
         </div>
       </div>
 
@@ -531,10 +622,20 @@ export function FlipBook({
   );
 
   const animFrameRef = useRef<number | null>(null);
+  const moveRafRef = useRef<number | null>(null);
+  const pendingMoveRef = useRef<{
+    type: 'peel';
+    state: PeelState;
+  } | {
+    type: 'pan';
+    x: number;
+    y: number;
+  } | null>(null);
   const peelRef = useRef<PeelState | null>(null);
   peelRef.current = peel;
 
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isInteracting, setIsInteracting] = useState(false);
   const activePointersRef = useRef<Map<number, Pt>>(new Map());
   const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(null);
   const lastCenterTapRef = useRef<number>(0);
@@ -592,53 +693,52 @@ export function FlipBook({
     };
   }, []);
 
-  const preloadedPagesRef = useRef<Set<number>>(new Set());
-
-  // Gentle sequential preloader (prevents parallel request bursts / transient 502s on proxies)
+  // Immediate parallel preloader with img.decode() so upcoming spreads are already decoded in GPU/RAM
   useEffect(() => {
     let cancelled = false;
-    let timer: number | null = null;
-    const queue: number[] = [];
+    const priorityQueue: number[] = [];
+    const seen = new Set<number>();
 
-    for (let offset = 1; offset <= 3; offset++) {
-      const nextP = currentPage + offset;
-      if (nextP <= TOTAL_PAGES && !preloadedPagesRef.current.has(nextP)) queue.push(nextP);
-    }
-    for (let offset = 1; offset <= 2; offset++) {
-      const prevP = currentPage - offset;
-      if (prevP >= 1 && !preloadedPagesRef.current.has(prevP)) queue.push(prevP);
-    }
-
-    const loadNext = () => {
-      if (cancelled || queue.length === 0) return;
-      const p = queue.shift()!;
-      if (preloadedPagesRef.current.has(p)) {
-        loadNext();
-        return;
+    const enqueue = (p: number) => {
+      if (p >= 1 && p <= TOTAL_PAGES && !seen.has(p)) {
+        seen.add(p);
+        priorityQueue.push(p);
       }
-      const img = new Image();
-      const advance = () => {
-        if (cancelled) return;
-        timer = window.setTimeout(loadNext, 90);
-      };
-      img.onload = () => {
-        preloadedPagesRef.current.add(p);
-        advance();
-      };
-      img.onerror = advance;
-      img.src = getPageImageUrl(p);
     };
 
-    timer = window.setTimeout(loadNext, 160);
+    // Immediate visible pages first, then next 8 ahead and 4 behind interleaved
+    enqueue(currentPage);
+    enqueue(currentPage + 1);
+    enqueue(currentPage - 1);
+    for (let offset = 2; offset <= 8; offset++) {
+      enqueue(currentPage + offset);
+      if (offset <= 4) enqueue(currentPage - offset);
+    }
+
+    const pending = priorityQueue.filter((p) => !decodedReadyPages.has(p));
+    let cursor = 0;
+    const concurrency = 3;
+
+    const worker = async () => {
+      while (!cancelled && cursor < pending.length) {
+        const nextPage = pending[cursor++];
+        await preloadAndDecodePage(nextPage);
+      }
+    };
+
+    for (let i = 0; i < Math.min(concurrency, pending.length); i++) {
+      void worker();
+    }
+
     return () => {
       cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
     };
   }, [currentPage]);
 
   useEffect(() => {
     return () => {
       if (animFrameRef.current !== null) cancelAnimationFrame(animFrameRef.current);
+      if (moveRafRef.current !== null) cancelAnimationFrame(moveRafRef.current);
     };
   }, []);
 
@@ -863,6 +963,7 @@ export function FlipBook({
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       if (dist > 10) {
         pinchRef.current = { startDist: dist, startZoom: zoom };
+        setIsInteracting(true);
         dragStateRef.current = null;
         if (peelRef.current) {
           animatePeelTo(peelRef.current, false, 140);
@@ -880,6 +981,7 @@ export function FlipBook({
       } catch {
         // Ignore capture failure on touch/embedded iframe contexts
       }
+      setIsInteracting(true);
       dragStateRef.current = {
         pointerId: e.pointerId,
         pointerType: e.pointerType,
@@ -1009,10 +1111,21 @@ export function FlipBook({
     if (drag.mode === 'pan') {
       const limitX = (pageW * (isSpread ? 2 : 1) * (zoom - 1)) / 2 + 80;
       const limitY = (pageH * (zoom - 1)) / 2 + 60;
-      setPan({
+      pendingMoveRef.current = {
+        type: 'pan',
         x: Math.max(-limitX, Math.min(limitX, drag.panStartX + dx)),
         y: Math.max(-limitY, Math.min(limitY, drag.panStartY + dy)),
-      });
+      };
+      if (moveRafRef.current === null) {
+        moveRafRef.current = requestAnimationFrame(() => {
+          moveRafRef.current = null;
+          const pending = pendingMoveRef.current;
+          pendingMoveRef.current = null;
+          if (pending?.type === 'pan') {
+            setPan({ x: pending.x, y: pending.y });
+          }
+        });
+      }
       return;
     }
 
@@ -1032,17 +1145,31 @@ export function FlipBook({
             : { x: pageW - clampedTravel, y: cornerY + yDrift };
       }
 
-      setPeel({
-        direction: drag.direction,
-        corner: drag.corner,
-        pointer: localPt,
-        fromPage: drag.fromPage,
-        toPage: drag.toPage,
-        fromSpread: drag.fromSpread,
-        toSpread: drag.toSpread,
-        isDragging: true,
-        heavy: drag.heavy,
-      });
+      pendingMoveRef.current = {
+        type: 'peel',
+        state: {
+          direction: drag.direction,
+          corner: drag.corner,
+          pointer: localPt,
+          fromPage: drag.fromPage,
+          toPage: drag.toPage,
+          fromSpread: drag.fromSpread,
+          toSpread: drag.toSpread,
+          isDragging: true,
+          heavy: drag.heavy,
+        },
+      };
+      if (moveRafRef.current === null) {
+        moveRafRef.current = requestAnimationFrame(() => {
+          moveRafRef.current = null;
+          const pending = pendingMoveRef.current;
+          pendingMoveRef.current = null;
+          if (pending?.type === 'peel') {
+            peelRef.current = pending.state;
+            setPeel(pending.state);
+          }
+        });
+      }
     }
   };
 
@@ -1051,6 +1178,14 @@ export function FlipBook({
     if (activePointersRef.current.size < 2) {
       pinchRef.current = null;
     }
+    if (activePointersRef.current.size === 0) {
+      setIsInteracting(false);
+    }
+    if (moveRafRef.current !== null) {
+      cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    pendingMoveRef.current = null;
     const drag = dragStateRef.current;
     if (drag && drag.pointerId === e.pointerId) {
       dragStateRef.current = null;
@@ -1071,11 +1206,26 @@ export function FlipBook({
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size === 0) {
+      setIsInteracting(false);
+    }
     if (pinchRef.current) {
       if (activePointersRef.current.size < 2) {
         pinchRef.current = null;
       }
       return;
+    }
+    if (moveRafRef.current !== null) {
+      cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    const pending = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    if (pending?.type === 'peel') {
+      peelRef.current = pending.state;
+      setPeel(pending.state);
+    } else if (pending?.type === 'pan') {
+      setPan({ x: pending.x, y: pending.y });
     }
 
     const drag = dragStateRef.current;
@@ -1570,7 +1720,8 @@ export function FlipBook({
         style={{
           touchAction: 'none',
           transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-          transition: dragStateRef.current || pinchRef.current ? 'none' : 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+          transition: isInteracting ? 'none' : 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+          willChange: isInteracting || zoom > 1 ? 'transform' : 'auto',
         }}
       >
         {isSpread ? renderSpreadMode() : renderSingleMode()}

@@ -88,6 +88,8 @@ function ReaderApp() {
 
   const fsHideTimerRef = useRef<number | null>(null);
   const saveDebounceRef = useRef<number | null>(null);
+  const saveStatusTimerRef = useRef<number | null>(null);
+  const initialPageRef = useRef<number>(currentPage);
   const lastSavedCloudPageRef = useRef<number>(currentPage);
   const rootContainerRef = useRef<HTMLDivElement>(null);
 
@@ -124,9 +126,8 @@ function ReaderApp() {
 
   // Show gentle resume notice once on initial load if returning to a saved page > 1
   useEffect(() => {
-    const initial = loadLocalPage();
-    if (initial > 1) {
-      showToast(`تم استكمال القراءة من صفحة ${initial}`, 3000);
+    if (initialPageRef.current > 1) {
+      showToast(`تم استكمال القراءة من صفحة ${initialPageRef.current}`, 3000);
     }
   }, [showToast]);
 
@@ -211,7 +212,13 @@ function ReaderApp() {
         await saveCloudProgress(user, currentPage);
         lastSavedCloudPageRef.current = currentPage;
         setSaveStatus('تم حفظ مكان القراءة');
-        window.setTimeout(() => setSaveStatus(null), 1800);
+        if (saveStatusTimerRef.current !== null) {
+          window.clearTimeout(saveStatusTimerRef.current);
+        }
+        saveStatusTimerRef.current = window.setTimeout(() => {
+          saveStatusTimerRef.current = null;
+          setSaveStatus(null);
+        }, 1800);
       } catch {
         setSaveStatus(null);
       }
@@ -220,6 +227,9 @@ function ReaderApp() {
     return () => {
       if (saveDebounceRef.current !== null) {
         window.clearTimeout(saveDebounceRef.current);
+      }
+      if (saveStatusTimerRef.current !== null) {
+        window.clearTimeout(saveStatusTimerRef.current);
       }
     };
   }, [currentPage, user, cloudReady]);

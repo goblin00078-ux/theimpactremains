@@ -94,6 +94,7 @@ export function ThumbnailsModal({
                         src={getPageThumbUrl(page)}
                         alt={`معاينة صفحة ${page}`}
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-cover"
                       />
