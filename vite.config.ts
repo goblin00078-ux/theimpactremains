@@ -5,10 +5,28 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+function resolveSiteUrl(): string {
+  const explicit = (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim();
+  if (explicit) return explicit.replace(/\/+$/, '');
+  const ghRepo = (process.env.GITHUB_REPOSITORY || '').trim();
+  if (ghRepo.includes('/')) {
+    const [owner, repo] = ghRepo.split('/');
+    return `https://${owner.toLowerCase()}.github.io/${repo}`;
+  }
+  return 'https://goblin00078-ux.github.io/theimpactremains';
+}
+
 export default defineConfig(() => {
+  const siteUrl = resolveSiteUrl();
   return {
     base: './',
     plugins: [
+      {
+        name: 'inject-absolute-og-urls',
+        transformIndexHtml(html: string): string {
+          return html.replaceAll('__SITE_URL__', siteUrl);
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({
