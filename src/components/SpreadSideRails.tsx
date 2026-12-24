@@ -136,8 +136,9 @@ export function RightSpreadRail({
       {/* Middle: Vertical Page Navigation Icons */}
       <nav
         aria-label="أقسام القارئ"
-        className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center justify-start gap-0.5 overflow-y-auto px-1.5 py-0.5 [@media(min-height:540px)]:justify-center [@media(min-height:540px)]:gap-1.5 [@media(min-height:540px)]:py-1"
+        className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto px-1.5 py-0.5 [@media(min-height:540px)]:py-1"
       >
+        <div className="my-auto flex w-full flex-col items-center gap-0.5 [@media(min-height:540px)]:gap-1.5">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeOverlay === item.id;
@@ -177,6 +178,7 @@ export function RightSpreadRail({
             </motion.button>
           );
         })}
+        </div>
       </nav>
 
       {/* Hairline divider */}
@@ -369,7 +371,8 @@ export function LeftSpreadRail({
       <div className="my-0.5 h-[1px] w-8 shrink-0 bg-[var(--border-hairline)] [@media(min-height:540px)]:my-2 [@media(min-height:540px)]:w-9" />
 
       {/* Middle: Vertically Organized Premium Utility Controls */}
-      <div className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center justify-start gap-0 overflow-y-auto px-1 py-0.5 [@media(min-height:420px)]:gap-0.5 [@media(min-height:540px)]:justify-center [@media(min-height:540px)]:gap-1 [@media(min-height:540px)]:py-1">
+      <div className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto px-1 py-0.5 [@media(min-height:540px)]:py-1">
+        <div className="my-auto flex w-full flex-col items-center gap-0 [@media(min-height:420px)]:gap-0.5 [@media(min-height:540px)]:gap-1">
         <motion.button
           type="button"
           whileTap={{ scale: 0.92 }}
@@ -488,6 +491,7 @@ export function LeftSpreadRail({
         >
           <ZoomOut className="h-4 w-4" strokeWidth={1.85} />
         </motion.button>
+        </div>
       </div>
 
       {/* Hairline divider */}
