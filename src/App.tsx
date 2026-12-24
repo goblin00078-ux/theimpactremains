@@ -590,7 +590,7 @@ function ReaderApp() {
       dir="rtl"
       onMouseMove={isFullscreen ? wakeFullscreenChrome : undefined}
       onTouchStart={isFullscreen ? wakeFullscreenChrome : undefined}
-      className={`fixed inset-0 flex h-[100dvh] w-full overflow-hidden bg-[var(--canvas)] text-[var(--ink)] ${
+      className={`fixed inset-0 flex w-full overflow-hidden bg-[var(--canvas)] text-[var(--ink)] ${
         useSideRails ? 'flex-row' : 'flex-col'
       }`}
     >
