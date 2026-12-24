@@ -154,3 +154,27 @@ export function getChapterForPage(pdfPage: number): ChapterEntry {
   }
   return current;
 }
+
+export function getAdjacentChapters(pdfPage: number): {
+  prev: ChapterEntry | null;
+  next: ChapterEntry | null;
+  current: ChapterEntry;
+} {
+  let idx = 0;
+  for (let i = 0; i < TABLE_OF_CONTENTS.length; i++) {
+    if (TABLE_OF_CONTENTS[i].pdfPage <= pdfPage) {
+      idx = i;
+    } else {
+      break;
+    }
+  }
+  const current = TABLE_OF_CONTENTS[idx];
+  const prev =
+    pdfPage > current.pdfPage
+      ? current
+      : idx > 0
+      ? TABLE_OF_CONTENTS[idx - 1]
+      : null;
+  const next = idx < TABLE_OF_CONTENTS.length - 1 ? TABLE_OF_CONTENTS[idx + 1] : null;
+  return { prev, next, current };
+}

@@ -8,6 +8,14 @@ import {VitePWA} from 'vite-plugin-pwa';
 function resolveSiteUrl(): string {
   const explicit = (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim();
   if (explicit) return explicit.replace(/\/+$/, '');
+  const cnamePath = path.resolve(__dirname, 'public/CNAME');
+  if (fs.existsSync(cnamePath)) {
+    const raw = fs.readFileSync(cnamePath, 'utf8').trim().split(/\s+/)[0] || '';
+    const cleaned = raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(cleaned)) {
+      return `https://${cleaned}`;
+    }
+  }
   const ghRepo = (process.env.GITHUB_REPOSITORY || '').trim();
   if (ghRepo.includes('/')) {
     const [owner, repo] = ghRepo.split('/');

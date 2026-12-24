@@ -21,10 +21,17 @@ import {
   saveLocalPrefs,
   loadLocalBookmarks,
   saveLocalBookmarks,
+  loadNightDim,
+  saveNightDim,
 } from './lib/localStore';
 import { pageFlipAudio } from './lib/pageFlipAudio';
-import { TOTAL_PAGES, getChapterForPage, getPrintedPageLabel } from './data/bookData';
-import type { BookmarkItem, ReaderPreferences } from './types';
+import {
+  TOTAL_PAGES,
+  getChapterForPage,
+  getAdjacentChapters,
+  getPrintedPageLabel,
+} from './data/bookData';
+import type { BookmarkItem, ReaderPreferences, ThemeMode } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopBar } from './components/TopBar';
 import { BottomControlBar } from './components/BottomControlBar';
@@ -40,6 +47,7 @@ import { ThumbnailsModal } from './components/ThumbnailsModal';
 import { BookInfoModal } from './components/BookInfoModal';
 import { ShareQrModal } from './components/ShareQrModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { ResumeReadingBanner } from './components/ResumeReadingBanner';
 
 function useViewportLayout(): {
   canSpread: boolean;
@@ -83,6 +91,8 @@ function ReaderApp() {
   const [fsChromeVisible, setFsChromeVisible] = useState<boolean>(false);
   const [chromeHidden, setChromeHidden] = useState<boolean>(false);
   const [pageAnnouncement, setPageAnnouncement] = useState<string>('');
+  const [nightDim, setNightDim] = useState<number>(() => loadNightDim());
+  const [resumeBannerOpen, setResumeBannerOpen] = useState<boolean>(false);
   const hasMountedPageRef = useRef(false);
 
   // Overlays
@@ -159,17 +169,34 @@ function ReaderApp() {
     });
   }, []);
 
-  // Apply Tailwind dark mode class on <html>
+  // Apply theme classes (.dark / .sepia) and night-mode page dimmer on <html>
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', prefs.theme === 'dark');
-  }, [prefs.theme]);
+    const root = document.documentElement;
+    root.classList.toggle('dark', prefs.theme === 'dark');
+    root.classList.toggle('sepia', prefs.theme === 'sepia');
+    root.style.setProperty('--night-page-dim', String(nightDim));
+  }, [prefs.theme, nightDim]);
 
-  // Show gentle resume notice once on initial load if returning to a saved page > 1
+  const handleNightDimChange = useCallback((value: number) => {
+    const clamped = Math.max(0.55, Math.min(1, Math.round(value * 100) / 100));
+    setNightDim(clamped);
+    saveNightDim(clamped);
+  }, []);
+
+  // Show refined return banner once on initial load if returning to a saved page > 1
   useEffect(() => {
-    if (initialPageRef.current > 1) {
-      showToast(`تم استكمال القراءة من صفحة ${initialPageRef.current}`, 3000);
+    if (initialPageRef.current <= 1) return;
+    setResumeBannerOpen(true);
+    const timer = window.setTimeout(() => setResumeBannerOpen(false), 9000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Auto-dismiss return banner when the user opens an overlay or navigates away
+  useEffect(() => {
+    if (resumeBannerOpen && (anyOverlayOpen || currentPage !== initialPageRef.current)) {
+      setResumeBannerOpen(false);
     }
-  }, [showToast]);
+  }, [resumeBannerOpen, anyOverlayOpen, currentPage]);
 
   // Listen for browser fullscreen state + fallback pseudo-fullscreen toggle
   useEffect(() => {
@@ -510,9 +537,18 @@ function ReaderApp() {
   }, [prefs.soundEnabled, updatePrefs, showToast]);
 
   const handleToggleTheme = useCallback(() => {
-    const next = prefs.theme === 'light' ? 'dark' : 'light';
+    const next: ThemeMode =
+      prefs.theme === 'light' ? 'sepia' : prefs.theme === 'sepia' ? 'dark' : 'light';
     updatePrefs({ theme: next });
-  }, [prefs.theme, updatePrefs]);
+    showToast(
+      next === 'sepia'
+        ? 'وضع الورق الدافئ (سيبيا)'
+        : next === 'dark'
+        ? 'الوضع الليلي'
+        : 'الوضع النهاري',
+      1800
+    );
+  }, [prefs.theme, updatePrefs, showToast]);
 
   // Global keyboard shortcuts (RTL-native arrows)
   useEffect(() => {
@@ -562,9 +598,23 @@ function ReaderApp() {
       } else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         setZoom((z) => Math.min(2.5, Math.round((z + 0.25) * 100) / 100));
-      } else if (e.key === '-') {
+      } else if (e.key === '-' ) {
         e.preventDefault();
         setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100));
+      } else if (e.key === 'PageDown' || e.key === '[') {
+        const { next } = getAdjacentChapters(currentPage);
+        if (next) {
+          e.preventDefault();
+          handleJumpToPage(next.pdfPage);
+          showToast(`فصل: ${next.title}`, 1800);
+        }
+      } else if (e.key === 'PageUp' || e.key === ']') {
+        const { prev } = getAdjacentChapters(currentPage);
+        if (prev) {
+          e.preventDefault();
+          handleJumpToPage(prev.pdfPage);
+          showToast(`فصل: ${prev.title}`, 1800);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -581,6 +631,8 @@ function ReaderApp() {
     handleToggleFullscreen,
     handleToggleSound,
     handleQuickToggleBookmark,
+    currentPage,
+    showToast,
   ]);
 
   return (
@@ -601,6 +653,19 @@ function ReaderApp() {
 
       {/* Offline / online indicator for PWA offline reading */}
       <OfflineIndicator />
+
+      {/* Quiet return card for returning readers */}
+      <ResumeReadingBanner
+        visible={resumeBannerOpen && !isFullscreen}
+        pageNumber={currentPage}
+        hasSideRails={useSideRails}
+        onContinue={() => setResumeBannerOpen(false)}
+        onStartFromCover={() => {
+          setResumeBannerOpen(false);
+          handleJumpToPage(1);
+        }}
+        onDismiss={() => setResumeBannerOpen(false)}
+      />
 
       {/* Whisper-thin top progress hairline for spread mode */}
       <AnimatePresence initial={false}>
@@ -809,6 +874,9 @@ function ReaderApp() {
       <TableOfContentsDrawer
         open={tocOpen}
         currentPage={currentPage}
+        theme={prefs.theme}
+        nightDim={nightDim}
+        onNightDimChange={handleNightDimChange}
         onClose={() => setTocOpen(false)}
         onSelectPage={handleJumpToPage}
       />

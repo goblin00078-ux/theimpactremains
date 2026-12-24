@@ -5,6 +5,7 @@ const STORAGE_KEYS = {
   page: 'yabqa_athar_page_v1',
   prefs: 'yabqa_athar_prefs_v1',
   bookmarks: 'yabqa_athar_bookmarks_v1',
+  nightDim: 'yabqa_athar_night_dim_v1',
 } as const;
 
 export const DEFAULT_PREFS: ReaderPreferences = {
@@ -45,7 +46,10 @@ export function loadLocalPrefs(): ReaderPreferences {
         parsed.viewMode === 'auto' || parsed.viewMode === 'single' || parsed.viewMode === 'spread'
           ? parsed.viewMode
           : DEFAULT_PREFS.viewMode,
-      theme: parsed.theme === 'dark' || parsed.theme === 'light' ? parsed.theme : DEFAULT_PREFS.theme,
+      theme:
+        parsed.theme === 'dark' || parsed.theme === 'sepia' || parsed.theme === 'light'
+          ? parsed.theme
+          : DEFAULT_PREFS.theme,
       soundEnabled:
         typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : DEFAULT_PREFS.soundEnabled,
     };
@@ -113,6 +117,28 @@ export function saveLocalBookmarks(bookmarks: BookmarkItem[]): void {
       updatedAtMs: item.updatedAtMs,
     }));
     localStorage.setItem(STORAGE_KEYS.bookmarks, JSON.stringify(bounded));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadNightDim(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.nightDim);
+    const parsed = raw ? parseFloat(raw) : 0.82;
+    if (Number.isFinite(parsed) && parsed >= 0.55 && parsed <= 1) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 0.82;
+}
+
+export function saveNightDim(value: number): void {
+  try {
+    const clamped = Math.max(0.55, Math.min(1, Math.round(value * 100) / 100));
+    localStorage.setItem(STORAGE_KEYS.nightDim, String(clamped));
   } catch {
     // ignore storage errors
   }

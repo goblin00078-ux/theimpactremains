@@ -1,11 +1,17 @@
 import { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Bookmark, Trash2, Cloud } from 'lucide-react';
+import { X, Bookmark, Trash2, Cloud, Share2, Download } from 'lucide-react';
 import type { BookmarkItem } from '../types';
-import { TOTAL_PAGES, getChapterForPage, getPrintedPageLabel } from '../data/bookData';
+import {
+  BOOK_METADATA,
+  TOTAL_PAGES,
+  getChapterForPage,
+  getPrintedPageLabel,
+} from '../data/bookData';
 import { FIELD_LIMITS } from '../lib/firebase';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { cn } from '../lib/cn';
+import { QuoteCardModal } from './QuoteCardModal';
 
 interface BookmarksDrawerProps {
   open: boolean;
@@ -69,8 +75,40 @@ export function BookmarksDrawer({
     setNote(match?.note ?? '');
   }, [open, targetPage, bookmarks]);
 
+  const [quoteItem, setQuoteItem] = useState<{
+    pageNumber: number;
+    label: string;
+    note: string;
+  } | null>(null);
+
   const handleSave = () => {
     onSaveBookmark(targetPage, label.trim() || defaultLabel, note.trim());
+  };
+
+  const handleExportNotes = () => {
+    if (bookmarks.length === 0) return;
+    const lines: string[] = [
+      `ملاحظات وإشارات كتاب «${BOOK_METADATA.title}»`,
+      BOOK_METADATA.author,
+      '─'.repeat(36),
+      '',
+    ];
+    for (const bm of bookmarks) {
+      const pageLabel = getPrintedPageLabel(bm.pageNumber);
+      const chapter = getChapterForPage(bm.pageNumber).title;
+      lines.push(`• ${bm.label || chapter} (${pageLabel} - ملف ${bm.pageNumber})`);
+      if (bm.note.trim()) {
+        lines.push(`  ${bm.note.trim()}`);
+      }
+      lines.push('');
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'ملاحظات-يبقى-الأثر.txt';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -250,14 +288,31 @@ export function BookmarksDrawer({
                               </p>
                             )}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteBookmark(bm.pageNumber)}
-                            aria-label={`حذف إشارة صفحة ${bm.pageNumber}`}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-black/5 hover:text-red-700"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex shrink-0 flex-col items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQuoteItem({
+                                  pageNumber: bm.pageNumber,
+                                  label: bm.label,
+                                  note: bm.note,
+                                })
+                              }
+                              aria-label={`مشاركة بطاقة اقتباس صفحة ${bm.pageNumber}`}
+                              title="تحويل إلى بطاقة اقتباس"
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                            >
+                              <Share2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteBookmark(bm.pageNumber)}
+                              aria-label={`حذف إشارة صفحة ${bm.pageNumber}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-black/5 hover:text-red-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </motion.li>
                     ))}
@@ -265,6 +320,19 @@ export function BookmarksDrawer({
                 </ul>
               )}
             </div>
+
+            {bookmarks.length > 0 && (
+              <div className="border-t border-[var(--border-hairline)] px-4 py-2.5">
+                <button
+                  type="button"
+                  onClick={handleExportNotes}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  تصدير جميع الملاحظات (.txt)
+                </button>
+              </div>
+            )}
 
             {!isSignedIn && (
               <div className="border-t border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-4 py-3">
@@ -281,6 +349,14 @@ export function BookmarksDrawer({
           </motion.aside>
         </motion.div>
       )}
+
+      <QuoteCardModal
+        open={quoteItem !== null}
+        pageNumber={quoteItem?.pageNumber ?? currentPage}
+        initialLabel={quoteItem?.label ?? ''}
+        initialNote={quoteItem?.note ?? ''}
+        onClose={() => setQuoteItem(null)}
+      />
     </AnimatePresence>
   );
 }

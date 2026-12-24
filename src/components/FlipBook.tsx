@@ -386,7 +386,7 @@ const PageImage = memo(function PageImage({
   };
 
   return (
-    <div className="relative h-full w-full bg-[#fbfaf7]">
+    <div className="book-page-image relative h-full w-full bg-[#fbfaf7]">
       {/* Lightweight blurred thumbnail preview avoids white flash while full page decodes */}
       {!effectiveLoaded && (
         <img
@@ -539,7 +539,7 @@ function FoldedLeafOverlay({
         }}
       >
         <div
-          className="absolute inset-0 overflow-hidden bg-[#faf8f3]"
+          className="book-page-image absolute inset-0 overflow-hidden bg-[#faf8f3]"
           style={{ clipPath: peeledClip, WebkitClipPath: peeledClip, willChange: 'clip-path' }}
         >
           {translucentSingleBack ? (

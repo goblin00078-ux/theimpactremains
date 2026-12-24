@@ -71,7 +71,7 @@ service cloud.firestore {
         && data.viewMode is string
         && (data.viewMode == 'auto' || data.viewMode == 'single' || data.viewMode == 'spread')
         && data.theme is string
-        && (data.theme == 'light' || data.theme == 'dark')
+        && (data.theme == 'light' || data.theme == 'sepia' || data.theme == 'dark')
         && data.soundEnabled is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

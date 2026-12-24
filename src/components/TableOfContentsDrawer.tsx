@@ -1,19 +1,24 @@
 import { useState, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Search, Clock } from 'lucide-react';
+import { X, Search, Clock, ChevronRight, ChevronLeft, SunMedium } from 'lucide-react';
 import {
   TABLE_OF_CONTENTS,
   TOTAL_PAGES,
   getChapterForPage,
+  getAdjacentChapters,
   estimateRemainingReadingMinutes,
   BOOK_METADATA,
 } from '../data/bookData';
+import type { ThemeMode } from '../types';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { cn } from '../lib/cn';
 
 interface TableOfContentsDrawerProps {
   open: boolean;
   currentPage: number;
+  theme: ThemeMode;
+  nightDim: number;
+  onNightDimChange: (value: number) => void;
   onClose: () => void;
   onSelectPage: (pdfPage: number) => void;
 }
@@ -21,6 +26,9 @@ interface TableOfContentsDrawerProps {
 export function TableOfContentsDrawer({
   open,
   currentPage,
+  theme,
+  nightDim,
+  onNightDimChange,
   onClose,
   onSelectPage,
 }: TableOfContentsDrawerProps) {
@@ -29,6 +37,7 @@ export function TableOfContentsDrawer({
   useFocusTrap(drawerRef, open);
 
   const activeChapter = getChapterForPage(currentPage);
+  const { prev: prevChapter, next: nextChapter } = getAdjacentChapters(currentPage);
   const progressPercent = Math.round(((currentPage - 1) / Math.max(1, TOTAL_PAGES - 1)) * 100);
   const remainingMinutes = estimateRemainingReadingMinutes(currentPage);
 
@@ -113,6 +122,62 @@ export function TableOfContentsDrawer({
                   }}
                 />
               </div>
+
+              {/* Quick previous / next chapter navigation */}
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={!prevChapter}
+                  onClick={() => {
+                    if (prevChapter) {
+                      onSelectPage(prevChapter.pdfPage);
+                      onClose();
+                    }
+                  }}
+                  title={prevChapter ? `الفصل السابق: ${prevChapter.title}` : undefined}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2 py-1.5 text-[11px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-35"
+                >
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">الفصل السابق</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!nextChapter}
+                  onClick={() => {
+                    if (nextChapter) {
+                      onSelectPage(nextChapter.pdfPage);
+                      onClose();
+                    }
+                  }}
+                  title={nextChapter ? `الفصل التالي: ${nextChapter.title}` : undefined}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2 py-1.5 text-[11px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-35"
+                >
+                  <span className="truncate">الفصل التالي</span>
+                  <ChevronLeft className="h-3.5 w-3.5 shrink-0" />
+                </button>
+              </div>
+
+              {/* Calm night-mode page brightness dimmer */}
+              {theme === 'dark' && (
+                <div className="mt-2.5 flex items-center gap-2 border-t border-[var(--border-hairline)] pt-2">
+                  <SunMedium className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                  <span className="shrink-0 text-[10.5px] text-[var(--ink-muted)]">سطوع الصفحات</span>
+                  <input
+                    id="night-dim-slider"
+                    type="range"
+                    min={0.55}
+                    max={1}
+                    step={0.05}
+                    value={nightDim}
+                    onChange={(e) => onNightDimChange(parseFloat(e.target.value))}
+                    aria-label="سطوع الصفحات في الوضع الليلي"
+                    className="book-slider h-1 flex-1 bg-[var(--border-strong)] rounded-full"
+                  />
+                  <span className="font-mono-num w-8 shrink-0 text-left text-[10.5px] text-[var(--ink-muted)]">
+                    {Math.round(nightDim * 100)}%
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="border-b border-[var(--border-hairline)] px-4 py-3">

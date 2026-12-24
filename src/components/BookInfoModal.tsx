@@ -1,9 +1,10 @@
 import { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Download, QrCode } from 'lucide-react';
+import { X, Download, QrCode, WifiOff, CheckCircle2 } from 'lucide-react';
 import { BOOK_METADATA, PDF_DOWNLOAD_URL, getPageThumbUrl } from '../data/bookData';
 import { assetUrl } from '../lib/assetUrl';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { useOfflinePack } from '../hooks/useOfflinePack';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface BookInfoModalProps {
@@ -15,6 +16,7 @@ interface BookInfoModalProps {
 export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
+  const offline = useOfflinePack();
 
   return (
     <AnimatePresence>
@@ -117,6 +119,59 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
                     </motion.button>
                     <PWAInstallButton variant="button" />
                   </div>
+
+                  {offline.supported && (
+                    <div className="mt-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+                          {offline.status === 'ready' ? (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                          ) : (
+                            <WifiOff className="h-4 w-4 text-[var(--accent)]" />
+                          )}
+                          <span>
+                            {offline.status === 'ready'
+                              ? 'الكتاب جاهز للقراءة دون إنترنت'
+                              : offline.status === 'downloading'
+                              ? `جارٍ حفظ الصفحات (${offline.downloaded}/${offline.total})`
+                              : offline.status === 'error'
+                              ? 'تعذر الحفظ — تأكد من الاتصال وحاول مجدداً'
+                              : 'حفظ الكتاب للقراءة دون إنترنت (~9 MB)'}
+                          </span>
+                        </div>
+                        {offline.status === 'downloading' ? (
+                          <button
+                            type="button"
+                            onClick={offline.cancelDownload}
+                            className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                          >
+                            إلغاء
+                          </button>
+                        ) : offline.status !== 'ready' ? (
+                          <button
+                            type="button"
+                            onClick={() => void offline.startDownload()}
+                            className="rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1 text-[11px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-white dark:hover:text-[#161009]"
+                          >
+                            حفظ الآن
+                          </button>
+                        ) : null}
+                      </div>
+                      {(offline.status === 'downloading' || (offline.downloaded > 0 && offline.status !== 'ready')) && (
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
+                          <div
+                            className="h-full rounded-full transition-all duration-200"
+                            style={{
+                              width: `${offline.progressPercent}%`,
+                              marginRight: 0,
+                              marginLeft: 'auto',
+                              background: 'linear-gradient(to left, var(--brass-bottom), var(--brass-top))',
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

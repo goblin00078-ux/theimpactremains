@@ -150,7 +150,9 @@ export async function ensureAndLoadReaderProfile(
           ? data.viewMode
           : fallbackPrefs.viewMode;
       const theme: ThemeMode =
-        data.theme === 'dark' || data.theme === 'light' ? data.theme : fallbackPrefs.theme;
+        data.theme === 'dark' || data.theme === 'sepia' || data.theme === 'light'
+          ? data.theme
+          : fallbackPrefs.theme;
       const soundEnabled =
         typeof data.soundEnabled === 'boolean' ? data.soundEnabled : fallbackPrefs.soundEnabled;
       return {
