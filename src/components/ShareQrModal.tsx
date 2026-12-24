@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import QRCode from 'qrcode';
 import { X, Copy, Check, Download, Share2 } from 'lucide-react';
 import { BOOK_METADATA } from '../data/bookData';
+import { assetUrl } from '../lib/assetUrl';
 
 interface ShareQrModalProps {
   open: boolean;
@@ -10,9 +11,9 @@ interface ShareQrModalProps {
 }
 
 /**
- * Always resolves the live deployed site URL automatically from window.location.
- * Zero hardcoded domains: after publishing or attaching a custom domain, the QR
- * code immediately encodes that real production address.
+- Always resolves the live deployed site URL automatically from window.location.
+- Zero hardcoded domains: after publishing or attaching a custom domain, the QR
+- code immediately encodes that real production address.
  */
 function getLiveSiteUrl(): string {
   if (typeof window === 'undefined') return '';
@@ -49,11 +50,11 @@ function isFinderCell(row: number, col: number, count: number): boolean {
 }
 
 /**
- * Ultra-sharp 2x museum-grade luxury QR poster card (1080x1380):
- *  - Double champagne-brass hairline frame with diamond finials & corner ticks
- *  - Sculpted rounded QR dots + custom brushed-brass finder eyes
- *  - Centered heritage octagonal crest emblem cushion
- *  - Title, author, scan invitation & requested description (no raw URL printed)
+- Ultra-sharp 2x museum-grade luxury QR poster card (1080x1380):
+-  - Double champagne-brass hairline frame with diamond finials & corner ticks
+-  - Sculpted rounded QR dots + custom brushed-brass finder eyes
+-  - Centered heritage octagonal crest emblem cushion
+-  - Title, author, scan invitation & requested description (no raw URL printed)
  */
 function renderLuxuryQrPoster(
   canvas: HTMLCanvasElement,
@@ -310,7 +311,7 @@ export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
     let cancelled = false;
     const titleImg = new Image();
     titleImg.crossOrigin = 'anonymous';
-    titleImg.src = '/book-title-dark.png';
+    titleImg.src = assetUrl('/book-title-dark.png');
 
     const draw = () => {
       if (cancelled || !canvasRef.current) return;
