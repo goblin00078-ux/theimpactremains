@@ -4,7 +4,7 @@ import { assetUrl } from '../lib/assetUrl';
 export const TOTAL_PAGES = 90;
 export const TOTAL_SPREADS = 46; // 0: cover [1], 1..44: [2,3]..[88,89], 45: back [90]
 export const PAGE_ASPECT_RATIO = 1043.04 / 1451.52; // ~0.7186 from PDF MediaBox
-export const PDF_DOWNLOAD_URL = assetUrl('/assets/aistudio/01-01_combined_68644e23.pdf');
+export const PDF_DOWNLOAD_URL = assetUrl('/aistudio/01-01_combined_68644e23.pdf');
 
 export const BOOK_METADATA = {
   title: 'يبقى الأثر',
