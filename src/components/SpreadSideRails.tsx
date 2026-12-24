@@ -111,7 +111,7 @@ export function RightSpreadRail({
   return (
     <aside
       aria-label="قائمة الكتاب الرئيسية"
-      className="pointer-events-auto relative z-40 box-content flex h-full w-[62px] shrink-0 flex-col items-center justify-between border-l border-[var(--border-hairline)] bg-[var(--surface)] py-2 pr-[env(safe-area-inset-right)] backdrop-blur-2xl sm:py-3.5 [@media(min-height:540px)]:w-[76px]"
+      className="pointer-events-auto relative z-40 flex h-full w-[60px] shrink-0 flex-col items-center justify-between border-l border-[var(--border-hairline)] bg-[var(--surface)] py-2 backdrop-blur-2xl sm:py-3.5 [@media(min-height:540px)]:w-[76px]"
     >
       {/* Subtle vertical brass edge light catch */}
       <div
@@ -340,7 +340,7 @@ export function LeftSpreadRail({
   return (
     <aside
       aria-label="أدوات القراءة والتقليب"
-      className="pointer-events-auto relative z-40 box-content flex h-full w-[62px] shrink-0 flex-col items-center justify-between border-r border-[var(--border-hairline)] bg-[var(--surface)] py-2 pl-[env(safe-area-inset-left)] backdrop-blur-2xl sm:py-3.5 [@media(min-height:540px)]:w-[76px]"
+      className="pointer-events-auto relative z-40 flex h-full w-[60px] shrink-0 flex-col items-center justify-between border-r border-[var(--border-hairline)] bg-[var(--surface)] py-2 backdrop-blur-2xl sm:py-3.5 [@media(min-height:540px)]:w-[76px]"
     >
       {/* Subtle vertical brass edge light catch */}
       <div
