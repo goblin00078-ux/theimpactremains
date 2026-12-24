@@ -402,12 +402,14 @@ export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
             exit={{ opacity: 0, scale: 0.96, y: 10 }}
             transition={{ type: 'spring', stiffness: 360, damping: 30 }}
             onClick={(e) => e.stopPropagation()}
-            className="luxury-panel flex max-h-[94vh] w-full max-w-md flex-col overflow-hidden rounded-2xl text-[var(--ink)]"
+            className="luxury-panel flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl text-[var(--ink)] [@media(orientation:landscape)_and_(max-height:540px)]:max-w-xl"
           >
             <div className="brass-hairline-top h-[1.5px] w-full shrink-0" />
 
-            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
-              <h2 className="font-display text-2xl font-bold leading-normal">مشاركة الكتاب</h2>
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-4 py-2.5 sm:px-5 sm:py-3.5">
+              <h2 className="font-display text-lg font-bold leading-snug sm:text-2xl">
+                مشاركة الكتاب
+              </h2>
               <button
                 type="button"
                 onClick={onClose}
@@ -418,73 +420,77 @@ export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
               </button>
             </div>
 
-            <div className="quiet-scroll flex-1 overflow-y-auto px-5 py-4">
+            <div className="quiet-scroll flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 sm:gap-3.5 sm:px-5 sm:py-4 [@media(orientation:landscape)_and_(max-height:540px)]:flex-row [@media(orientation:landscape)_and_(max-height:540px)]:items-center [@media(orientation:landscape)_and_(max-height:540px)]:gap-5 [@media(orientation:landscape)_and_(max-height:540px)]:py-3">
               {/* Bespoke 2x Retina Luxury QR Poster Canvas */}
-              <div className="mx-auto flex max-w-[276px] justify-center">
+              <div className="mx-auto flex w-full max-w-[216px] shrink-0 justify-center min-[390px]:max-w-[244px] sm:max-w-[264px] [@media(orientation:landscape)_and_(max-height:540px)]:mx-0 [@media(orientation:landscape)_and_(max-height:540px)]:w-auto [@media(orientation:landscape)_and_(max-height:540px)]:max-w-none">
                 <canvas
                   ref={canvasRef}
-                  className="h-auto w-full rounded-[20px] shadow-[0_18px_46px_-14px_rgba(0,0,0,0.3)] ring-1 ring-black/5 dark:ring-white/10"
+                  className="h-auto w-full rounded-[18px] shadow-[0_14px_36px_-12px_rgba(0,0,0,0.28)] ring-1 ring-black/5 dark:ring-white/10 sm:rounded-[20px] [@media(orientation:landscape)_and_(max-height:540px)]:max-h-[calc(90dvh-82px)] [@media(orientation:landscape)_and_(max-height:540px)]:w-auto"
                 />
               </div>
 
-              <p className="mt-3 text-center text-[11px] text-[var(--ink-muted)]">
-                امسح الرمز لفتح الكتاب مباشرة أو انسخ الرابط للمشاركة
-              </p>
+              {/* Details & Actions column (stacks cleanly in portrait, sits beside QR in landscape) */}
+              <div className="flex min-w-0 flex-1 flex-col justify-center gap-2.5 sm:gap-3">
+                <p className="text-center text-[11.5px] leading-relaxed text-[var(--ink-muted)] sm:text-xs [@media(orientation:landscape)_and_(max-height:540px)]:text-right">
+                  امسح الرمز لفتح الكتاب مباشرة أو انسخ الرابط للمشاركة
+                </p>
 
-              {/* Direct link copy strip */}
-              <div className="mt-3 flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1.5">
-                <input
-                  id="share-book-url"
-                  name="shareBookUrl"
-                  type="text"
-                  readOnly
-                  dir="ltr"
-                  value={shareUrl}
-                  aria-label="رابط الكتاب"
-                  className="font-mono-num min-w-0 flex-1 bg-transparent px-2 text-xs text-[var(--ink-muted)] focus:outline-none"
-                />
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.94 }}
-                  onClick={handleCopy}
-                  className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      تم النسخ
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      نسخ
-                    </>
-                  )}
-                </motion.button>
-              </div>
-
-              {/* Primary Actions */}
-              <div className="mt-3 flex items-center gap-2">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.97 }}
-                  onClick={handleDownloadQr}
-                  className="btn-brass flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold sm:text-sm"
-                >
-                  <Download className="h-4 w-4" />
-                  حفظ بطاقة QR
-                </motion.button>
-                {canNativeShare && (
+                {/* Direct link copy strip */}
+                <div className="flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1.5">
+                  <input
+                    id="share-book-url"
+                    name="shareBookUrl"
+                    type="text"
+                    readOnly
+                    dir="ltr"
+                    value={shareUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    aria-label="رابط الكتاب"
+                    className="font-mono-num min-w-0 flex-1 truncate bg-transparent px-2 text-[11.5px] text-[var(--ink-muted)] focus:outline-none sm:text-xs"
+                  />
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.95 }}
-                    onClick={handleNativeShare}
-                    className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    whileTap={{ scale: 0.94 }}
+                    onClick={handleCopy}
+                    className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
                   >
-                    <Share2 className="h-4 w-4" />
-                    إرسال
+                    {copied ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        تم النسخ
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        نسخ
+                      </>
+                    )}
                   </motion.button>
-                )}
+                </div>
+
+                {/* Primary Actions — equal height, thumb-friendly */}
+                <div className={canNativeShare ? 'grid grid-cols-[1fr_auto] gap-2 sm:flex sm:w-full' : 'w-full'}>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.97 }}
+                    onClick={handleDownloadQr}
+                    className="btn-brass flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold sm:h-10 sm:flex-1 sm:text-sm"
+                  >
+                    <Download className="h-4 w-4 shrink-0" />
+                    حفظ بطاقة QR
+                  </motion.button>
+                  {canNativeShare && (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={handleNativeShare}
+                      className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] sm:h-10 sm:px-5 sm:text-sm"
+                    >
+                      <Share2 className="h-4 w-4 shrink-0" />
+                      إرسال
+                    </motion.button>
+                  )}
+                </div>
               </div>
             </div>
           </motion.div>
