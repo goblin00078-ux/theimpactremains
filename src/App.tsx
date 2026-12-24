@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Minimize2 } from 'lucide-react';
+import { Minimize2, Maximize2 } from 'lucide-react';
 import {
   auth,
   signInWithGoogle,
@@ -41,13 +41,20 @@ import { BookInfoModal } from './components/BookInfoModal';
 import { ShareQrModal } from './components/ShareQrModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
-function useViewportLayout(): { canSpread: boolean; isLandscape: boolean } {
+function useViewportLayout(): {
+  canSpread: boolean;
+  isLandscape: boolean;
+  isCompactHeight: boolean;
+} {
   const measure = () => {
-    if (typeof window === 'undefined') return { canSpread: true, isLandscape: true };
+    if (typeof window === 'undefined') {
+      return { canSpread: true, isLandscape: true, isCompactHeight: false };
+    }
     const landscape = window.innerWidth > window.innerHeight;
     return {
       canSpread: landscape && window.innerWidth >= 680,
       isLandscape: landscape && window.innerWidth >= 540,
+      isCompactHeight: window.innerHeight < 520,
     };
   };
 
@@ -97,15 +104,27 @@ function ReaderApp() {
   const lastSavedCloudPageRef = useRef<number>(currentPage);
   const rootContainerRef = useRef<HTMLDivElement>(null);
 
-  const { canSpread, isLandscape } = useViewportLayout();
+  const { canSpread, isLandscape, isCompactHeight } = useViewportLayout();
   const isSpread = useMemo(() => {
     if (prefs.viewMode === 'spread') return true;
     if (prefs.viewMode === 'single') return false;
     return canSpread;
   }, [prefs.viewMode, canSpread]);
 
+  const isStandalonePwa =
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches);
+
   const useSideRails = !isFullscreen && isLandscape;
   const anyOverlayOpen = tocOpen || bookmarksOpen || thumbnailsOpen || infoOpen || shareOpen;
+  const showLandscapeFsPrompt =
+    isLandscape &&
+    isCompactHeight &&
+    !isFullscreen &&
+    !chromeHidden &&
+    !isStandalonePwa &&
+    !anyOverlayOpen;
 
   // Reset hidden chrome whenever entering fullscreen or opening a drawer
   useEffect(() => {
@@ -647,6 +666,26 @@ function ReaderApp() {
           onZoomChange={setZoom}
           onToggleChrome={!isFullscreen ? () => setChromeHidden((v) => !v) : undefined}
         />
+
+        {/* One-tap fullscreen pill on landscape mobile browsers to collapse address bar */}
+        <AnimatePresence>
+          {showLandscapeFsPrompt && (
+            <motion.button
+              key="landscape-fs-prompt"
+              type="button"
+              initial={{ opacity: 0, y: -12, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+              onClick={handleToggleFullscreen}
+              aria-label="إخفاء شريط المتصفح والدخول لملء الشاشة"
+              className="btn-brass fixed top-2.5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-semibold shadow-lg"
+            >
+              <Maximize2 className="h-3.5 w-3.5" strokeWidth={2.2} />
+              <span>ملء الشاشة الكامل</span>
+            </motion.button>
+          )}
+        </AnimatePresence>
 
         {/* Ultra-minimal floating Exit Fullscreen button (appears ONLY on hover/tap in fullscreen!) */}
         <AnimatePresence>

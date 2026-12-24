@@ -131,12 +131,12 @@ export function RightSpreadRail({
       </button>
 
       {/* Hairline divider */}
-      <div className="my-1.5 h-[1px] w-9 shrink-0 bg-[var(--border-hairline)] sm:my-2" />
+      <div className="my-1 h-[1px] w-8 shrink-0 bg-[var(--border-hairline)] [@media(min-height:540px)]:my-2 [@media(min-height:540px)]:w-9" />
 
       {/* Middle: Vertical Page Navigation Icons */}
       <nav
         aria-label="أقسام القارئ"
-        className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-1 overflow-y-auto px-1.5 py-1 sm:gap-1.5"
+        className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center justify-start gap-0.5 overflow-y-auto px-1.5 py-0.5 [@media(min-height:540px)]:justify-center [@media(min-height:540px)]:gap-1.5 [@media(min-height:540px)]:py-1"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -150,7 +150,7 @@ export function RightSpreadRail({
               title={item.label}
               aria-label={item.label}
               className={cn(
-                'relative flex w-full flex-col items-center justify-center gap-1 rounded-xl px-1 py-2.5 text-[10px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)]',
+                'relative flex w-full shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--accent)] [@media(min-height:540px)]:py-2.5',
                 isActive
                   ? 'text-[var(--accent)]'
                   : 'text-[var(--ink-muted)] hover:bg-[var(--accent-soft)]/50 hover:text-[var(--ink)]'
@@ -164,21 +164,23 @@ export function RightSpreadRail({
                 />
               )}
               <span className="relative z-10 flex items-center justify-center">
-                <Icon className="h-[19px] w-[19px]" strokeWidth={1.75} />
+                <Icon className="h-[18px] w-[18px] [@media(min-height:540px)]:h-[19px] [@media(min-height:540px)]:w-[19px]" strokeWidth={1.75} />
                 {item.count !== undefined && item.count > 0 && (
                   <span className="font-mono-num absolute -top-1.5 -left-2 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[9px] font-bold text-white shadow-xs dark:text-[#161009]">
                     {item.count}
                   </span>
                 )}
               </span>
-              <span className="relative z-10 leading-none">{item.label}</span>
+              <span className="relative z-10 hidden leading-none [@media(min-height:540px)]:inline">
+                {item.label}
+              </span>
             </motion.button>
           );
         })}
       </nav>
 
       {/* Hairline divider */}
-      <div className="my-1.5 h-[1px] w-9 shrink-0 bg-[var(--border-hairline)] sm:my-2" />
+      <div className="my-1 h-[1px] w-8 shrink-0 bg-[var(--border-hairline)] [@media(min-height:540px)]:my-2 [@media(min-height:540px)]:w-9" />
 
       {/* Bottom: Account / Google Sign-In */}
       <div ref={menuRef} className="relative flex w-full flex-col items-center px-2 pt-0.5">
@@ -251,12 +253,12 @@ export function RightSpreadRail({
             onClick={onSignIn}
             title="تسجيل الدخول بحساب Google لحفظ مكان القراءة"
             aria-label="تسجيل الدخول"
-            className="flex w-full flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            className="flex w-full flex-col items-center gap-1 rounded-xl px-1 py-1 text-[10px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] [@media(min-height:540px)]:py-2"
           >
-            <span className="btn-brass flex h-9 w-9 items-center justify-center rounded-xl">
+            <span className="btn-brass flex h-8 w-8 items-center justify-center rounded-xl [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9">
               <LogIn className="h-4 w-4" strokeWidth={2.1} />
             </span>
-            <span>دخول</span>
+            <span className="hidden [@media(min-height:540px)]:inline">دخول</span>
           </motion.button>
         )}
       </div>
@@ -347,34 +349,36 @@ export function LeftSpreadRail({
       />
 
       {/* Top: Brushed-Brass Fullscreen Button */}
-      <div className="flex shrink-0 flex-col items-center gap-1">
+      <div className="flex shrink-0 flex-col items-center gap-0.5 [@media(min-height:540px)]:gap-1">
         <motion.button
           type="button"
           whileTap={{ scale: 0.92 }}
           onClick={onToggleFullscreen}
           aria-label="ملء الشاشة"
           title="ملء الشاشة — الصفحات فقط (F)"
-          className="btn-brass flex h-10 w-10 items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+          className="btn-brass flex h-9 w-9 items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] [@media(min-height:540px)]:h-10 [@media(min-height:540px)]:w-10"
         >
-          <Maximize2 className="h-[18px] w-[18px]" strokeWidth={2.2} />
+          <Maximize2 className="h-[17px] w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={2.2} />
         </motion.button>
-        <span className="text-[9.5px] font-semibold text-[var(--accent)]">ملء</span>
+        <span className="hidden text-[9.5px] font-semibold text-[var(--accent)] [@media(min-height:540px)]:inline">
+          ملء
+        </span>
       </div>
 
       {/* Hairline divider */}
-      <div className="my-1.5 h-[1px] w-9 shrink-0 bg-[var(--border-hairline)] sm:my-2" />
+      <div className="my-1 h-[1px] w-8 shrink-0 bg-[var(--border-hairline)] [@media(min-height:540px)]:my-2 [@media(min-height:540px)]:w-9" />
 
       {/* Middle: Vertically Organized Premium Utility Controls */}
-      <div className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-0.5 overflow-y-auto px-1 py-0.5 sm:gap-1 sm:py-1">
+      <div className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center justify-start gap-0.5 overflow-y-auto px-1 py-0.5 [@media(min-height:540px)]:justify-center [@media(min-height:540px)]:gap-1 [@media(min-height:540px)]:py-1">
         <motion.button
           type="button"
           whileTap={{ scale: 0.92 }}
           onClick={onOpenShare}
           aria-label="مشاركة الكتاب ورمز QR"
           title="مشاركة الرابط ورمز QR"
-          className={railBtn}
+          className={cn(railBtn, 'h-8 w-8 [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9')}
         >
-          <QrCode className="h-[18px] w-[18px]" strokeWidth={1.85} />
+          <QrCode className="h-[17px] w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
         </motion.button>
 
         <motion.button
@@ -383,10 +387,17 @@ export function LeftSpreadRail({
           onClick={onToggleBookmark}
           aria-label={isBookmarked ? 'إزالة الإشارة المرجعية' : 'إضافة إشارة مرجعية'}
           title={isBookmarked ? 'إزالة الإشارة (B)' : 'حفظ الصفحة (B)'}
-          className={cn(railBtn, isBookmarked && 'bg-[var(--accent-soft)] text-[var(--accent)]')}
+          className={cn(
+            railBtn,
+            'h-8 w-8 [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9',
+            isBookmarked && 'bg-[var(--accent-soft)] text-[var(--accent)]'
+          )}
         >
           <Bookmark
-            className={cn('h-[18px] w-[18px]', isBookmarked && 'fill-current')}
+            className={cn(
+              'h-[17px] w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]',
+              isBookmarked && 'fill-current'
+            )}
             strokeWidth={1.85}
           />
         </motion.button>
@@ -399,12 +410,12 @@ export function LeftSpreadRail({
             isSpread ? 'التبديل إلى وضع الصفحة المفردة' : 'التبديل إلى وضع الصفحتين المتقابلتين'
           }
           title={isSpread ? 'وضع الصفحة المفردة' : 'وضع الصفحتين المتقابلتين'}
-          className={railBtn}
+          className={cn(railBtn, 'h-8 w-8 [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9')}
         >
           {isSpread ? (
-            <Smartphone className="h-[18px] w-[18px]" strokeWidth={1.85} />
+            <Smartphone className="h-[17px] w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
           ) : (
-            <BookOpen className="h-[18px] w-[18px]" strokeWidth={1.85} />
+            <BookOpen className="h-[17px] w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
           )}
         </motion.button>
 
@@ -414,12 +425,16 @@ export function LeftSpreadRail({
           onClick={onToggleSound}
           aria-label={soundEnabled ? 'كتم الصوت' : 'تفعيل الصوت'}
           title={soundEnabled ? 'كتم صوت الورق (M)' : 'تفعيل صوت الورق (M)'}
-          className={cn(railBtn, soundEnabled ? 'text-[var(--ink)]' : 'opacity-45')}
+          className={cn(
+            railBtn,
+            'h-8 w-8 [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9',
+            soundEnabled ? 'text-[var(--ink)]' : 'opacity-45'
+          )}
         >
           {soundEnabled ? (
-            <Volume2 className="h-[18px] w-[18px]" strokeWidth={1.85} />
+            <Volume2 className="h-[17px] w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
           ) : (
-            <VolumeX className="h-[18px] w-[18px]" strokeWidth={1.85} />
+            <VolumeX className="h-[17px] w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
           )}
         </motion.button>
 
@@ -429,18 +444,18 @@ export function LeftSpreadRail({
           onClick={onToggleTheme}
           aria-label={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
           title={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
-          className={railBtn}
+          className={cn(railBtn, 'h-8 w-8 [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9')}
         >
           {theme === 'light' ? (
-            <Moon className="h-[18px] w-[18px]" strokeWidth={1.85} />
+            <Moon className="h-[17px] w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
           ) : (
-            <Sun className="h-[18px] w-[18px]" strokeWidth={1.85} />
+            <Sun className="h-[17px] w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
           )}
         </motion.button>
 
-        <div className="my-1.5 h-[1px] w-7 bg-[var(--border-hairline)]" />
+        {/* Zoom group hidden on very short landscape phones (pinch-to-zoom & double-tap remain active) */}
+        <div className="my-1.5 hidden h-[1px] w-7 bg-[var(--border-hairline)] [@media(min-height:460px)]:block" />
 
-        {/* Vertical Compact Zoom Group */}
         <motion.button
           type="button"
           whileTap={{ scale: 0.9 }}
@@ -448,7 +463,7 @@ export function LeftSpreadRail({
           disabled={zoom >= 2.5}
           aria-label="تكبير"
           title="تكبير (+)"
-          className={cn(railBtn, 'h-8 w-8 disabled:opacity-30')}
+          className={cn(railBtn, 'hidden h-8 w-8 disabled:opacity-30 [@media(min-height:460px)]:flex')}
         >
           <ZoomIn className="h-4 w-4" strokeWidth={1.85} />
         </motion.button>
@@ -457,7 +472,7 @@ export function LeftSpreadRail({
           type="button"
           onClick={onResetZoom}
           title="إعادة ضبط التكبير"
-          className="font-mono-num flex h-6 items-center justify-center rounded-md px-1.5 text-[10px] font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--ink)]"
+          className="font-mono-num hidden h-6 items-center justify-center rounded-md px-1.5 text-[10px] font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--ink)] [@media(min-height:460px)]:flex"
         >
           {Math.round(zoom * 100)}%
         </button>
@@ -469,18 +484,18 @@ export function LeftSpreadRail({
           disabled={zoom <= 1}
           aria-label="تصغير"
           title="تصغير (-)"
-          className={cn(railBtn, 'h-8 w-8 disabled:opacity-30')}
+          className={cn(railBtn, 'hidden h-8 w-8 disabled:opacity-30 [@media(min-height:460px)]:flex')}
         >
           <ZoomOut className="h-4 w-4" strokeWidth={1.85} />
         </motion.button>
       </div>
 
       {/* Hairline divider */}
-      <div className="my-1.5 h-[1px] w-9 shrink-0 bg-[var(--border-hairline)] sm:my-2" />
+      <div className="my-1 h-[1px] w-8 shrink-0 bg-[var(--border-hairline)] [@media(min-height:540px)]:my-2 [@media(min-height:540px)]:w-9" />
 
       {/* Bottom: Luxury Sculpted Navigation Arrows & Live Page Jump */}
       <div
-        className="flex w-full flex-col items-center gap-1.5 px-2"
+        className="flex w-full shrink-0 flex-col items-center gap-1 px-1 [@media(min-height:540px)]:gap-1.5 [@media(min-height:540px)]:px-2"
         title={saveStatusLabel || activeChapter.title}
       >
         <div className="flex w-full items-center justify-center gap-1">
@@ -491,7 +506,7 @@ export function LeftSpreadRail({
             disabled={currentPage <= 1}
             aria-label="الصفحة السابقة"
             title="السابقة (→)"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] shadow-2xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] shadow-2xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30 [@media(min-height:540px)]:h-8 [@media(min-height:540px)]:w-8"
           >
             <ChevronRight className="h-4 w-4" strokeWidth={2.2} />
           </motion.button>
@@ -503,7 +518,7 @@ export function LeftSpreadRail({
             disabled={currentPage >= TOTAL_PAGES}
             aria-label="الصفحة التالية"
             title="التالية (←)"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] shadow-2xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] shadow-2xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30 [@media(min-height:540px)]:h-8 [@media(min-height:540px)]:w-8"
           >
             <ChevronLeft className="h-4 w-4" strokeWidth={2.2} />
           </motion.button>
@@ -530,13 +545,14 @@ export function LeftSpreadRail({
             type="button"
             onClick={openPageEditor}
             title="اضغط لإدخال رقم الصفحة"
-            className="flex w-full flex-col items-center rounded-lg py-1 transition-colors hover:bg-[var(--accent-soft)]"
+            className="flex w-full flex-col items-center rounded-lg py-0.5 transition-colors hover:bg-[var(--accent-soft)] [@media(min-height:540px)]:py-1"
           >
-            <span className="font-mono-num text-[11px] font-bold leading-tight text-[var(--ink)]">
+            <span className="font-mono-num text-[10.5px] font-bold leading-tight text-[var(--ink)] [@media(min-height:540px)]:text-[11px]">
               {spreadDisplay.primary}
             </span>
-            <span className="font-mono-num text-[9.5px] leading-tight text-[var(--ink-muted)]">
-              من {spreadDisplay.total} · {progressPercent}%
+            <span className="font-mono-num text-[9px] leading-tight text-[var(--ink-muted)] [@media(min-height:540px)]:text-[9.5px]">
+              / {spreadDisplay.total}
+              <span className="hidden [@media(min-height:540px)]:inline"> · {progressPercent}%</span>
             </span>
           </button>
         )}

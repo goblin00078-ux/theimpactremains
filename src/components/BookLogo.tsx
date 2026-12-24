@@ -28,7 +28,7 @@ export function BookLogo({ orientation = 'horizontal' }: BookLogoProps) {
         viewBox="0 0 40 40"
         className={cn(
           'shrink-0 transition-transform duration-300 ease-out group-hover:scale-105',
-          isStacked ? 'h-9 w-9' : 'h-7 w-7 sm:h-8 sm:w-8'
+          isStacked ? 'h-7 w-7 [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9' : 'h-7 w-7 sm:h-8 sm:w-8'
         )}
         aria-hidden="true"
       >
@@ -84,7 +84,9 @@ export function BookLogo({ orientation = 'horizontal' }: BookLogoProps) {
         draggable={false}
         className={cn(
           'block w-auto shrink-0 select-none object-contain dark:hidden',
-          isStacked ? 'h-[19px]' : 'h-[26px] min-[360px]:h-[29px] sm:h-[33px]'
+          isStacked
+            ? 'hidden h-[19px] [@media(min-height:540px)]:block'
+            : 'h-[26px] min-[360px]:h-[29px] sm:h-[33px]'
         )}
       />
       <img
@@ -93,8 +95,10 @@ export function BookLogo({ orientation = 'horizontal' }: BookLogoProps) {
         referrerPolicy="no-referrer"
         draggable={false}
         className={cn(
-          'hidden w-auto shrink-0 select-none object-contain dark:block',
-          isStacked ? 'h-[19px]' : 'h-[26px] min-[360px]:h-[29px] sm:h-[33px]'
+          'hidden w-auto shrink-0 select-none object-contain',
+          isStacked
+            ? 'h-[19px] [@media(min-height:540px)]:dark:block'
+            : 'h-[26px] min-[360px]:h-[29px] sm:h-[33px] dark:block'
         )}
       />
     </span>
