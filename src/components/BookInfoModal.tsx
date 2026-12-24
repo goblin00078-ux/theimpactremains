@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Download, QrCode } from 'lucide-react';
 import { BOOK_METADATA, PDF_DOWNLOAD_URL, getPageThumbUrl } from '../data/bookData';
+import { assetUrl } from '../lib/assetUrl';
 
 interface BookInfoModalProps {
   open: boolean;
@@ -60,14 +61,14 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
                 <div className="flex-1">
                   <div className="mb-1">
                     <img
-                      src="/book-title-dark.png"
+                      src={assetUrl('/book-title-dark.png')}
                       alt={BOOK_METADATA.title}
                       referrerPolicy="no-referrer"
                       draggable={false}
                       className="block h-11 w-auto select-none object-contain dark:hidden sm:h-12"
                     />
                     <img
-                      src="/book-title-light.png"
+                      src={assetUrl('/book-title-light.png')}
                       alt={BOOK_METADATA.title}
                       referrerPolicy="no-referrer"
                       draggable={false}
@@ -142,7 +143,7 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
                   <span className="text-[11px] font-medium text-[var(--ink-muted)]">ISBN</span>
                   <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-white p-1.5 shadow-2xs">
                     <img
-                      src="/isbn-barcode.png"
+                      src={assetUrl('/isbn-barcode.png')}
                       alt="ISBN 9786030696451"
                       referrerPolicy="no-referrer"
                       draggable={false}
