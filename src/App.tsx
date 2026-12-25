@@ -120,6 +120,7 @@ function ReaderApp() {
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [libraryShareBookId, setLibraryShareBookId] = useState<string | null>(null);
 
   // Auth & Cloud Sync
   const [user, setUser] = useState<User | null>(null);
@@ -710,9 +711,15 @@ function ReaderApp() {
           bookProgress={{ [DEFAULT_BOOK_ID]: currentPage }}
           lastBookId={lastBookId}
           onOpenBook={handleOpenBook}
+          onShareBook={(bookId) => setLibraryShareBookId(bookId)}
           onToggleTheme={handleToggleTheme}
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
+        />
+        <ShareQrModal
+          open={libraryShareBookId !== null}
+          bookId={libraryShareBookId ?? DEFAULT_BOOK_ID}
+          onClose={() => setLibraryShareBookId(null)}
         />
         <Toaster
           position="bottom-center"

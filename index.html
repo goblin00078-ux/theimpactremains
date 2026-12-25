@@ -5,9 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
     <script>
       if (window.location.hostname.toLowerCase() === 'goblin00078-ux.github.io') {
+        var search = window.location.search || '';
+        if (!/[?&]book=/.test(search)) {
+          search = search ? search + '&book=the-impact-remains' : '?book=the-impact-remains';
+        }
         window.location.replace(
           'https://theimpactremains.goblin00078.workers.dev/' +
-            window.location.search +
+            search +
             window.location.hash
         );
       }

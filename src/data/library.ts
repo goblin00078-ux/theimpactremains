@@ -9,7 +9,7 @@ export const LIBRARY_BRAND = {
   subtitle: 'إصدارات خالد بن محمد البلاهدي',
   author: 'خالد بن محمد البلاهدي',
   description:
-    'مساحة قراءة رقمية موحّدة تجمع الإصدارات في تجربة واحدة هادئة، بحيث يحتفظ كل كتاب بهويته اللونية الخاصة مع ثبات الشعار الجامع للمكتبة.',
+    'مكتبة رقمية تجمع إصدارات خالد بن محمد البلاهدي في تجربة قراءة تفاعلية هادئة بتقليب صفحات واقعي.',
 } as const;
 
 /** Default library-home palette (Gallery Alabaster & Obsidian + Heritage Champagne Brass) */
@@ -188,14 +188,14 @@ export const LIBRARY_BOOKS: LibraryBookEntry[] = [
     status: 'coming-soon',
     orderNumber: '02',
     title: 'الإصدار الثاني',
-    subtitle: 'قيد الإعداد — معاينة الهوية الزرقاء',
+    subtitle: 'إصدار قادم — قيد الإعداد',
     author: BOOK_METADATA.author,
     edition: 'إصدار قادم',
     city: 'قريباً',
     year: '2027',
-    category: 'نموذج هوية كتاب قادم',
+    category: 'إصدار قادم',
     summary:
-      'نموذج يوضّح كيف يظهر الكتاب القادم داخل نفس المكتبة وبنفس الشعار الثابت، مع تحوّل كامل لألوان صفحة القراءة والأزرار والبطاقات إلى الهوية اللازوردية الملكية.',
+      'إصدار قادم من سلسلة مؤلفات خالد بن محمد البلاهدي، سيتاح للقراءة هنا فور صدوره.',
     palette: LAPIS_PALETTE,
     coverVisual: {
       bgLight: '#173664',
@@ -211,14 +211,14 @@ export const LIBRARY_BOOKS: LibraryBookEntry[] = [
     status: 'coming-soon',
     orderNumber: '03',
     title: 'الإصدار الثالث',
-    subtitle: 'قيد الإعداد — معاينة الهوية الخضراء',
+    subtitle: 'إصدار قادم — قيد الإعداد',
     author: BOOK_METADATA.author,
     edition: 'إصدار قادم',
     city: 'قريباً',
     year: '2027',
-    category: 'نموذج هوية كتاب قادم',
+    category: 'إصدار قادم',
     summary:
-      'نموذج يوضّح هوية بصرية مستقلة أخرى بنغمة أخضر الأرز الهادئة. عند إضافة محتوى الكتاب مستقبلاً سيعمل مباشرة داخل نفس محرّك القراءة ثلاثي الأبعاد.',
+      'إصدار قادم من سلسلة مؤلفات خالد بن محمد البلاهدي، سيتاح للقراءة هنا فور صدوره.',
     palette: CEDAR_PALETTE,
     coverVisual: {
       bgLight: '#174d38',

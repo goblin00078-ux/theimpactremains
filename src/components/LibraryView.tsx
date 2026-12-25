@@ -4,10 +4,9 @@ import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
   BookOpen,
-  Eye,
   LogOut,
   Moon,
-  Palette,
+  QrCode,
   Sun,
   User as UserIcon,
   X,
@@ -36,6 +35,7 @@ interface LibraryViewProps {
   bookProgress: Record<string, number>;
   lastBookId: string;
   onOpenBook: (bookId: string) => void;
+  onShareBook: (bookId: string) => void;
   onToggleTheme: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -122,7 +122,7 @@ function UpcomingBookCover({
       )}
 
       {/* Compact shelf cover header */}
-      <div className="relative z-10 flex items-center justify-between text-[9px] font-medium opacity-95">
+      <div className="relative z-10 flex items-center justify-between text-[7.5px] font-medium opacity-95 sm:text-[9px]">
         <span className="font-mono-num" style={{ color: foilTop }}>
           {book.orderNumber}
         </span>
@@ -130,24 +130,24 @@ function UpcomingBookCover({
       </div>
 
       <div className="relative z-10 text-center">
-        <h3 className="font-display text-[13px] font-bold leading-snug text-white sm:text-[15px]">
+        <h3 className="font-display text-[10.5px] font-bold leading-snug text-white min-[390px]:text-[11.5px] sm:text-[15px]">
           {book.title}
         </h3>
         <div
           aria-hidden="true"
-          className="mx-auto my-1.5 h-[1px] w-7"
+          className="mx-auto my-1 h-[1px] w-5 sm:my-1.5 sm:w-7"
           style={{
             background: `linear-gradient(to left, transparent, ${foilTop}, transparent)`,
           }}
         />
-        <p className="text-[9.5px] leading-tight text-white/80 sm:text-[10px]">
-          {book.palette.nameAr}
+        <p className="hidden text-[9.5px] leading-tight text-white/80 min-[390px]:block sm:text-[10px]">
+          قيد الإعداد
         </p>
       </div>
 
       <div className="relative z-10 flex flex-col items-center gap-1 pb-0.5 text-[8.5px] text-white/75">
         <span
-          className="h-[3px] w-5 rounded-full"
+          className="h-[2.5px] w-4 rounded-full sm:h-[3px] sm:w-5"
           style={{ background: `linear-gradient(to left, ${foilBottom}, ${foilTop})` }}
         />
       </div>
@@ -162,13 +162,13 @@ export function LibraryView({
   bookProgress,
   lastBookId,
   onOpenBook,
+  onShareBook,
   onToggleTheme,
   onSignIn,
   onSignOut,
 }: LibraryViewProps) {
   const [filter, setFilter] = useState<'all' | 'available' | 'coming-soon'>('all');
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
-  const [focusedBookId, setFocusedBookId] = useState<string>(DEFAULT_BOOK_ID);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   // Live theme preview: shifts the entire gallery room to the selected upcoming book's palette
@@ -231,7 +231,10 @@ export function LibraryView({
           >
             <button
               type="button"
-              onClick={() => scrollToSection('library-shelf')}
+              onClick={() => {
+                setFilter('all');
+                scrollToSection('library-shelf');
+              }}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[var(--ink)]"
             >
               الإصدارات
@@ -245,13 +248,6 @@ export function LibraryView({
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[var(--ink)]"
             >
               قريباً
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('library-about')}
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-[var(--ink)]"
-            >
-              عن المكتبة
             </button>
           </nav>
 
@@ -347,7 +343,7 @@ export function LibraryView({
                   style={{ backgroundColor: previewBook.palette.swatchHex }}
                 />
                 <span className="font-medium text-[var(--ink)]">
-                  معاينة هوية «{previewBook.title}» — {previewBook.palette.nameAr} مع بقاء الشعار ثابتاً
+                  «{previewBook.title}» — يصدر قريباً
                 </span>
               </div>
               <button
@@ -356,7 +352,7 @@ export function LibraryView({
                 className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-strong)] bg-[var(--surface-solid)] px-3 py-1 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
                 <X className="h-3.5 w-3.5" />
-                العودة لهوية المكتبة
+                إغلاق
               </button>
             </div>
           </motion.div>
@@ -429,10 +425,19 @@ export function LibraryView({
 
               <button
                 type="button"
-                onClick={() => scrollToSection('library-shelf')}
-                className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-xl border border-[var(--border-strong)] bg-[var(--surface-solid)] px-5 text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                onClick={() => onShareBook(primaryBook.id)}
+                className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-xl border border-[var(--border-strong)] bg-[var(--surface-solid)] px-4 text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
-                تصفح الإصدارات
+                <QrCode className="h-4 w-4" />
+                مشاركة الكتاب
+              </button>
+
+              <button
+                type="button"
+                onClick={() => scrollToSection('library-shelf')}
+                className="inline-flex h-11 items-center gap-1.5 whitespace-nowrap px-2 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
+              >
+                رف الإصدارات
                 <ArrowLeft className="h-4 w-4" />
               </button>
             </div>
@@ -476,8 +481,8 @@ export function LibraryView({
               <h2 className="font-display text-2xl font-bold text-[var(--ink)] sm:text-3xl">
                 رف الإصدارات
               </h2>
-              <p className="mt-1.5 text-sm text-[var(--ink-muted)]">
-                كل كتاب يحتفظ بألوان هويته الخاصة، بينما يبقى شعار المكتبة ثابتاً في كل صفحة.
+              <p className="mt-1 text-sm text-[var(--ink-muted)]">
+                اضغط على أي كتاب لفتحه مباشرة أو مشاركة رابطه.
               </p>
             </div>
 
@@ -537,12 +542,12 @@ export function LibraryView({
             </div>
           </div>
 
-          {/* Realistic Wooden Gallery Bookshelf */}
-          <div className="real-shelf-wall relative mt-8 overflow-hidden rounded-2xl px-4 pb-6 pt-10 sm:px-8 sm:pb-8 sm:pt-12">
+          {/* Realistic Wooden Gallery Bookshelf (same compact side-by-side layout on mobile & desktop) */}
+          <div className="real-shelf-wall relative mt-7 overflow-hidden rounded-2xl px-2.5 pb-6 pt-8 sm:mt-8 sm:px-8 sm:pb-8 sm:pt-12">
             {/* Soft overhead gallery lamp spotlight onto the shelf */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-0 left-1/2 h-32 w-[78%] -translate-x-1/2 opacity-60 blur-2xl"
+              className="pointer-events-none absolute top-0 left-1/2 h-28 w-[84%] -translate-x-1/2 opacity-60 blur-2xl sm:h-32 sm:w-[78%]"
               style={{
                 background:
                   'radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--brass-top) 26%, transparent) 0%, transparent 72%)',
@@ -550,20 +555,19 @@ export function LibraryView({
             />
 
             {/* Row of compact physical books resting directly on the wooden ledge */}
-            <div className="relative z-10 flex items-end justify-center overflow-x-auto pb-0 pt-3 quiet-scroll">
-              <div className="flex min-w-fit items-end justify-center gap-3.5 px-4 sm:gap-6 md:gap-8">
+            <div className="relative z-10 flex items-end justify-center pb-0 pt-2 sm:pt-3">
+              <div className="flex items-end justify-center gap-2 min-[390px]:gap-3 sm:gap-6 md:gap-8">
                 {/* Right L-shaped brass/accent bookend */}
                 <div
                   aria-hidden="true"
-                  className="relative hidden h-[88px] w-[18px] shrink-0 items-end justify-end sm:flex"
+                  className="relative flex h-[54px] w-[10px] shrink-0 items-end justify-end sm:h-[88px] sm:w-[18px]"
                 >
-                  <div className="shelf-bookend-blade h-full w-[5px] rounded-t-[2px]" />
-                  <div className="shelf-bookend-blade absolute bottom-0 right-0 h-[4px] w-full rounded-l-[1px]" />
+                  <div className="shelf-bookend-blade h-full w-[3.5px] rounded-t-[2px] sm:w-[5px]" />
+                  <div className="shelf-bookend-blade absolute bottom-0 right-0 h-[3px] w-full rounded-l-[1px] sm:h-[4px]" />
                 </div>
 
                 {filteredBooks.map((book) => {
                   const isAvailable = book.status === 'available';
-                  const isFocused = (previewBook?.id ?? focusedBookId) === book.id;
                   const isPreviewing = previewBook?.id === book.id;
 
                   return (
@@ -573,10 +577,7 @@ export function LibraryView({
                     >
                       <button
                         type="button"
-                        onMouseEnter={() => setFocusedBookId(book.id)}
-                        onFocus={() => setFocusedBookId(book.id)}
                         onClick={() => {
-                          setFocusedBookId(book.id);
                           if (isAvailable) {
                             onOpenBook(book.id);
                           } else {
@@ -586,13 +587,13 @@ export function LibraryView({
                         aria-label={
                           isAvailable
                             ? `فتح كتاب ${book.title}`
-                            : `معاينة هوية ${book.title}`
+                            : `${book.title} — يصدر قريباً`
                         }
                         className={cn(
-                          'relative block w-[112px] shrink-0 origin-bottom cursor-pointer transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] sm:w-[132px] md:w-[144px]',
+                          'relative block w-[82px] shrink-0 origin-bottom cursor-pointer transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] min-[390px]:w-[94px] sm:w-[132px] md:w-[144px]',
                           isPreviewing
-                            ? '-translate-y-2.5 scale-[1.03]'
-                            : 'group-hover:-translate-y-2.5 group-hover:scale-[1.025]'
+                            ? '-translate-y-2 scale-[1.03] sm:-translate-y-2.5'
+                            : 'group-hover:-translate-y-2 group-hover:scale-[1.025] sm:group-hover:-translate-y-2.5'
                         )}
                       >
                         {/* 3D Book Volume: front cover + left cream paper-block edge + right spine crease */}
@@ -600,8 +601,8 @@ export function LibraryView({
                           {/* Front hardcover */}
                           <div
                             className={cn(
-                              'relative z-10 flex-1 overflow-hidden rounded-r-[4px] rounded-l-[1px] border border-black/15 shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
-                              isFocused && !isAvailable && 'ring-1 ring-[var(--accent)]/60'
+                              'relative z-10 flex-1 overflow-hidden rounded-r-[3px] rounded-l-[1px] border border-black/15 shadow-[-4px_10px_18px_-6px_rgba(0,0,0,0.42)] sm:rounded-r-[4px] sm:shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
+                              isPreviewing && 'ring-1 ring-[var(--accent)]/60'
                             )}
                           >
                             {isAvailable && book.coverThumbUrl ? (
@@ -617,7 +618,7 @@ export function LibraryView({
                             {/* Right binding crease highlight & realistic lamination sheen */}
                             <div
                               aria-hidden="true"
-                              className="pointer-events-none absolute inset-y-0 right-0 w-2.5 bg-gradient-to-l from-black/30 via-white/10 to-transparent"
+                              className="pointer-events-none absolute inset-y-0 right-0 w-2 bg-gradient-to-l from-black/30 via-white/10 to-transparent sm:w-2.5"
                             />
                             <div
                               aria-hidden="true"
@@ -628,7 +629,7 @@ export function LibraryView({
                           {/* Left cream paper-block edge thickness */}
                           <div
                             aria-hidden="true"
-                            className="shelf-book-pages my-[2px] w-[7px] shrink-0 rounded-l-[2px] sm:w-[9px]"
+                            className="shelf-book-pages my-[1.5px] w-[5px] shrink-0 rounded-l-[2px] sm:my-[2px] sm:w-[9px]"
                           />
                         </div>
                       </button>
@@ -637,7 +638,7 @@ export function LibraryView({
                       <div
                         aria-hidden="true"
                         className={cn(
-                          'shelf-book-contact-shadow pointer-events-none -mt-[2px] h-[7px] w-[96%] transition-all duration-300',
+                          'shelf-book-contact-shadow pointer-events-none -mt-[2px] h-[6px] w-[96%] transition-all duration-300 sm:h-[7px]',
                           isPreviewing
                             ? 'scale-x-90 opacity-45 blur-[2px]'
                             : 'opacity-85 group-hover:scale-x-90 group-hover:opacity-45 group-hover:blur-[2px]'
@@ -650,210 +651,85 @@ export function LibraryView({
                 {/* Left L-shaped brass/accent bookend */}
                 <div
                   aria-hidden="true"
-                  className="relative hidden h-[88px] w-[18px] shrink-0 items-end justify-start sm:flex"
+                  className="relative flex h-[54px] w-[10px] shrink-0 items-end justify-start sm:h-[88px] sm:w-[18px]"
                 >
-                  <div className="shelf-bookend-blade h-full w-[5px] rounded-t-[2px]" />
-                  <div className="shelf-bookend-blade absolute bottom-0 left-0 h-[4px] w-full rounded-r-[1px]" />
+                  <div className="shelf-bookend-blade h-full w-[3.5px] rounded-t-[2px] sm:w-[5px]" />
+                  <div className="shelf-bookend-blade absolute bottom-0 left-0 h-[3px] w-full rounded-r-[1px] sm:h-[4px]" />
                 </div>
               </div>
             </div>
 
             {/* Thick Realistic Walnut Shelf Plank (Top Perspective Lip + Beveled Front Face) */}
-            <div aria-hidden="true" className="relative z-0 -mt-[12px] mx-auto w-full max-w-[920px]">
+            <div aria-hidden="true" className="relative z-0 -mt-[10px] mx-auto w-full max-w-[920px] sm:-mt-[12px]">
               {/* Top ledge surface where books physically rest */}
               <div
-                className="real-shelf-ledge-top mx-[4px] h-[16px] rounded-t-[2px]"
+                className="real-shelf-ledge-top mx-[3px] h-[12px] rounded-t-[2px] sm:mx-[4px] sm:h-[16px]"
                 style={{
                   clipPath: 'polygon(1.6% 0%, 98.4% 0%, 100% 100%, 0% 100%)',
                 }}
               />
               {/* Thick solid hardwood front edge */}
-              <div className="real-shelf-front h-[22px] w-full rounded-b-[4px] sm:h-[26px]" />
+              <div className="real-shelf-front h-[18px] w-full rounded-b-[4px] sm:h-[26px]" />
             </div>
 
-            {/* Compact unboxed titles directly aligned under the plank */}
-            <div className="relative z-10 mt-6 flex flex-wrap items-center justify-center gap-x-8 gap-y-2 text-center">
+            {/* Compact unboxed titles directly aligned under the plank (with direct book share action) */}
+            <div className="relative z-10 mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5 text-center sm:mt-6 sm:gap-x-8">
               {filteredBooks.map((book) => {
-                const isSelected = (previewBook?.id ?? focusedBookId) === book.id;
                 const isAvailable = book.status === 'available';
                 const p = bookProgress[book.id] ?? 1;
                 const total = book.totalPages ?? TOTAL_PAGES;
                 const pct =
                   isAvailable && p > 1 ? Math.min(100, Math.round((p / total) * 100)) : 0;
+                const isPreviewing = previewBook?.id === book.id;
 
                 return (
-                  <button
-                    key={book.id}
-                    type="button"
-                    onClick={() => {
-                      setFocusedBookId(book.id);
-                      if (!isAvailable) {
-                        setPreviewBook((prev) => (prev?.id === book.id ? null : book));
-                      }
-                    }}
-                    className={cn(
-                      'inline-flex items-center gap-2 whitespace-nowrap pb-1 text-xs transition-colors',
-                      isSelected
-                        ? 'border-b border-[var(--accent)] font-semibold text-[var(--ink)]'
-                        : 'border-b border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  <div key={book.id} className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isAvailable) {
+                          onOpenBook(book.id);
+                        } else {
+                          setPreviewBook((prev) => (prev?.id === book.id ? null : book));
+                        }
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 whitespace-nowrap pb-1 text-xs transition-colors',
+                        isPreviewing
+                          ? 'border-b border-[var(--accent)] font-semibold text-[var(--ink)]'
+                          : isAvailable
+                          ? 'border-b border-transparent font-semibold text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                          : 'border-b border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: book.palette.swatchHex }}
+                      />
+                      <span className="font-mono-num opacity-75">{book.orderNumber}</span>
+                      <span>{book.title}</span>
+                      {pct > 0 && (
+                        <span className="font-mono-num text-[11px] text-[var(--accent)]">
+                          {pct}%
+                        </span>
+                      )}
+                    </button>
+                    {isAvailable && (
+                      <button
+                        type="button"
+                        onClick={() => onShareBook(book.id)}
+                        aria-label={`مشاركة رابط كتاب ${book.title}`}
+                        title={`مشاركة كتاب ${book.title} مباشرة`}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                      </button>
                     )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: book.palette.swatchHex }}
-                    />
-                    <span className="font-mono-num opacity-75">{book.orderNumber}</span>
-                    <span>{book.title}</span>
-                    {pct > 0 && (
-                      <span className="font-mono-num text-[11px] text-[var(--accent)]">
-                        {pct}%
-                      </span>
-                    )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
-          </div>
-
-          {/* Quiet Focused Edition Plaque right below the shelf */}
-          {(() => {
-            const activeShelfBook =
-              previewBook ??
-              filteredBooks.find((b) => b.id === focusedBookId) ??
-              filteredBooks[0];
-            if (!activeShelfBook) return null;
-            const isAvailable = activeShelfBook.status === 'available';
-            const page = bookProgress[activeShelfBook.id] ?? 1;
-            const total = activeShelfBook.totalPages ?? TOTAL_PAGES;
-            const pct =
-              isAvailable && page > 1 ? Math.min(100, Math.round((page / total) * 100)) : 0;
-            const isPreviewing = previewBook?.id === activeShelfBook.id;
-
-            return (
-              <div className="mt-6 flex flex-col items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-6 sm:flex-row sm:items-center">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
-                    <span className="font-mono-num">{activeShelfBook.orderNumber}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{isAvailable ? 'متاح للقراءة' : 'قريباً'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        aria-hidden="true"
-                        className="h-2.5 w-2.5 rounded-full ring-1 ring-black/15"
-                        style={{ backgroundColor: activeShelfBook.palette.swatchHex }}
-                      />
-                      هوية {activeShelfBook.palette.nameAr}
-                    </span>
-                    {isAvailable && pct > 0 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-num font-medium text-[var(--ink)]">
-                          صفحة {getPrintedPageLabel(page)} ({pct}%)
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  <h3 className="font-display mt-1.5 text-xl font-bold text-[var(--ink)]">
-                    {activeShelfBook.title}
-                  </h3>
-                  <p className="mt-1 max-w-2xl text-sm text-[var(--ink-muted)]">
-                    {activeShelfBook.subtitle} — {activeShelfBook.summary}
-                  </p>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-2.5">
-                  {isAvailable ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenBook(activeShelfBook.id)}
-                      className="btn-brass inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-xl px-5 text-xs font-semibold"
-                    >
-                      <BookOpen className="h-3.5 w-3.5" />
-                      {page > 1 ? 'متابعة القراءة' : 'قراءة الكتاب'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPreviewBook((prev) =>
-                          prev?.id === activeShelfBook.id ? null : activeShelfBook
-                        )
-                      }
-                      className={cn(
-                        'inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-xl px-5 text-xs font-semibold transition-colors',
-                        isPreviewing
-                          ? 'btn-brass'
-                          : 'border border-[var(--border-strong)] bg-[var(--surface-solid)] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
-                      )}
-                    >
-                      {isPreviewing ? (
-                        <>
-                          <Eye className="h-3.5 w-3.5" />
-                          إيقاف المعاينة
-                        </>
-                      ) : (
-                        <>
-                          <Palette className="h-3.5 w-3.5" />
-                          معاينة هوية الكتاب
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-        </section>
-
-        {/* Quiet Editorial Overview of How the Library Works */}
-        <section
-          id="library-about"
-          className="scroll-mt-24 mt-16 border-t border-[var(--border-hairline)] pt-12 sm:mt-20 sm:pt-14"
-        >
-          <div className="grid gap-10 lg:grid-cols-12">
-            <div className="lg:col-span-5">
-              <h2 className="font-display text-2xl font-bold text-[var(--ink)]">
-                بنية مكتبة قابلة للنمو
-              </h2>
-              <p className="mt-3 text-sm leading-relaxed text-[var(--ink-muted)]">
-                كل كتاب جديد يُضاف كملف بيانات مستقل داخل نفس محرّك القراءة ثلاثي الأبعاد، فتظهر
-                له هويته اللونية الخاصة مع بقاء الشعار وتجربة القراءة موحّدة عبر جميع الإصدارات.
-              </p>
-            </div>
-
-            <dl className="divide-y divide-[var(--border-hairline)] border-t border-b border-[var(--border-hairline)] lg:col-span-7">
-              {[
-                {
-                  index: '01',
-                  title: 'شعار ثابت يجمع الإصدارات',
-                  detail: 'يظهر الشعار نفسه في المكتبة وداخل كل كتاب، بينما يتبدل عنوان الكتاب فقط.',
-                },
-                {
-                  index: '02',
-                  title: 'هوية لونية مستقلّة لكل كتاب',
-                  detail: 'تتغيّر الخلفية والأزرار وشريط التقدّم وبطاقات المشاركة تلقائياً عند فتح أي كتاب.',
-                },
-                {
-                  index: '03',
-                  title: 'حفظ منفصل لكل كتاب',
-                  detail: 'صفحة التوقف، الإشارات المرجعية، والملاحظات، وحزمة القراءة دون إنترنت تُفصَل بمعرّف الكتاب.',
-                },
-              ].map((item) => (
-                <div key={item.index} className="flex gap-4 py-4">
-                  <span className="font-mono-num shrink-0 pt-0.5 text-xs font-medium text-[var(--accent)]">
-                    {item.index}
-                  </span>
-                  <div>
-                    <dt className="text-sm font-semibold text-[var(--ink)]">{item.title}</dt>
-                    <dd className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)] sm:text-sm">
-                      {item.detail}
-                    </dd>
-                  </div>
-                </div>
-              ))}
-            </dl>
           </div>
         </section>
 

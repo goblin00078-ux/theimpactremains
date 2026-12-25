@@ -6,9 +6,13 @@
     <title>يبقى الأثر — جارٍ التحويل...</title>
     <script>
       if (window.location.hostname.toLowerCase() === 'goblin00078-ux.github.io') {
+        var search = window.location.search || '';
+        if (!/[?&]book=/.test(search)) {
+          search = search ? search + '&book=the-impact-remains' : '?book=the-impact-remains';
+        }
         window.location.replace(
           'https://theimpactremains.goblin00078.workers.dev/' +
-            window.location.search +
+            search +
             window.location.hash
         );
       }
@@ -39,7 +43,7 @@
       <h1>يبقى الأثر</h1>
       <p>جارٍ تحويلك إلى الموقع الرسمي للكتاب...</p>
       <p>
-        <a href="https://theimpactremains.goblin00078.workers.dev/">
+        <a href="https://theimpactremains.goblin00078.workers.dev/?book=the-impact-remains">
           اضغط هنا إن لم يتم التحويل تلقائياً
         </a>
       </p>
