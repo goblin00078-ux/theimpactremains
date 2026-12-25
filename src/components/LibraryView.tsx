@@ -4,6 +4,7 @@ import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
   BookOpen,
+  Clock,
   LogOut,
   Moon,
   QrCode,
@@ -54,29 +55,30 @@ function UpcomingBookCover({
 
   return (
     <div
-      className="relative flex aspect-[1043/1451] w-full flex-col justify-between overflow-hidden rounded-r-[4px] rounded-l-[2px] p-2.5 text-white sm:p-3"
+      className="relative flex aspect-[1043/1451] w-full flex-col justify-between overflow-hidden rounded-r-[4px] rounded-l-[2px] p-2 text-white sm:p-3"
       style={{
-        background: `radial-gradient(ellipse 90% 60% at 50% 0%, rgba(255,255,255,0.16) 0%, transparent 62%), ${bg}`,
+        background: `radial-gradient(ellipse 90% 60% at 50% 0%, rgba(255,255,255,0.12) 0%, transparent 62%), ${bg}`,
       }}
     >
-      {/* Subtle geometric foil border */}
+      {/* Muted frosted veil to signal an unreleased edition */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-[7px] rounded-[2px] border"
-        style={{ borderColor: `${foilTop}55` }}
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-[10px] rounded-[1px] border"
-        style={{ borderColor: `${foilTop}26` }}
+        className="pointer-events-none absolute inset-0 bg-black/22 backdrop-saturate-[0.55]"
       />
 
-      {/* Distinct motif per upcoming edition */}
+      {/* Dashed inner foil frame signaling a forthcoming draft edition */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-[6px] rounded-[2px] border border-dashed sm:inset-[8px]"
+        style={{ borderColor: `${foilTop}66` }}
+      />
+
+      {/* Subtle geometric motif per upcoming edition */}
       {book.coverVisual.motif === 'lapis-arch' ? (
         <svg
           aria-hidden="true"
           viewBox="0 0 200 260"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-28"
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-20"
         >
           <path
             d="M42 260 V110 C42 62 72 34 100 24 C128 34 158 62 158 110 V260"
@@ -84,19 +86,13 @@ function UpcomingBookCover({
             stroke={foilTop}
             strokeWidth="1.4"
           />
-          <path
-            d="M58 260 V116 C58 78 79 54 100 44 C121 54 142 78 142 116 V260"
-            fill="none"
-            stroke={foilTop}
-            strokeWidth="0.9"
-          />
           <circle cx="100" cy="86" r="18" fill="none" stroke={foilTop} strokeWidth="1" />
         </svg>
       ) : (
         <svg
           aria-hidden="true"
           viewBox="0 0 200 260"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-25"
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-18"
         >
           <rect
             x="48"
@@ -108,46 +104,43 @@ function UpcomingBookCover({
             strokeWidth="1.1"
             transform="rotate(45 100 100)"
           />
-          <rect
-            x="64"
-            y="64"
-            width="72"
-            height="72"
-            fill="none"
-            stroke={foilTop}
-            strokeWidth="0.9"
-          />
           <line x1="36" y1="204" x2="164" y2="204" stroke={foilTop} strokeWidth="0.9" />
         </svg>
       )}
 
-      {/* Compact shelf cover header */}
-      <div className="relative z-10 flex items-center justify-between text-[7.5px] font-medium opacity-95 sm:text-[9px]">
+      {/* Top corner issue number */}
+      <div className="relative z-10 flex items-center justify-between text-[7.5px] font-medium opacity-80 sm:text-[9px]">
         <span className="font-mono-num" style={{ color: foilTop }}>
           {book.orderNumber}
         </span>
-        <span style={{ color: foilTop }}>قريباً</span>
       </div>
 
-      <div className="relative z-10 text-center">
-        <h3 className="font-display text-[10.5px] font-bold leading-snug text-white min-[390px]:text-[11.5px] sm:text-[15px]">
+      {/* Prominent centered "قريباً" release ribbon band */}
+      <div className="relative z-10 -mx-2 flex flex-col items-center justify-center sm:-mx-3">
+        <div
+          className="flex w-full items-center justify-center gap-1 border-y bg-black/45 py-1 backdrop-blur-[2px] sm:gap-1.5 sm:py-1.5"
+          style={{ borderColor: `${foilTop}55` }}
+        >
+          <Clock
+            className="h-2.5 w-2.5 shrink-0 sm:h-3 sm:w-3"
+            style={{ color: foilTop }}
+          />
+          <span
+            className="text-[9px] font-bold tracking-wide sm:text-[11px]"
+            style={{ color: foilTop }}
+          >
+            قريباً
+          </span>
+        </div>
+        <h3 className="font-display mt-2 px-1 text-center text-[9.5px] font-semibold leading-snug text-white/85 min-[390px]:text-[10.5px] sm:mt-2.5 sm:text-[13px]">
           {book.title}
         </h3>
-        <div
-          aria-hidden="true"
-          className="mx-auto my-1 h-[1px] w-5 sm:my-1.5 sm:w-7"
-          style={{
-            background: `linear-gradient(to left, transparent, ${foilTop}, transparent)`,
-          }}
-        />
-        <p className="hidden text-[9.5px] leading-tight text-white/80 min-[390px]:block sm:text-[10px]">
-          قيد الإعداد
-        </p>
       </div>
 
-      <div className="relative z-10 flex flex-col items-center gap-1 pb-0.5 text-[8.5px] text-white/75">
+      <div className="relative z-10 flex flex-col items-center gap-1 pb-0.5 text-[7.5px] text-white/65 sm:text-[9px]">
+        <span>لم يصدر بعد</span>
         <span
-          className="h-[2.5px] w-4 rounded-full sm:h-[3px] sm:w-5"
+          className="h-[2px] w-4 rounded-full opacity-70 sm:w-5"
           style={{ background: `linear-gradient(to left, ${foilBottom}, ${foilTop})` }}
         />
       </div>
@@ -170,6 +163,7 @@ export function LibraryView({
   const [filter, setFilter] = useState<'all' | 'available' | 'coming-soon'>('all');
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const currentYear = new Date().getFullYear();
 
   // Live theme preview: shifts the entire gallery room to the selected upcoming book's palette
   useEffect(() => {
@@ -590,10 +584,13 @@ export function LibraryView({
                             : `${book.title} — يصدر قريباً`
                         }
                         className={cn(
-                          'relative block w-[82px] shrink-0 origin-bottom cursor-pointer transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] min-[390px]:w-[94px] sm:w-[132px] md:w-[144px]',
+                          'relative block w-[82px] shrink-0 origin-bottom cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] min-[390px]:w-[94px] sm:w-[132px] md:w-[144px]',
+                          !isAvailable && !isPreviewing && 'opacity-78 saturate-[0.72] hover:opacity-95 hover:saturate-90',
                           isPreviewing
-                            ? '-translate-y-2 scale-[1.03] sm:-translate-y-2.5'
-                            : 'group-hover:-translate-y-2 group-hover:scale-[1.025] sm:group-hover:-translate-y-2.5'
+                            ? '-translate-y-1.5 scale-[1.02] opacity-100 saturate-100 sm:-translate-y-2'
+                            : isAvailable
+                            ? 'group-hover:-translate-y-2 group-hover:scale-[1.025] sm:group-hover:-translate-y-2.5'
+                            : 'group-hover:-translate-y-1'
                         )}
                       >
                         {/* 3D Book Volume: front cover + left cream paper-block edge + right spine crease */}
@@ -601,7 +598,8 @@ export function LibraryView({
                           {/* Front hardcover */}
                           <div
                             className={cn(
-                              'relative z-10 flex-1 overflow-hidden rounded-r-[3px] rounded-l-[1px] border border-black/15 shadow-[-4px_10px_18px_-6px_rgba(0,0,0,0.42)] sm:rounded-r-[4px] sm:shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
+                              'relative z-10 flex-1 overflow-hidden rounded-r-[3px] rounded-l-[1px] border shadow-[-4px_10px_18px_-6px_rgba(0,0,0,0.42)] sm:rounded-r-[4px] sm:shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
+                              isAvailable ? 'border-black/15' : 'border-dashed border-white/25',
                               isPreviewing && 'ring-1 ring-[var(--accent)]/60'
                             )}
                           >
@@ -622,14 +620,22 @@ export function LibraryView({
                             />
                             <div
                               aria-hidden="true"
-                              className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/12 via-transparent to-black/12"
+                              className={cn(
+                                'pointer-events-none absolute inset-0',
+                                isAvailable
+                                  ? 'bg-gradient-to-br from-white/12 via-transparent to-black/12'
+                                  : 'bg-gradient-to-br from-white/6 via-transparent to-black/20'
+                              )}
                             />
                           </div>
 
                           {/* Left cream paper-block edge thickness */}
                           <div
                             aria-hidden="true"
-                            className="shelf-book-pages my-[1.5px] w-[5px] shrink-0 rounded-l-[2px] sm:my-[2px] sm:w-[9px]"
+                            className={cn(
+                              'shelf-book-pages my-[1.5px] w-[5px] shrink-0 rounded-l-[2px] sm:my-[2px] sm:w-[9px]',
+                              !isAvailable && 'opacity-55'
+                            )}
                           />
                         </div>
                       </button>
@@ -672,63 +678,128 @@ export function LibraryView({
               <div className="real-shelf-front h-[18px] w-full rounded-b-[4px] sm:h-[26px]" />
             </div>
 
-            {/* Compact unboxed titles directly aligned under the plank (with direct book share action) */}
-            <div className="relative z-10 mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5 text-center sm:mt-6 sm:gap-x-8">
-              {filteredBooks.map((book) => {
-                const isAvailable = book.status === 'available';
-                const p = bookProgress[book.id] ?? 1;
-                const total = book.totalPages ?? TOTAL_PAGES;
-                const pct =
-                  isAvailable && p > 1 ? Math.min(100, Math.round((p / total) * 100)) : 0;
-                const isPreviewing = previewBook?.id === book.id;
+            {/* Column-aligned museum catalog plaques directly under their corresponding books */}
+            <div className="relative z-10 mt-3.5 flex items-stretch justify-center sm:mt-4">
+              <div className="flex items-stretch justify-center gap-2 min-[390px]:gap-3 sm:gap-6 md:gap-8">
+                {/* Right spacer matching the brass bookend width above */}
+                <div aria-hidden="true" className="w-[10px] shrink-0 sm:w-[18px]" />
 
-                return (
-                  <div key={book.id} className="inline-flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isAvailable) {
-                          onOpenBook(book.id);
-                        } else {
-                          setPreviewBook((prev) => (prev?.id === book.id ? null : book));
-                        }
-                      }}
+                {filteredBooks.map((book) => {
+                  const isAvailable = book.status === 'available';
+                  const p = bookProgress[book.id] ?? 1;
+                  const total = book.totalPages ?? TOTAL_PAGES;
+                  const pct =
+                    isAvailable && p > 1 ? Math.min(100, Math.round((p / total) * 100)) : 0;
+                  const isPreviewing = previewBook?.id === book.id;
+
+                  return (
+                    <div
+                      key={book.id}
                       className={cn(
-                        'inline-flex items-center gap-1.5 whitespace-nowrap pb-1 text-xs transition-colors',
-                        isPreviewing
-                          ? 'border-b border-[var(--accent)] font-semibold text-[var(--ink)]'
-                          : isAvailable
-                          ? 'border-b border-transparent font-semibold text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
-                          : 'border-b border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        'group/plaque relative flex min-h-[62px] w-[87px] shrink-0 flex-col justify-between overflow-hidden rounded-[4px] px-1.5 py-2 text-center transition-all duration-200 min-[390px]:w-[103px] sm:min-h-[72px] sm:w-[141px] sm:px-3 sm:py-2.5 md:w-[153px]',
+                        isAvailable
+                          ? 'shelf-plaque hover:-translate-y-0.5 hover:border-[var(--accent)]'
+                          : cn(
+                              'shelf-plaque-upcoming opacity-85 hover:opacity-100',
+                              isPreviewing && 'border-solid border-[var(--accent)]/60 opacity-100'
+                            )
                       )}
                     >
+                      {/* Top accent hairline engraved subtly along the plaque edge */}
                       <span
                         aria-hidden="true"
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: book.palette.swatchHex }}
+                        className="pointer-events-none absolute inset-x-0 top-0 h-[2px]"
+                        style={{
+                          background: isAvailable
+                            ? `linear-gradient(to left, transparent, ${book.palette.swatchHex}, transparent)`
+                            : `linear-gradient(to left, transparent, ${book.palette.swatchHex}66, transparent)`,
+                        }}
                       />
-                      <span className="font-mono-num opacity-75">{book.orderNumber}</span>
-                      <span>{book.title}</span>
-                      {pct > 0 && (
-                        <span className="font-mono-num text-[11px] text-[var(--accent)]">
-                          {pct}%
-                        </span>
-                      )}
-                    </button>
-                    {isAvailable && (
+
+                      {/* Subtle physical mounting brass pins on left & right edges */}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'shelf-plaque-pin pointer-events-none absolute right-1 top-1/2 h-[3px] w-[3px] -translate-y-1/2 rounded-full sm:right-1.5 sm:h-[3.5px] sm:w-[3.5px]',
+                          !isAvailable && 'opacity-35'
+                        )}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'shelf-plaque-pin pointer-events-none absolute left-1 top-1/2 h-[3px] w-[3px] -translate-y-1/2 rounded-full sm:left-1.5 sm:h-[3.5px] sm:w-[3.5px]',
+                          !isAvailable && 'opacity-35'
+                        )}
+                      />
+
                       <button
                         type="button"
-                        onClick={() => onShareBook(book.id)}
-                        aria-label={`مشاركة رابط كتاب ${book.title}`}
-                        title={`مشاركة كتاب ${book.title} مباشرة`}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                        onClick={() => {
+                          if (isAvailable) {
+                            onOpenBook(book.id);
+                          } else {
+                            setPreviewBook((prev) => (prev?.id === book.id ? null : book));
+                          }
+                        }}
+                        className="flex flex-1 cursor-pointer flex-col items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
                       >
-                        <QrCode className="h-3.5 w-3.5" />
+                        <span className="flex items-center justify-center gap-1.5 text-[8.5px] font-medium text-[var(--ink-muted)] sm:text-[9.5px]">
+                          <span aria-hidden="true" className="h-[1px] w-2 bg-current opacity-30 sm:w-3" />
+                          <span className="font-mono-num tracking-wider opacity-85">
+                            {book.orderNumber}
+                          </span>
+                          <span aria-hidden="true" className="h-[1px] w-2 bg-current opacity-30 sm:w-3" />
+                        </span>
+
+                        <span
+                          className={cn(
+                            'font-display mt-0.5 text-[10.5px] leading-snug min-[390px]:text-[11px] sm:mt-1 sm:text-[13px]',
+                            isAvailable
+                              ? 'font-bold text-[var(--ink)] group-hover/plaque:text-[var(--accent)]'
+                              : 'font-semibold text-[var(--ink-muted)]'
+                          )}
+                        >
+                          {book.title}
+                        </span>
                       </button>
-                    )}
-                  </div>
-                );
-              })}
+
+                      {/* Bottom status / integrated action strip inside the plaque */}
+                      <div className="mt-1 flex items-center justify-center gap-1.5 border-t border-[var(--border-hairline)] pt-1 text-[8.5px] text-[var(--ink-muted)] sm:mt-1.5 sm:pt-1.5 sm:text-[10px]">
+                        {isAvailable ? (
+                          <>
+                            {pct > 0 ? (
+                              <span className="font-mono-num font-semibold text-[var(--accent)]">
+                                {pct}% مقروء
+                              </span>
+                            ) : (
+                              <span className="font-medium text-[var(--accent)]">متاح الآن</span>
+                            )}
+                            <span aria-hidden="true" className="opacity-30">|</span>
+                            <button
+                              type="button"
+                              onClick={() => onShareBook(book.id)}
+                              aria-label={`مشاركة رابط كتاب ${book.title}`}
+                              title={`مشاركة كتاب ${book.title} مباشرة`}
+                              className="inline-flex cursor-pointer items-center gap-0.5 rounded px-0.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                            >
+                              <QrCode className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                              <span className="hidden sm:inline">مشاركة</span>
+                            </button>
+                          </>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 opacity-75">
+                            <Clock className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                            <span>قريباً</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Left spacer matching the brass bookend width above */}
+                <div aria-hidden="true" className="w-[10px] shrink-0 sm:w-[18px]" />
+              </div>
             </div>
           </div>
         </section>
@@ -740,7 +811,10 @@ export function LibraryView({
               {LIBRARY_BRAND.title} · {LIBRARY_BRAND.author}
             </span>
           </div>
-          <span>جميع الإصدارات متاحة بوضعَي القراءة النهاري والليلي</span>
+          <span>
+            جميع الحقوق محفوظة ©{' '}
+            <span className="font-mono-num">{currentYear}</span>
+          </span>
         </footer>
       </main>
     </div>

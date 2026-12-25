@@ -619,3 +619,50 @@ input[type='range'].book-slider::-moz-range-thumb {
   );
 }
 
+/* Museum / library engraved catalog nameplate mounted below the wooden shelf plank */
+.shelf-plaque {
+  background: linear-gradient(180deg, #fffdf9 0%, #f3ecde 62%, #e8decb 100%);
+  border: 1px solid rgba(112, 82, 44, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(112, 82, 44, 0.16),
+    0 6px 14px -6px rgba(34, 20, 8, 0.22),
+    0 2px 4px -1px rgba(34, 20, 8, 0.12);
+}
+
+.dark .shelf-plaque {
+  background: linear-gradient(180deg, #2b231b 0%, #1d1712 64%, #15110d 100%);
+  border: 1px solid rgba(226, 190, 128, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 194, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.65),
+    0 8px 18px -6px rgba(0, 0, 0, 0.62),
+    0 2px 4px -1px rgba(0, 0, 0, 0.45);
+}
+
+.shelf-plaque-upcoming {
+  background: linear-gradient(180deg, rgba(246, 242, 234, 0.72) 0%, rgba(232, 226, 214, 0.68) 100%);
+  border: 1px dashed rgba(96, 78, 56, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 3px 8px -5px rgba(30, 18, 6, 0.16);
+}
+
+.dark .shelf-plaque-upcoming {
+  background: linear-gradient(180deg, rgba(30, 26, 22, 0.64) 0%, rgba(20, 17, 14, 0.68) 100%);
+  border: 1px dashed rgba(255, 232, 196, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 235, 205, 0.06),
+    0 4px 10px -6px rgba(0, 0, 0, 0.52);
+}
+
+/* Tiny recessed brass pin head on each side of a shelf nameplate */
+.shelf-plaque-pin {
+  background: radial-gradient(
+    circle at 35% 35%,
+    var(--brass-top) 0%,
+    var(--brass-mid) 58%,
+    var(--brass-bottom) 100%
+  );
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.35);
+}
