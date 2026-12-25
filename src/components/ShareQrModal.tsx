@@ -4,25 +4,22 @@ import QRCode from 'qrcode';
 import { X, Copy, Check, Download, Share2 } from 'lucide-react';
 import { BOOK_METADATA } from '../data/bookData';
 import { assetUrl } from '../lib/assetUrl';
+import { buildBookShareUrl } from '../lib/routing';
+import { DEFAULT_BOOK_ID } from '../data/library';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface ShareQrModalProps {
   open: boolean;
   onClose: () => void;
+  bookId?: string;
 }
 
 /**
-- Always resolves the live deployed site URL automatically from window.location.
-- Zero hardcoded domains: after publishing or attaching a custom domain, the QR
-- code immediately encodes that real production address.
+- Always resolves the live deployed site URL automatically from window.location
+- with the active book parameter so QR scans jump straight into the book.
  */
-function getLiveSiteUrl(): string {
-  if (typeof window === 'undefined') return '';
-  const { protocol, origin, pathname } = window.location;
-  if (protocol !== 'http:' && protocol !== 'https:') return '';
-  const cleanedPath = pathname.replace(/\/index\.html$/i, '/');
-  const normalizedPath = cleanedPath === '' ? '/' : cleanedPath;
-  return `${origin}${normalizedPath}`;
+function getLiveSiteUrl(bookId: string = DEFAULT_BOOK_ID): string {
+  return buildBookShareUrl(bookId);
 }
 
 function drawRoundedRect(
@@ -298,7 +295,11 @@ function renderLuxuryQrPoster(
   ctx.fillText('كتاب يعكس مسيرتنا في الصحافة والإعلام', W / 2, 1268);
 }
 
-export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
+export function ShareQrModal({
+  open,
+  onClose,
+  bookId = DEFAULT_BOOK_ID,
+}: ShareQrModalProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
@@ -308,7 +309,7 @@ export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
 
   useEffect(() => {
     if (!open) return;
-    const liveUrl = getLiveSiteUrl();
+    const liveUrl = getLiveSiteUrl(bookId);
     setShareUrl(liveUrl);
     if (!liveUrl) return;
 
@@ -330,10 +331,10 @@ export function ShareQrModal({ open, onClose }: ShareQrModalProps) {
       cancelAnimationFrame(raf);
       titleImg.onload = null;
     };
-  }, [open]);
+  }, [open, bookId]);
 
   const handleCopy = async () => {
-    const liveUrl = shareUrl || getLiveSiteUrl();
+    const liveUrl = shareUrl || getLiveSiteUrl(bookId);
     if (!liveUrl) return;
     try {
       await navigator.clipboard.writeText(liveUrl);

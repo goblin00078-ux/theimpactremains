@@ -20,6 +20,7 @@ import {
   ZoomOut,
   ChevronRight,
   ChevronLeft,
+  Library,
 } from 'lucide-react';
 import { BookLogo } from './BookLogo';
 import { BOOK_METADATA, TOTAL_PAGES, getChapterForPage } from '../data/bookData';
@@ -38,6 +39,7 @@ interface RightSpreadRailProps {
   onSignIn: () => void;
   onSignOut: () => void;
   onGoHome: () => void;
+  onBackToLibrary?: () => void;
 }
 
 interface LeftSpreadRailProps {
@@ -80,6 +82,7 @@ export function RightSpreadRail({
   onSignIn,
   onSignOut,
   onGoHome,
+  onBackToLibrary,
 }: RightSpreadRailProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -96,6 +99,9 @@ export function RightSpreadRail({
   }, [menuOpen]);
 
   const navItems = [
+    ...(onBackToLibrary
+      ? [{ id: 'library' as const, label: 'المكتبة', icon: Library, onClick: onBackToLibrary }]
+      : []),
     { id: 'toc' as const, label: 'الفهرس', icon: BookOpen, onClick: onOpenToc },
     { id: 'thumbnails' as const, label: 'الصفحات', icon: LayoutGrid, onClick: onOpenThumbnails },
     {
@@ -141,7 +147,7 @@ export function RightSpreadRail({
         <div className="my-auto flex w-full flex-col items-center gap-0.5 [@media(min-height:540px)]:gap-1.5">
         {navItems.map((item) => {
           const Icon = item.icon;
-          const isActive = activeOverlay === item.id;
+          const isActive = item.id !== 'library' && activeOverlay === item.id;
           return (
             <motion.button
               key={item.id}

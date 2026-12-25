@@ -30,3 +30,63 @@ export interface SpreadState {
   isCoverFront: boolean;
   isCoverBack: boolean;
 }
+
+export interface BookThemeTokens {
+  canvas: string;
+  canvasMid: string;
+  canvasDeep: string;
+  surface: string;
+  surfaceSolid: string;
+  surfaceElevated: string;
+  borderHairline: string;
+  borderStrong: string;
+  ink: string;
+  inkMuted: string;
+  accent: string;
+  accentBright: string;
+  accentHover: string;
+  accentSoft: string;
+  brassTop: string;
+  brassMid: string;
+  brassBottom: string;
+  paperEdge: string;
+  paperEdgeLine: string;
+  btnTextLight?: string;
+}
+
+export interface BookThemePalette {
+  nameAr: string;
+  swatchHex: string;
+  light: BookThemeTokens;
+  dark: BookThemeTokens;
+}
+
+export interface LibraryBookEntry {
+  id: string;
+  slug: string;
+  status: 'available' | 'coming-soon';
+  orderNumber: string;
+  title: string;
+  subtitle: string;
+  author: string;
+  edition: string;
+  city: string;
+  year: string;
+  category: string;
+  summary: string;
+  totalPages?: number;
+  printedPagesCount?: number;
+  coverThumbUrl?: string;
+  wordmarkDarkUrl?: string;
+  wordmarkLightUrl?: string;
+  palette: BookThemePalette;
+  /** Preview-only backdrop tint for coming-soon typographic covers */
+  coverVisual: {
+    bgLight: string;
+    bgDark: string;
+    foilTop: string;
+    foilBottom: string;
+    motif: 'brass-lines' | 'lapis-arch' | 'cedar-grid';
+  };
+}
+

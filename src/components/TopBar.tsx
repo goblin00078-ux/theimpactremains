@@ -13,6 +13,7 @@ import {
   Download,
   QrCode,
   Smartphone,
+  Library,
 } from 'lucide-react';
 import { BookLogo } from './BookLogo';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -35,6 +36,7 @@ interface TopBarProps {
   onSignIn: () => void;
   onSignOut: () => void;
   onGoHome: () => void;
+  onBackToLibrary?: () => void;
 }
 
 export function TopBar({
@@ -52,6 +54,7 @@ export function TopBar({
   onSignIn,
   onSignOut,
   onGoHome,
+  onBackToLibrary,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -72,6 +75,9 @@ export function TopBar({
   }, [menuOpen]);
 
   const navItems = [
+    ...(onBackToLibrary
+      ? [{ id: 'library' as const, label: 'المكتبة', icon: Library, onClick: onBackToLibrary }]
+      : []),
     { id: 'toc' as const, label: 'الفهرس', icon: BookOpen, onClick: onOpenToc },
     { id: 'thumbnails' as const, label: 'الصفحات', icon: LayoutGrid, onClick: onOpenThumbnails },
     {
@@ -107,7 +113,7 @@ export function TopBar({
           >
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive = activeOverlay === item.id;
+              const isActive = item.id !== 'library' && activeOverlay === item.id;
               return (
                 <button
                   key={item.id}
@@ -287,6 +293,19 @@ export function TopBar({
               </div>
 
               <div className="p-2">
+                {onBackToLibrary && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onBackToLibrary();
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-right text-sm font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
+                  >
+                    <Library className="h-4 w-4" />
+                    العودة إلى المكتبة
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

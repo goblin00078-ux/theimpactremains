@@ -23,7 +23,20 @@ import {
   saveLocalBookmarks,
   loadNightDim,
   saveNightDim,
+  loadLastOpenedBookId,
+  saveLastOpenedBookId,
 } from './lib/localStore';
+import {
+  DEFAULT_BOOK_ID,
+  LIBRARY_HOME_PALETTE,
+  getBookById,
+} from './data/library';
+import { applyBookThemePalette } from './lib/applyBookTheme';
+import {
+  getInitialBookIdFromUrl,
+  syncUrlToBook,
+  syncUrlToLibrary,
+} from './lib/routing';
 import { pageFlipAudio } from './lib/pageFlipAudio';
 import {
   TOTAL_PAGES,
@@ -48,6 +61,7 @@ import { BookInfoModal } from './components/BookInfoModal';
 import { ShareQrModal } from './components/ShareQrModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ResumeReadingBanner } from './components/ResumeReadingBanner';
+import { LibraryView } from './components/LibraryView';
 
 function useViewportLayout(): {
   canSpread: boolean;
@@ -82,9 +96,14 @@ function useViewportLayout(): {
 }
 
 function ReaderApp() {
-  const [currentPage, setCurrentPage] = useState<number>(() => loadLocalPage());
+  const initialBookIdRef = useRef<string | null>(getInitialBookIdFromUrl());
+  const [activeBookId, setActiveBookId] = useState<string | null>(initialBookIdRef.current);
+  const [lastBookId, setLastBookId] = useState<string>(() => loadLastOpenedBookId());
+  const [currentPage, setCurrentPage] = useState<number>(() => loadLocalPage(DEFAULT_BOOK_ID));
   const [prefs, setPrefs] = useState<ReaderPreferences>(() => loadLocalPrefs());
-  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() => loadLocalBookmarks());
+  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() =>
+    loadLocalBookmarks(DEFAULT_BOOK_ID)
+  );
   const [zoom, setZoom] = useState<number>(1);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [fsWithRails, setFsWithRails] = useState<boolean>(false);
@@ -169,12 +188,65 @@ function ReaderApp() {
     });
   }, []);
 
-  // Apply theme class (.dark) and night-mode page dimmer on <html>
+  // Apply theme class (.dark), active book palette tokens, and night-mode page dimmer on <html>
+  const activeBook = useMemo(() => getBookById(activeBookId), [activeBookId]);
+
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', prefs.theme === 'dark');
     root.style.setProperty('--night-page-dim', String(nightDim));
-  }, [prefs.theme, nightDim]);
+    if (activeBook) {
+      applyBookThemePalette(activeBook.palette, prefs.theme);
+    } else {
+      applyBookThemePalette(LIBRARY_HOME_PALETTE, prefs.theme);
+    }
+  }, [prefs.theme, nightDim, activeBook]);
+
+  // Keep browser back/forward navigation synced between Library and Book
+  useEffect(() => {
+    const onPopState = () => {
+      setActiveBookId(getInitialBookIdFromUrl());
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onPopState);
+    };
+  }, []);
+
+  const handleOpenBook = useCallback((bookId: string) => {
+    const target = getBookById(bookId);
+    if (!target || target.status !== 'available') return;
+    setActiveBookId(target.id);
+    setLastBookId(target.id);
+    saveLastOpenedBookId(target.id);
+    syncUrlToBook(target.id);
+    setZoom(1);
+    setTocOpen(false);
+    setBookmarksOpen(false);
+    setThumbnailsOpen(false);
+    setInfoOpen(false);
+    setShareOpen(false);
+    setResumeBannerOpen(false);
+  }, []);
+
+  const handleBackToLibrary = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
+    setIsFullscreen(false);
+    setFsWithRails(false);
+    setZoom(1);
+    setTocOpen(false);
+    setBookmarksOpen(false);
+    setThumbnailsOpen(false);
+    setInfoOpen(false);
+    setShareOpen(false);
+    setResumeBannerOpen(false);
+    setActiveBookId(null);
+    syncUrlToLibrary();
+  }, []);
 
   const handleNightDimChange = useCallback((value: number) => {
     const clamped = Math.max(0.55, Math.min(1, Math.round(value * 100) / 100));
@@ -182,9 +254,9 @@ function ReaderApp() {
     saveNightDim(clamped);
   }, []);
 
-  // Show refined return banner once on initial load if returning to a saved page > 1
+  // Show refined return banner only when entering a book directly past page 1
   useEffect(() => {
-    if (initialPageRef.current <= 1) return;
+    if (!initialBookIdRef.current || initialPageRef.current <= 1) return;
     setResumeBannerOpen(true);
     const timer = window.setTimeout(() => setResumeBannerOpen(false), 9000);
     return () => window.clearTimeout(timer);
@@ -562,6 +634,7 @@ function ReaderApp() {
         return;
       }
 
+      if (!activeBookId) return;
       if (isTyping) return;
       if (shareOpen || tocOpen || bookmarksOpen || thumbnailsOpen || infoOpen) return;
 
@@ -624,7 +697,34 @@ function ReaderApp() {
     handleQuickToggleBookmark,
     currentPage,
     showToast,
+    activeBookId,
   ]);
+
+  if (!activeBookId) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <LibraryView
+          user={user}
+          authLoading={authLoading}
+          theme={prefs.theme}
+          bookProgress={{ [DEFAULT_BOOK_ID]: currentPage }}
+          lastBookId={lastBookId}
+          onOpenBook={handleOpenBook}
+          onToggleTheme={handleToggleTheme}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+        />
+        <Toaster
+          position="bottom-center"
+          dir="rtl"
+          offset="24px"
+          toastOptions={{
+            className: 'luxury-toast',
+          }}
+        />
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
@@ -697,6 +797,7 @@ function ReaderApp() {
                 onSignIn={handleSignIn}
                 onSignOut={handleSignOut}
                 onGoHome={() => handleJumpToPage(1)}
+                onBackToLibrary={handleBackToLibrary}
               />
             </motion.div>
           )}
@@ -727,6 +828,7 @@ function ReaderApp() {
                 onSignIn={handleSignIn}
                 onSignOut={handleSignOut}
                 onGoHome={() => handleJumpToPage(1)}
+                onBackToLibrary={handleBackToLibrary}
               />
             </motion.div>
           )}
@@ -899,7 +1001,11 @@ function ReaderApp() {
         onOpenShare={() => setShareOpen(true)}
       />
 
-      <ShareQrModal open={shareOpen} onClose={() => setShareOpen(false)} />
+      <ShareQrModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        bookId={activeBookId}
+      />
     </div>
     </MotionConfig>
   );

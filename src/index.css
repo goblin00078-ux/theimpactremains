@@ -120,41 +120,41 @@
 
 .dark .reading-stage {
   background:
-    radial-gradient(ellipse 62% 54% at 50% 42%, rgba(221, 180, 116, 0.055) 0%, rgba(221, 180, 116, 0) 68%),
+    radial-gradient(ellipse 62% 54% at 50% 42%, color-mix(in srgb, var(--accent) 12%, transparent) 0%, transparent 68%),
     radial-gradient(ellipse 70% 56% at 50% 44%, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0) 70%),
     radial-gradient(ellipse 98% 92% at 50% 50%, var(--canvas) 0%, var(--canvas-mid) 60%, var(--canvas-deep) 100%);
 }
 
-/* Ultra-fine brushed champagne-brass hairline accent */
+/* Ultra-fine brushed accent hairline synced to active book identity */
 .brass-hairline-top {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(191, 140, 74, 0.25) 18%,
-    rgba(218, 173, 108, 0.85) 50%,
-    rgba(191, 140, 74, 0.25) 82%,
+    color-mix(in srgb, var(--brass-mid) 28%, transparent) 18%,
+    color-mix(in srgb, var(--brass-top) 88%, transparent) 50%,
+    color-mix(in srgb, var(--brass-mid) 28%, transparent) 82%,
     transparent 100%
   );
 }
 
-/* Luxury brushed-brass primary CTA button */
+/* Luxury brushed primary CTA button synced to active book identity */
 .btn-brass {
   background: linear-gradient(180deg, var(--brass-top) 0%, var(--brass-mid) 48%, var(--brass-bottom) 100%);
   color: #fffdf9;
   box-shadow:
-    inset 0 1px 0 rgba(255, 248, 232, 0.48),
-    inset 0 -1px 0 rgba(34, 18, 5, 0.3),
-    0 6px 18px -6px rgba(90, 56, 18, 0.45);
-  border: 1px solid rgba(98, 60, 20, 0.38);
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+    0 6px 18px -6px color-mix(in srgb, var(--brass-bottom) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brass-bottom) 46%, transparent);
   transition: filter 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1), transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .btn-brass:hover:not(:disabled) {
   filter: brightness(1.06);
   box-shadow:
-    inset 0 1px 0 rgba(255, 250, 238, 0.62),
-    inset 0 -1px 0 rgba(34, 18, 5, 0.24),
-    0 10px 24px -6px rgba(90, 56, 18, 0.52);
+    inset 0 1px 0 rgba(255, 255, 255, 0.56),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.2),
+    0 10px 24px -6px color-mix(in srgb, var(--brass-bottom) 60%, transparent);
 }
 
 .btn-brass:active:not(:disabled) {
@@ -162,10 +162,10 @@
 }
 
 .dark .btn-brass {
-  color: #161009;
-  border-color: rgba(242, 208, 152, 0.45);
+  color: #111316;
+  border-color: color-mix(in srgb, var(--brass-top) 48%, transparent);
   box-shadow:
-    inset 0 1px 0 rgba(255, 248, 232, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.58),
     0 8px 24px -6px rgba(0, 0, 0, 0.68);
 }
 

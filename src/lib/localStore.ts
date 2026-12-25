@@ -1,12 +1,22 @@
 import type { BookmarkItem, ReaderPreferences } from '../types';
 import { TOTAL_PAGES } from '../data/bookData';
+import { DEFAULT_BOOK_ID } from '../data/library';
 
 const STORAGE_KEYS = {
   page: 'yabqa_athar_page_v1',
   prefs: 'yabqa_athar_prefs_v1',
   bookmarks: 'yabqa_athar_bookmarks_v1',
   nightDim: 'yabqa_athar_night_dim_v1',
+  lastBook: 'athar_library_last_book_v1',
 } as const;
+
+function pageKeyForBook(bookId: string): string {
+  return bookId === DEFAULT_BOOK_ID ? STORAGE_KEYS.page : `library_${bookId}_page_v1`;
+}
+
+function bookmarksKeyForBook(bookId: string): string {
+  return bookId === DEFAULT_BOOK_ID ? STORAGE_KEYS.bookmarks : `library_${bookId}_bookmarks_v1`;
+}
 
 export const DEFAULT_PREFS: ReaderPreferences = {
   viewMode: 'auto',
@@ -14,9 +24,29 @@ export const DEFAULT_PREFS: ReaderPreferences = {
   soundEnabled: true,
 };
 
-export function loadLocalPage(): number {
+export function loadLastOpenedBookId(): string {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.page);
+    const raw = localStorage.getItem(STORAGE_KEYS.lastBook);
+    if (raw && /^[a-zA-Z0-9_-]{1,64}$/.test(raw)) {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_BOOK_ID;
+}
+
+export function saveLastOpenedBookId(bookId: string): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.lastBook, bookId);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadLocalPage(bookId: string = DEFAULT_BOOK_ID): number {
+  try {
+    const raw = localStorage.getItem(pageKeyForBook(bookId));
     const parsed = raw ? parseInt(raw, 10) : 1;
     if (Number.isFinite(parsed) && parsed >= 1 && parsed <= TOTAL_PAGES) {
       return parsed;
@@ -27,10 +57,10 @@ export function loadLocalPage(): number {
   return 1;
 }
 
-export function saveLocalPage(page: number): void {
+export function saveLocalPage(page: number, bookId: string = DEFAULT_BOOK_ID): void {
   try {
     const clamped = Math.max(1, Math.min(TOTAL_PAGES, Math.round(page)));
-    localStorage.setItem(STORAGE_KEYS.page, String(clamped));
+    localStorage.setItem(pageKeyForBook(bookId), String(clamped));
   } catch {
     // ignore storage errors
   }
@@ -71,9 +101,9 @@ const MAX_LOCAL_BOOKMARKS = 90;
 const MAX_LABEL_LEN = 120;
 const MAX_NOTE_LEN = 1000;
 
-export function loadLocalBookmarks(): BookmarkItem[] {
+export function loadLocalBookmarks(bookId: string = DEFAULT_BOOK_ID): BookmarkItem[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.bookmarks);
+    const raw = localStorage.getItem(bookmarksKeyForBook(bookId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -107,7 +137,10 @@ export function loadLocalBookmarks(): BookmarkItem[] {
   }
 }
 
-export function saveLocalBookmarks(bookmarks: BookmarkItem[]): void {
+export function saveLocalBookmarks(
+  bookmarks: BookmarkItem[],
+  bookId: string = DEFAULT_BOOK_ID
+): void {
   try {
     const bounded = bookmarks.slice(0, MAX_LOCAL_BOOKMARKS).map((item) => ({
       id: item.id,
@@ -116,7 +149,7 @@ export function saveLocalBookmarks(bookmarks: BookmarkItem[]): void {
       note: item.note.trim().slice(0, MAX_NOTE_LEN),
       updatedAtMs: item.updatedAtMs,
     }));
-    localStorage.setItem(STORAGE_KEYS.bookmarks, JSON.stringify(bounded));
+    localStorage.setItem(bookmarksKeyForBook(bookId), JSON.stringify(bounded));
   } catch {
     // ignore storage errors
   }
