@@ -82,70 +82,15 @@
       },
       "required": ["ownerId", "bookId", "email", "createdAt"]
     },
-    "OwnershipConfig": {
-      "title": "OwnershipConfig",
-      "description": "Single authoritative sole-owner record at /systemConfig/ownership. Never client-created or deleted.",
-      "type": "object",
-      "properties": {
-        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "ownerEmail": { "type": "string", "maxLength": 160, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
-        "transferVersion": { "type": "integer" },
-        "initializedBy": { "type": "string", "maxLength": 128 },
-        "initializedAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["ownerUid", "ownerEmail", "transferVersion", "initializedBy", "initializedAt", "updatedAt"]
-    },
-    "OwnershipTransfer": {
-      "title": "OwnershipTransfer",
-      "description": "Two-party verified ownership transfer workflow record at /ownershipTransfers/active.",
-      "type": "object",
-      "properties": {
-        "fromUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "fromEmail": { "type": "string", "maxLength": 160, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
-        "toEmail": { "type": "string", "maxLength": 160, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
-        "toUid": { "type": "string", "maxLength": 128 },
-        "status": { "type": "string", "enum": ["pending_recipient", "accepted_by_recipient", "completed", "cancelled"] },
-        "recipientAcceptedAtMs": { "type": "integer" },
-        "completedAtMs": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" },
-        "expiresAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["fromUid", "fromEmail", "toEmail", "toUid", "status", "recipientAcceptedAtMs", "completedAtMs", "createdAt", "updatedAt", "expiresAt"]
-    },
-    "AdminInvite": {
-      "title": "AdminInvite",
-      "description": "Pending invitation bound to a verified Google account UID only after sign-in and acceptance.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "email": { "type": "string", "maxLength": 160, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
-        "displayName": { "type": "string", "maxLength": 100 },
-        "role": { "type": "string", "enum": ["admin", "editor", "viewer"] },
-        "canPublish": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
-        "invitedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "invitedByEmail": { "type": "string", "maxLength": 160, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
-        "acceptedByUid": { "type": "string", "maxLength": 128 },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" },
-        "expiresAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["id", "email", "displayName", "role", "canPublish", "status", "invitedByUid", "invitedByEmail", "acceptedByUid", "createdAt", "updatedAt", "expiresAt"]
-    },
     "AdminRole": {
       "title": "AdminRole",
-      "description": "Trusted RBAC role assignment bound to Firebase Auth UID with status and granular editor publish permission.",
+      "description": "Trusted server/super-admin managed RBAC role assignment.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "maxLength": 160, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
         "displayName": { "type": "string", "maxLength": 100 },
         "role": { "type": "string", "enum": ["super_admin", "admin", "editor", "viewer"] },
-        "status": { "type": "string", "enum": ["active", "suspended"] },
-        "canPublish": { "type": "boolean" },
-        "acceptedFromInviteId": { "type": "string", "maxLength": 128 },
         "assignedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -318,43 +263,9 @@
         "targetId": { "type": "string", "maxLength": 128 },
         "targetTitle": { "type": "string", "maxLength": 180 },
         "details": { "type": "string", "maxLength": 500 },
-        "result": { "type": "string", "enum": ["success", "failed"] },
-        "previousValue": { "type": "string", "maxLength": 500 },
-        "nextValue": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "targetTitle", "details", "createdAt"]
-    },
-    "ReleaseAlert": {
-      "title": "ReleaseAlert",
-      "description": "In-app library release announcement managed by admins with publish/expiry scheduling.",
-      "type": "object",
-      "properties": {
-        "title": { "type": "string", "maxLength": 140 },
-        "message": { "type": "string", "maxLength": 600 },
-        "bookId": { "type": "string", "maxLength": 64 },
-        "status": { "type": "string", "enum": ["draft", "scheduled", "published", "expired", "archived"] },
-        "publishAt": { "type": "string", "format": "date-time" },
-        "expiresAt": { "type": "string", "format": "date-time" },
-        "createdBy": { "type": "string", "maxLength": 128 },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["title", "message", "bookId", "status", "publishAt", "expiresAt", "createdBy", "createdAt", "updatedAt"]
-    },
-    "AnalyticsEvent": {
-      "title": "AnalyticsEvent",
-      "description": "Privacy-safe, refresh-deduplicated anonymous reading analytics event.",
-      "type": "object",
-      "properties": {
-        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-        "eventType": { "type": "string", "enum": ["book_view", "read_start", "page_view"] },
-        "bookId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "pageNumber": { "type": "integer" },
-        "visitorKey": { "type": "string", "maxLength": 32, "pattern": "^[a-f0-9]{16,32}$" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["dateKey", "eventType", "bookId", "pageNumber", "visitorKey", "createdAt"]
     }
   },
   "firestore": {
@@ -382,21 +293,9 @@
       "schema": { "$ref": "#/entities/ReleaseSubscription" },
       "description": "Verified-user release alert subscriptions; admins can list, owners can get/delete their own."
     },
-    "/systemConfig/ownership": {
-      "schema": { "$ref": "#/entities/OwnershipConfig" },
-      "description": "Sole authoritative owner UID document. Clients cannot create or delete; updates only via atomic two-party ownership transfer."
-    },
-    "/ownershipTransfers/active": {
-      "schema": { "$ref": "#/entities/OwnershipTransfer" },
-      "description": "Single active two-party ownership transfer request requiring recipient verified Google login and owner re-authentication."
-    },
-    "/adminInvites/{inviteId}": {
-      "schema": { "$ref": "#/entities/AdminInvite" },
-      "description": "Pending team invitations keyed by SHA-256 hex of lowercase email; bound to UID only after verified sign-in."
-    },
     "/adminRoles/{uid}": {
       "schema": { "$ref": "#/entities/AdminRole" },
-      "description": "RBAC role records bound to Firebase Auth UID with status and hierarchy enforcement."
+      "description": "RBAC role records manageable only by Super Admin."
     },
     "/books/{bookId}": {
       "schema": { "$ref": "#/entities/CatalogBook" },
@@ -421,14 +320,6 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable append-only administrative activity log."
-    },
-    "/releaseAlerts/{alertId}": {
-      "schema": { "$ref": "#/entities/ReleaseAlert" },
-      "description": "In-app release announcements; only published alerts are publicly readable, editable by admins/editors."
-    },
-    "/analyticsEvents/{eventId}": {
-      "schema": { "$ref": "#/entities/AnalyticsEvent" },
-      "description": "Append-only, PII-free, refresh-deduplicated analytics events readable strictly by admins."
     }
   }
 }

@@ -22,7 +22,7 @@ function resolveSiteUrl(): string {
 export default defineConfig(() => {
   const siteUrl = resolveSiteUrl();
   return {
-    base: '/',
+    base: './',
     plugins: [
       {
         name: 'inject-absolute-og-urls',
@@ -36,7 +36,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: [],
         manifest: {
-          id: '/',
+          id: './',
           name: 'يبقى الأثر — خالد بن محمد البلاهدي',
           short_name: 'يبقى الأثر',
           description: 'تجربة قراءة رقمية تفاعلية لكتاب يبقى الأثر: حياتي في عالم الصحافة.',
@@ -47,23 +47,23 @@ export default defineConfig(() => {
           display: 'standalone',
           display_override: ['fullscreen', 'standalone'],
           orientation: 'any',
-          start_url: '/',
-          scope: '/',
+          start_url: './',
+          scope: './',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: './pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: './pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: './pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -73,8 +73,6 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
               urlPattern: /\/book-pages\/.*\.(webp|jpg)$/i,

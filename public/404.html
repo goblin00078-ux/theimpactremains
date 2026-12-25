@@ -5,26 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>يبقى الأثر — جارٍ التحويل...</title>
     <script>
-      var search = window.location.search || '';
-      var pathname = window.location.pathname || '/';
-      var hash = window.location.hash || '';
-      var isAdmin =
-        /(?:^|\/)admin(?:\/|$)/.test(pathname) ||
-        hash === '#/admin' ||
-        hash.indexOf('#/admin/') === 0;
       if (window.location.hostname.toLowerCase() === 'goblin00078-ux.github.io') {
-        var targetPath = isAdmin ? '/admin' : '/';
-        if (!isAdmin && !/[?&]book=/.test(search)) {
+        var search = window.location.search || '';
+        if (!/[?&]book=/.test(search)) {
           search = search ? search + '&book=the-impact-remains' : '?book=the-impact-remains';
         }
         window.location.replace(
-          'https://theimpactremains.goblin00078.workers.dev' +
-            targetPath +
+          'https://theimpactremains.goblin00078.workers.dev/' +
             search +
-            hash
+            window.location.hash
         );
-      } else if (isAdmin) {
-        window.location.replace('/' + search + (hash || '#/admin'));
       }
     </script>
     <style>
