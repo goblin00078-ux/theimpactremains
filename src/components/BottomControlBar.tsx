@@ -16,18 +16,18 @@ import {
   QrCode,
   Plus,
 } from 'lucide-react';
+import { PAGE_ASPECT_RATIO } from '../data/bookData';
 import {
-  BOOK_METADATA,
-  PAGE_ASPECT_RATIO,
-  TOTAL_PAGES,
-  getChapterForPage,
-  getPageThumbUrl,
-  getPrintedPageLabel,
-} from '../data/bookData';
-import type { ThemeMode } from '../types';
+  getBookChapterForPage,
+  getBookPrintedPageLabel,
+  getBookTotalPages,
+} from '../lib/bookPagination';
+import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
+import type { LibraryBookEntry, ThemeMode } from '../types';
 import { cn } from '../lib/cn';
 
 interface BottomControlBarProps {
+  book?: LibraryBookEntry | null;
   currentPage: number;
   isSpread: boolean;
   soundEnabled: boolean;
@@ -50,6 +50,7 @@ interface BottomControlBarProps {
 }
 
 export function BottomControlBar({
+  book,
   currentPage,
   isSpread,
   soundEnabled,
@@ -96,32 +97,36 @@ export function BottomControlBar({
     };
   }, [moreOpen]);
 
-  const activeChapter = getChapterForPage(currentPage);
-  const progressPercent = Math.round(((currentPage - 1) / Math.max(1, TOTAL_PAGES - 1)) * 100);
+  const activeBook = book ?? getBookById(DEFAULT_BOOK_ID);
+  const totalPages = getBookTotalPages(activeBook);
+  const isDefaultBook = activeBook?.id === DEFAULT_BOOK_ID;
+  const activeChapter = getBookChapterForPage(activeBook, currentPage);
+  const progressPercent = Math.round(((currentPage - 1) / Math.max(1, totalPages - 1)) * 100);
   const previewPage = scrubPage ?? currentPage;
-  const previewRatio = (previewPage - 1) / Math.max(1, TOTAL_PAGES - 1);
+  const previewRatio = (previewPage - 1) / Math.max(1, totalPages - 1);
   // Clamp horizontal center so the floating preview never clips past dock edges in RTL
   const previewRightPercent = Math.max(12, Math.min(88, previewRatio * 100));
-  const previewChapter = getChapterForPage(previewPage);
-  const previewLabel = getPrintedPageLabel(previewPage);
+  const previewChapter = getBookChapterForPage(activeBook, previewPage);
+  const previewLabel = getBookPrintedPageLabel(activeBook, previewPage);
+  const previewThumbUrl = activeBook?.getPageThumbUrl?.(previewPage) ?? '';
 
   const spreadDisplay = (() => {
-    if (!isSpread || currentPage === 1 || currentPage === TOTAL_PAGES) {
+    if (!isSpread || currentPage === 1 || (totalPages % 2 === 0 && currentPage === totalPages)) {
       return {
         primary: String(currentPage),
-        sub: getPrintedPageLabel(currentPage),
+        sub: getBookPrintedPageLabel(activeBook, currentPage),
       };
     }
     const rightPdf = currentPage % 2 === 0 ? currentPage : currentPage - 1;
-    const leftPdf = rightPdf + 1;
-    if (rightPdf >= 6 && leftPdf <= 85) {
+    const leftPdf = Math.min(totalPages, rightPdf + 1);
+    if (isDefaultBook && rightPdf >= 6 && leftPdf <= 85) {
       return {
         primary: `${rightPdf - 5}–${leftPdf - 5}`,
         sub: `${rightPdf}–${leftPdf}`,
       };
     }
     return {
-      primary: `${rightPdf}–${leftPdf}`,
+      primary: rightPdf === leftPdf ? String(rightPdf) : `${rightPdf}–${leftPdf}`,
       sub: activeChapter.title,
     };
   })();
@@ -135,7 +140,7 @@ export function BottomControlBar({
     e.preventDefault();
     const num = parseInt(pageInput, 10);
     if (Number.isFinite(num)) {
-      onJumpToPage(Math.max(1, Math.min(TOTAL_PAGES, num)));
+      onJumpToPage(Math.max(1, Math.min(totalPages, num)));
     }
     setEditingPage(false);
   };
@@ -178,20 +183,22 @@ export function BottomControlBar({
                     className="w-full overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--canvas-mid)]"
                     style={{ aspectRatio: String(PAGE_ASPECT_RATIO) }}
                   >
-                    <img
-                      src={getPageThumbUrl(previewPage)}
-                      alt=""
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
-                    />
+                    {previewThumbUrl && (
+                      <img
+                        src={previewThumbUrl}
+                        alt=""
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    )}
                   </div>
                   <div className="w-full px-0.5 text-center">
                     <p className="truncate text-[10px] font-semibold text-[var(--ink)]">
                       {previewChapter.title}
                     </p>
                     <p className="font-mono-num text-[9.5px] text-[var(--ink-muted)]">
-                      {previewPage >= 6 && previewPage <= 85
+                      {isDefaultBook && previewPage >= 6 && previewPage <= 85
                         ? `ص ${previewLabel} · ملف ${previewPage}`
                         : previewLabel}
                     </p>
@@ -218,19 +225,19 @@ export function BottomControlBar({
               type="range"
               dir="rtl"
               min={1}
-              max={TOTAL_PAGES}
+              max={totalPages}
               value={currentPage}
               onPointerDown={(e) => {
                 setIsScrubbing(true);
                 const rect = e.currentTarget.getBoundingClientRect();
                 const ratio = Math.max(0, Math.min(1, (rect.right - e.clientX) / Math.max(1, rect.width)));
-                setScrubPage(Math.max(1, Math.min(TOTAL_PAGES, Math.round(1 + ratio * (TOTAL_PAGES - 1)))));
+                setScrubPage(Math.max(1, Math.min(totalPages, Math.round(1 + ratio * (totalPages - 1)))));
               }}
               onPointerMove={(e) => {
                 if (e.pointerType === 'mouse' || isScrubbing) {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const ratio = Math.max(0, Math.min(1, (rect.right - e.clientX) / Math.max(1, rect.width)));
-                  setScrubPage(Math.max(1, Math.min(TOTAL_PAGES, Math.round(1 + ratio * (TOTAL_PAGES - 1)))));
+                  setScrubPage(Math.max(1, Math.min(totalPages, Math.round(1 + ratio * (totalPages - 1)))));
                 }
               }}
               onPointerUp={() => {
@@ -283,7 +290,7 @@ export function BottomControlBar({
                   name="jumpPageNumber"
                   type="number"
                   min={1}
-                  max={TOTAL_PAGES}
+                  max={totalPages}
                   autoFocus
                   value={pageInput}
                   onChange={(e) => setPageInput(e.target.value)}
@@ -304,9 +311,9 @@ export function BottomControlBar({
                 </span>
                 <span className="text-[var(--border-strong)]">/</span>
                 <span className="font-mono-num text-[11px] text-[var(--ink-muted)] sm:text-xs">
-                  {currentPage >= 6 && currentPage <= 85 && isSpread
-                    ? BOOK_METADATA.printedPagesCount
-                    : TOTAL_PAGES}
+                  {isDefaultBook && currentPage >= 6 && currentPage <= 85 && isSpread
+                    ? activeBook?.printedPagesCount ?? totalPages
+                    : totalPages}
                 </span>
               </button>
             )}
@@ -315,7 +322,7 @@ export function BottomControlBar({
               type="button"
               whileTap={{ scale: 0.92 }}
               onClick={onNext}
-              disabled={currentPage >= TOTAL_PAGES}
+              disabled={currentPage >= totalPages}
               aria-label="الصفحة التالية"
               title="التالية (←)"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] shadow-xs transition-colors duration-150 hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-35 sm:h-9 sm:w-9"

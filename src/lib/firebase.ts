@@ -24,10 +24,10 @@ import {
   type Firestore,
   type Timestamp,
 } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { BookmarkItem, ReaderPreferences, ThemeMode, ViewMode } from '../types';
-import { TOTAL_PAGES } from '../data/bookData';
 import { isValidEmailAddress, sanitizeBookId, sanitizePlainText } from './sanitize';
 
 // Blueprint validation constants synced verbatim from firebase-blueprint.json
@@ -37,12 +37,12 @@ export const FIELD_LIMITS = {
   label: 120,
   note: 1000,
   minPage: 1,
-  maxPage: TOTAL_PAGES,
+  maxPage: 2000,
 } as const;
 
 const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 // Optional Firebase App Check (activates automatically once VITE_FIREBASE_APPCHECK_SITE_KEY is configured)
 const appCheckSiteKey = (import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY || '').trim();
@@ -71,6 +71,7 @@ function initDb(): Firestore {
 
 export const db = initDb();
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 const googleProvider = new GoogleAuthProvider();
 
 // In-memory cache of existing `users/{uid}/books/{bookId}` docs to avoid a redundant getDoc on every page turn
@@ -157,10 +158,11 @@ export async function signOutReader(): Promise<void> {
   await firebaseSignOut(auth);
 }
 
-function clampPage(page: number): number {
+function clampPage(page: number, maxPage: number = FIELD_LIMITS.maxPage): number {
   const rounded = Math.round(page);
   if (!Number.isFinite(rounded)) return 1;
-  return Math.max(FIELD_LIMITS.minPage, Math.min(FIELD_LIMITS.maxPage, rounded));
+  const upper = Math.max(1, Math.min(FIELD_LIMITS.maxPage, Math.floor(maxPage)));
+  return Math.max(FIELD_LIMITS.minPage, Math.min(upper, rounded));
 }
 
 function sanitizeText(value: string, maxLen: number): string {
@@ -168,7 +170,8 @@ function sanitizeText(value: string, maxLen: number): string {
 }
 
 export function getBookmarkDocId(pageNumber: number): string {
-  return `page-${String(clampPage(pageNumber)).padStart(2, '0')}`;
+  const safe = clampPage(pageNumber);
+  return `page-${safe < 100 ? String(safe).padStart(2, '0') : String(safe)}`;
 }
 
 function assertValidUid(uid: string): void {

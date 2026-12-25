@@ -39,22 +39,29 @@ import {
 import { triggerHaptic } from './lib/haptics';
 import {
   DEFAULT_BOOK_ID,
+  LIBRARY_BOOKS,
   LIBRARY_HOME_PALETTE,
   getBookById,
+  mergeCatalogBooks,
+  registerPreviewBook,
+  setRuntimeCatalogBooks,
 } from './data/library';
 import { applyBookThemePalette } from './lib/applyBookTheme';
 import {
   getInitialBookIdFromUrl,
+  getRawBookIdFromUrl,
+  isAdminRoute,
+  syncUrlToAdmin,
   syncUrlToBook,
   syncUrlToLibrary,
 } from './lib/routing';
+import { fetchMyAdminRole, listPublicCatalogBooks } from './lib/cmsService';
 import { pageFlipAudio } from './lib/pageFlipAudio';
 import {
-  TOTAL_PAGES,
-  getChapterForPage,
-  getAdjacentChapters,
-  getPrintedPageLabel,
-} from './data/bookData';
+  getBookChapterForPage,
+  getBookPrintedPageLabel,
+  getBookTotalPages,
+} from './lib/bookPagination';
 import type { BookmarkItem, LibraryBookEntry, ReaderPreferences, ThemeMode } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopBar } from './components/TopBar';
@@ -76,9 +83,12 @@ import { PrivacyModal } from './components/PrivacyModal';
 import { ReleaseAlertModal } from './components/ReleaseAlertModal';
 import { CompletionCertificateModal } from './components/CompletionCertificateModal';
 
-// Code-split the heavy 3D FlipBook engine so the Library landing loads instantaneously
+// Code-split the heavy 3D FlipBook engine and standalone /admin dashboard
 const FlipBook = lazy(() =>
   import('./components/FlipBook').then((m) => ({ default: m.FlipBook }))
+);
+const AdminDashboard = lazy(() =>
+  import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
 
 function useViewportLayout(): {
@@ -115,9 +125,15 @@ function useViewportLayout(): {
 
 function ReaderApp() {
   const initialBookIdRef = useRef<string | null>(getInitialBookIdFromUrl());
+  const [adminView, setAdminView] = useState<boolean>(() => isAdminRoute());
+  const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => LIBRARY_BOOKS);
+  const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
+  const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
   const [activeBookId, setActiveBookId] = useState<string | null>(initialBookIdRef.current);
   const [lastBookId, setLastBookId] = useState<string>(() => loadLastOpenedBookId());
-  const [currentPage, setCurrentPage] = useState<number>(() => loadLocalPage(DEFAULT_BOOK_ID));
+  const [currentPage, setCurrentPage] = useState<number>(() =>
+    loadLocalPage(initialBookIdRef.current ?? DEFAULT_BOOK_ID)
+  );
   const [prefs, setPrefs] = useState<ReaderPreferences>(() => loadLocalPrefs());
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() =>
     loadLocalBookmarks(DEFAULT_BOOK_ID)
@@ -183,20 +199,60 @@ function ReaderApp() {
     }
   }, [isFullscreen, anyOverlayOpen]);
 
+  const activeBook = useMemo(() => {
+    if (previewBook && activeBookId === previewBook.id) return previewBook;
+    return getBookById(activeBookId, catalogBooks);
+  }, [activeBookId, catalogBooks, previewBook]);
+
+  const activeTotalPages = useMemo(() => getBookTotalPages(activeBook), [activeBook]);
+
+  const refreshPublicCatalog = useCallback(async () => {
+    const cloudEntries = await listPublicCatalogBooks();
+    const merged = mergeCatalogBooks(cloudEntries);
+    setRuntimeCatalogBooks(merged);
+    setCatalogBooks(merged);
+    // If opened via ?book=<cloudId>, resolve it once catalog finishes loading
+    const rawUrlBook = !isAdminRoute() ? getRawBookIdFromUrl() : null;
+    if (rawUrlBook) {
+      const matched = getBookById(rawUrlBook, merged);
+      if (matched && matched.status === 'available') {
+        setActiveBookId((prev) => prev ?? matched.id);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPublicCatalog();
+  }, [refreshPublicCatalog]);
+
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setIsAdminUser(false);
+      return;
+    }
+    void fetchMyAdminRole(user).then((r) => {
+      if (active) setIsAdminUser(Boolean(r));
+    });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
   // Announce page and chapter changes politely for screen readers
   useEffect(() => {
     if (!hasMountedPageRef.current) {
       hasMountedPageRef.current = true;
       return;
     }
-    const chapter = getChapterForPage(currentPage);
-    const label = getPrintedPageLabel(currentPage);
+    const chapter = getBookChapterForPage(activeBook, currentPage);
+    const label = getBookPrintedPageLabel(activeBook, currentPage);
     setPageAnnouncement(
-      currentPage >= 6 && currentPage <= 85
-        ? `الصفحة ${label} من ${TOTAL_PAGES}، فصل ${chapter.title}`
-        : `${label}، صفحة ملف ${currentPage} من ${TOTAL_PAGES}`
+      activeBook?.id === DEFAULT_BOOK_ID && currentPage >= 6 && currentPage <= 85
+        ? `الصفحة ${label} من ${activeTotalPages}، فصل ${chapter.title}`
+        : `${label}، صفحة ملف ${currentPage} من ${activeTotalPages}`
     );
-  }, [currentPage]);
+  }, [currentPage, activeBook, activeTotalPages]);
 
   const activeOverlay = tocOpen
     ? 'toc'
@@ -215,24 +271,29 @@ function ReaderApp() {
     });
   }, []);
 
-  // Apply theme class (.dark), active book palette tokens, and night-mode page dimmer on <html>
-  const activeBook = useMemo(() => getBookById(activeBookId), [activeBookId]);
-
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', prefs.theme === 'dark');
     root.style.setProperty('--night-page-dim', String(nightDim));
-    if (activeBook) {
+    if (activeBook && !adminView) {
       applyBookThemePalette(activeBook.palette, prefs.theme);
     } else {
       applyBookThemePalette(LIBRARY_HOME_PALETTE, prefs.theme);
     }
-  }, [prefs.theme, nightDim, activeBook]);
+  }, [prefs.theme, nightDim, activeBook, adminView]);
 
-  // Keep browser back/forward navigation synced between Library and Book
+  // Keep browser back/forward navigation synced between Library, Book, and /admin
   useEffect(() => {
     const onPopState = () => {
-      setActiveBookId(getInitialBookIdFromUrl());
+      if (isAdminRoute()) {
+        setAdminView(true);
+        setActiveBookId(null);
+      } else {
+        setAdminView(false);
+        const raw = getRawBookIdFromUrl();
+        const matched = raw ? getBookById(raw, catalogBooks) : null;
+        setActiveBookId(matched && matched.status === 'available' ? matched.id : null);
+      }
     };
     window.addEventListener('popstate', onPopState);
     window.addEventListener('hashchange', onPopState);
@@ -240,28 +301,60 @@ function ReaderApp() {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('hashchange', onPopState);
     };
+  }, [catalogBooks]);
+
+  const handleOpenAdmin = useCallback(() => {
+    registerPreviewBook(null);
+    setPreviewBook(null);
+    setActiveBookId(null);
+    setAdminView(true);
+    syncUrlToAdmin();
   }, []);
 
-  const handleOpenBook = useCallback((bookId: string) => {
-    const target = getBookById(bookId);
-    if (!target || target.status !== 'available') return;
-    const bookLocalPage = loadLocalPage(target.id);
-    const bookLocalBookmarks = loadLocalBookmarks(target.id);
-    setActiveBookId(target.id);
-    setLastBookId(target.id);
-    setCurrentPage(bookLocalPage);
-    setBookmarks(bookLocalBookmarks);
-    saveLastOpenedBookId(target.id);
-    syncUrlToBook(target.id);
-    setZoom(1);
-    setTocOpen(false);
-    setBookmarksOpen(false);
-    setThumbnailsOpen(false);
-    setInfoOpen(false);
-    setShareOpen(false);
-    setCertificateOpen(false);
-    setResumeBannerOpen(false);
+  const handleExitAdmin = useCallback(() => {
+    registerPreviewBook(null);
+    setPreviewBook(null);
+    setAdminView(false);
+    setActiveBookId(null);
+    syncUrlToLibrary();
   }, []);
+
+  const handlePreviewBookFromAdmin = useCallback((entry: LibraryBookEntry) => {
+    registerPreviewBook(entry);
+    setPreviewBook(entry);
+    setAdminView(false);
+    setActiveBookId(entry.id);
+    setCurrentPage(1);
+    setBookmarks([]);
+    setZoom(1);
+  }, []);
+
+  const handleOpenBook = useCallback(
+    (bookId: string) => {
+      const target = getBookById(bookId, catalogBooks);
+      if (!target || target.status !== 'available') return;
+      registerPreviewBook(null);
+      setPreviewBook(null);
+      setAdminView(false);
+      const bookLocalPage = loadLocalPage(target.id, getBookTotalPages(target));
+      const bookLocalBookmarks = loadLocalBookmarks(target.id);
+      setActiveBookId(target.id);
+      setLastBookId(target.id);
+      setCurrentPage(bookLocalPage);
+      setBookmarks(bookLocalBookmarks);
+      saveLastOpenedBookId(target.id);
+      syncUrlToBook(target.id);
+      setZoom(1);
+      setTocOpen(false);
+      setBookmarksOpen(false);
+      setThumbnailsOpen(false);
+      setInfoOpen(false);
+      setShareOpen(false);
+      setCertificateOpen(false);
+      setResumeBannerOpen(false);
+    },
+    [catalogBooks]
+  );
 
   const handleBackToLibrary = useCallback(() => {
     if (document.fullscreenElement) {
@@ -278,8 +371,15 @@ function ReaderApp() {
     setCertificateOpen(false);
     setResumeBannerOpen(false);
     setActiveBookId(null);
-    syncUrlToLibrary();
-  }, []);
+    if (previewBook) {
+      registerPreviewBook(null);
+      setPreviewBook(null);
+      setAdminView(true);
+      syncUrlToAdmin();
+    } else {
+      syncUrlToLibrary();
+    }
+  }, [previewBook]);
 
   const handleNightDimChange = useCallback((value: number) => {
     const clamped = Math.max(0.55, Math.min(1, Math.round(value * 100) / 100));
@@ -424,7 +524,12 @@ function ReaderApp() {
     saveDebounceRef.current = window.setTimeout(async () => {
       try {
         await saveCloudProgress(user, currentPage);
-        void saveCloudBookProgress(user, bookKey, currentPage, currentPage >= 86).catch(() => {});
+        void saveCloudBookProgress(
+          user,
+          bookKey,
+          currentPage,
+          currentPage >= Math.max(1, activeTotalPages - 3)
+        ).catch(() => {});
         lastSavedCloudPageRef.current = currentPage;
         setSaveStatus('تم حفظ مكان القراءة');
         if (saveStatusTimerRef.current !== null) {
@@ -447,7 +552,7 @@ function ReaderApp() {
         window.clearTimeout(saveStatusTimerRef.current);
       }
     };
-  }, [currentPage, user, cloudReady, activeBookId]);
+  }, [currentPage, user, cloudReady, activeBookId, activeTotalPages]);
 
   const updatePrefs = useCallback(
     (patch: Partial<ReaderPreferences>) => {
@@ -479,16 +584,16 @@ function ReaderApp() {
 
   const handleJumpToPage = useCallback(
     (page: number) => {
-      const clamped = Math.max(1, Math.min(TOTAL_PAGES, Math.round(page)));
+      const clamped = Math.max(1, Math.min(activeTotalPages, Math.round(page)));
       if (clamped === currentPage) return;
       handleFlipSound(
         clamped > currentPage ? 'next' : 'prev',
-        clamped === 1 || clamped === TOTAL_PAGES
+        clamped === 1 || clamped === activeTotalPages
       );
       setZoom(1);
       setCurrentPage(clamped);
     },
-    [currentPage, handleFlipSound]
+    [currentPage, handleFlipSound, activeTotalPages]
   );
 
   const handleEnterFullscreenWithRails = useCallback(() => {
@@ -565,12 +670,16 @@ function ReaderApp() {
   );
 
   const visibleSpreadPages = useMemo(() => {
-    if (!isSpread || currentPage === 1 || currentPage === TOTAL_PAGES) {
+    if (
+      !isSpread ||
+      currentPage === 1 ||
+      (activeTotalPages % 2 === 0 && currentPage === activeTotalPages)
+    ) {
       return [currentPage];
     }
     const rightPdf = currentPage % 2 === 0 ? currentPage : currentPage - 1;
-    return [rightPdf, rightPdf + 1];
-  }, [isSpread, currentPage]);
+    return [rightPdf, Math.min(activeTotalPages, rightPdf + 1)];
+  }, [isSpread, currentPage, activeTotalPages]);
 
   const isCurrentBookmarked = useMemo(
     () => visibleSpreadPages.some((p) => bookmarkedPages.has(p)),
@@ -583,7 +692,7 @@ function ReaderApp() {
       const optimistic: BookmarkItem = {
         id: `page-${String(pageNumber).padStart(2, '0')}`,
         pageNumber,
-        label: label.trim() || getChapterForPage(pageNumber).title,
+        label: label.trim() || getBookChapterForPage(activeBook, pageNumber).title,
         note: note.trim(),
         updatedAtMs: Date.now(),
       };
@@ -642,10 +751,12 @@ function ReaderApp() {
     if (markedVisiblePage !== undefined) {
       void handleDeleteBookmark(markedVisiblePage);
     } else {
-      const label = getChapterForPage(currentPage).title || getPrintedPageLabel(currentPage);
+      const label =
+        getBookChapterForPage(activeBook, currentPage).title ||
+        getBookPrintedPageLabel(activeBook, currentPage);
       void handleSaveBookmark(currentPage, label, '');
     }
-  }, [visibleSpreadPages, bookmarkedPages, currentPage, handleDeleteBookmark, handleSaveBookmark]);
+  }, [visibleSpreadPages, bookmarkedPages, currentPage, activeBook, handleDeleteBookmark, handleSaveBookmark]);
 
   const handleToggleWishlist = useCallback(
     (bookId: string) => {
@@ -812,7 +923,7 @@ function ReaderApp() {
         handleJumpToPage(1);
       } else if (e.key === 'End') {
         e.preventDefault();
-        handleJumpToPage(TOTAL_PAGES);
+        handleJumpToPage(activeTotalPages);
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         void handleToggleFullscreen();
@@ -829,14 +940,17 @@ function ReaderApp() {
         e.preventDefault();
         setZoom((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100));
       } else if (e.key === 'PageDown' || e.key === '[') {
-        const { next } = getAdjacentChapters(currentPage);
+        const toc = activeBook?.tableOfContents ?? [];
+        const next = toc.find((ch) => ch.pdfPage > currentPage);
         if (next) {
           e.preventDefault();
           handleJumpToPage(next.pdfPage);
           showToast(`فصل: ${next.title}`, 1800);
         }
       } else if (e.key === 'PageUp' || e.key === ']') {
-        const { prev } = getAdjacentChapters(currentPage);
+        const toc = activeBook?.tableOfContents ?? [];
+        const prevList = toc.filter((ch) => ch.pdfPage < currentPage);
+        const prev = prevList.length > 0 ? prevList[prevList.length - 1] : null;
         if (prev) {
           e.preventDefault();
           handleJumpToPage(prev.pdfPage);
@@ -861,16 +975,56 @@ function ReaderApp() {
     currentPage,
     showToast,
     activeBookId,
+    activeBook,
+    activeTotalPages,
   ]);
+
+  if (adminView) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <Suspense
+          fallback={
+            <div
+              dir="rtl"
+              className="flex min-h-screen items-center justify-center bg-[var(--canvas)] text-sm text-[var(--ink-muted)]"
+            >
+              جارٍ تحميل لوحة الإدارة...
+            </div>
+          }
+        >
+          <AdminDashboard
+            user={user}
+            authReady={!authLoading}
+            theme={prefs.theme}
+            onToggleTheme={handleToggleTheme}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onExitToLibrary={handleExitAdmin}
+            onPreviewBook={handlePreviewBookFromAdmin}
+            onCatalogChanged={() => {
+              void refreshPublicCatalog();
+            }}
+          />
+        </Suspense>
+      </MotionConfig>
+    );
+  }
 
   if (!activeBookId) {
     return (
       <MotionConfig reducedMotion="user">
         <LibraryView
+          books={catalogBooks}
           user={user}
           authLoading={authLoading}
+          isAdminUser={isAdminUser}
           theme={prefs.theme}
-          bookProgress={{ [DEFAULT_BOOK_ID]: currentPage }}
+          bookProgress={{
+            ...Object.fromEntries(
+              catalogBooks.map((b) => [b.id, loadLocalPage(b.id, getBookTotalPages(b))])
+            ),
+            [lastBookId]: currentPage,
+          }}
           lastBookId={lastBookId}
           wishlistIds={wishlistIds}
           onToggleWishlist={handleToggleWishlist}
@@ -881,6 +1035,7 @@ function ReaderApp() {
           onToggleTheme={handleToggleTheme}
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
+          onOpenAdmin={handleOpenAdmin}
         />
         <ShareQrModal
           open={libraryShareBookId !== null}
@@ -960,10 +1115,27 @@ function ReaderApp() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
           >
-            <SpreadTopProgressHairline currentPage={currentPage} />
+            <SpreadTopProgressHairline currentPage={currentPage} totalPages={activeTotalPages} />
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Admin Draft Preview Banner */}
+      {previewBook && (
+        <div
+          dir="rtl"
+          className="fixed bottom-4 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-3 rounded-full border border-[var(--accent)]/40 bg-[var(--surface-solid)] px-4 py-2 text-xs font-semibold text-[var(--ink)] shadow-xl"
+        >
+          <span>وضع معاينة الإدارة — {previewBook.title}</span>
+          <button
+            type="button"
+            onClick={handleBackToLibrary}
+            className="rounded-full bg-[var(--accent)] px-3 py-1 text-[11px] text-white"
+          >
+            العودة للوحة الإدارة
+          </button>
+        </div>
+      )}
 
       {/* Right vertical rail in spread mode (RTL start edge) OR TopBar in single/mobile mode */}
       {useSideRails ? (
@@ -1037,6 +1209,7 @@ function ReaderApp() {
           }
         >
           <FlipBook
+            book={activeBook}
             currentPage={currentPage}
             isSpread={isSpread}
             isFullscreen={isFullscreen}
@@ -1106,6 +1279,7 @@ function ReaderApp() {
               className="relative z-40 h-full shrink-0"
             >
               <LeftSpreadRail
+                book={activeBook}
                 currentPage={currentPage}
                 isSpread={isSpread}
                 soundEnabled={prefs.soundEnabled}
@@ -1141,6 +1315,7 @@ function ReaderApp() {
               className="relative z-40 shrink-0"
             >
               <BottomControlBar
+                book={activeBook}
                 currentPage={currentPage}
                 isSpread={isSpread}
                 soundEnabled={prefs.soundEnabled}

@@ -23,8 +23,9 @@ import {
   Library,
 } from 'lucide-react';
 import { BookLogo } from './BookLogo';
-import { BOOK_METADATA, TOTAL_PAGES, getChapterForPage } from '../data/bookData';
-import type { ThemeMode } from '../types';
+import { getBookChapterForPage, getBookTotalPages } from '../lib/bookPagination';
+import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
+import type { LibraryBookEntry, ThemeMode } from '../types';
 import { cn } from '../lib/cn';
 
 interface RightSpreadRailProps {
@@ -43,6 +44,7 @@ interface RightSpreadRailProps {
 }
 
 interface LeftSpreadRailProps {
+  book?: LibraryBookEntry | null;
   currentPage: number;
   isSpread: boolean;
   soundEnabled: boolean;
@@ -288,6 +290,7 @@ export function RightSpreadRail({
  *  - Bottom: Tactile page navigation cluster (Prev arrow, live page/jump indicator, Next arrow)
  */
 export function LeftSpreadRail({
+  book,
   currentPage,
   isSpread,
   soundEnabled,
@@ -311,27 +314,30 @@ export function LeftSpreadRail({
   const [editingPage, setEditingPage] = useState(false);
   const [pageInput, setPageInput] = useState('');
 
-  const activeChapter = getChapterForPage(currentPage);
-  const progressPercent = Math.round(((currentPage - 1) / Math.max(1, TOTAL_PAGES - 1)) * 100);
+  const activeBook = book ?? getBookById(DEFAULT_BOOK_ID);
+  const totalPages = getBookTotalPages(activeBook);
+  const isDefaultBook = activeBook?.id === DEFAULT_BOOK_ID;
+  const activeChapter = getBookChapterForPage(activeBook, currentPage);
+  const progressPercent = Math.round(((currentPage - 1) / Math.max(1, totalPages - 1)) * 100);
 
   const spreadDisplay = (() => {
-    if (!isSpread || currentPage === 1 || currentPage === TOTAL_PAGES) {
+    if (!isSpread || currentPage === 1 || (totalPages % 2 === 0 && currentPage === totalPages)) {
       return {
         primary: String(currentPage),
-        total: String(TOTAL_PAGES),
+        total: String(totalPages),
       };
     }
     const rightPdf = currentPage % 2 === 0 ? currentPage : currentPage - 1;
-    const leftPdf = rightPdf + 1;
-    if (rightPdf >= 6 && leftPdf <= 85) {
+    const leftPdf = Math.min(totalPages, rightPdf + 1);
+    if (isDefaultBook && rightPdf >= 6 && leftPdf <= 85) {
       return {
         primary: `${rightPdf - 5}–${leftPdf - 5}`,
-        total: String(BOOK_METADATA.printedPagesCount),
+        total: String(activeBook?.printedPagesCount ?? totalPages),
       };
     }
     return {
-      primary: `${rightPdf}–${leftPdf}`,
-      total: String(TOTAL_PAGES),
+      primary: rightPdf === leftPdf ? String(rightPdf) : `${rightPdf}–${leftPdf}`,
+      total: String(totalPages),
     };
   })();
 
@@ -344,7 +350,7 @@ export function LeftSpreadRail({
     e.preventDefault();
     const num = parseInt(pageInput, 10);
     if (Number.isFinite(num)) {
-      onJumpToPage(Math.max(1, Math.min(TOTAL_PAGES, num)));
+      onJumpToPage(Math.max(1, Math.min(totalPages, num)));
     }
     setEditingPage(false);
   };
@@ -532,7 +538,7 @@ export function LeftSpreadRail({
             type="button"
             whileTap={{ scale: 0.9 }}
             onClick={onNext}
-            disabled={currentPage >= TOTAL_PAGES}
+            disabled={currentPage >= totalPages}
             aria-label="الصفحة التالية"
             title="التالية (←)"
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] shadow-2xs transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-30 [@media(min-height:540px)]:h-8 [@media(min-height:540px)]:w-8"
@@ -548,7 +554,7 @@ export function LeftSpreadRail({
               name="railJumpPageNumber"
               type="number"
               min={1}
-              max={TOTAL_PAGES}
+              max={totalPages}
               autoFocus
               value={pageInput}
               onChange={(e) => setPageInput(e.target.value)}
@@ -582,8 +588,15 @@ export function LeftSpreadRail({
  * Whisper-thin 2px brushed-brass reading progress hairline pinned along the top
  * edge of the spread viewport (right-to-left Arabic reading flow).
  */
-export function SpreadTopProgressHairline({ currentPage }: { currentPage: number }) {
-  const progressPercent = ((currentPage - 1) / Math.max(1, TOTAL_PAGES - 1)) * 100;
+export function SpreadTopProgressHairline({
+  currentPage,
+  totalPages = 90,
+}: {
+  currentPage: number;
+  totalPages?: number;
+}) {
+  const safeTotal = Math.max(1, totalPages);
+  const progressPercent = ((currentPage - 1) / Math.max(1, safeTotal - 1)) * 100;
   return (
     <div
       aria-hidden="true"

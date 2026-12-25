@@ -1,0 +1,72 @@
+rules_version = '2';
+
+// Firebase Storage Security Rules for مكتبة الأثر
+// Deploy in Firebase Console -> Storage -> Rules
+// Note: Because this project uses a named Firestore database (not (default)),
+// Storage rules validate the verified owner email and optional Firebase Auth Custom Claims (`role`).
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isEditorClaim() {
+      return isVerified() && (
+        (request.auth.token.email is string && request.auth.token.email.lower() == 'goblin00078@gmail.com')
+        || request.auth.token.role == 'super_admin'
+        || request.auth.token.role == 'admin'
+        || request.auth.token.role == 'editor'
+      );
+    }
+
+    function isValidImage() {
+      return request.resource.contentType.matches('image/(webp|jpeg|png)')
+        && request.resource.size <= 15 * 1024 * 1024;
+    }
+
+    function isValidPdf() {
+      return request.resource.contentType == 'application/pdf'
+        && request.resource.size <= 150 * 1024 * 1024;
+    }
+
+    // Book covers & thumbnails
+    match /books/{bookId}/cover/{fileName} {
+      allow read: if true;
+      allow create, update: if isEditorClaim() && isValidImage();
+      allow delete: if isEditorClaim();
+    }
+
+    match /books/{bookId}/thumbs/{fileName} {
+      allow read: if true;
+      allow create, update: if isEditorClaim() && isValidImage();
+      allow delete: if isEditorClaim();
+    }
+
+    // Book pages (WebP / JPEG / PNG)
+    match /books/{bookId}/pages/{fileName} {
+      allow read: if true;
+      allow create, update: if isEditorClaim() && isValidImage();
+      allow delete: if isEditorClaim();
+    }
+
+    // Book PDF downloads
+    match /books/{bookId}/pdf/{fileName} {
+      allow read: if true;
+      allow create, update: if isEditorClaim() && isValidPdf();
+      allow delete: if isEditorClaim();
+    }
+
+    // Author photos
+    match /authors/{authorId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isEditorClaim() && isValidImage();
+      allow delete: if isEditorClaim();
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import type { BookmarkItem, ReaderPreferences } from '../types';
-import { TOTAL_PAGES } from '../data/bookData';
 import { DEFAULT_BOOK_ID } from '../data/library';
+
+const MAX_SUPPORTED_PAGES = 2000;
 
 const STORAGE_KEYS = {
   page: 'yabqa_athar_page_v1',
@@ -47,11 +48,15 @@ export function saveLastOpenedBookId(bookId: string): void {
   }
 }
 
-export function loadLocalPage(bookId: string = DEFAULT_BOOK_ID): number {
+export function loadLocalPage(
+  bookId: string = DEFAULT_BOOK_ID,
+  maxPage: number = MAX_SUPPORTED_PAGES
+): number {
+  const upper = Math.max(1, Math.min(MAX_SUPPORTED_PAGES, Math.floor(maxPage)));
   try {
     const raw = localStorage.getItem(pageKeyForBook(bookId));
     const parsed = raw ? parseInt(raw, 10) : 1;
-    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= TOTAL_PAGES) {
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= upper) {
       return parsed;
     }
   } catch {
@@ -60,9 +65,14 @@ export function loadLocalPage(bookId: string = DEFAULT_BOOK_ID): number {
   return 1;
 }
 
-export function saveLocalPage(page: number, bookId: string = DEFAULT_BOOK_ID): void {
+export function saveLocalPage(
+  page: number,
+  bookId: string = DEFAULT_BOOK_ID,
+  maxPage: number = MAX_SUPPORTED_PAGES
+): void {
+  const upper = Math.max(1, Math.min(MAX_SUPPORTED_PAGES, Math.floor(maxPage)));
   try {
-    const clamped = Math.max(1, Math.min(TOTAL_PAGES, Math.round(page)));
+    const clamped = Math.max(1, Math.min(upper, Math.round(page)));
     localStorage.setItem(pageKeyForBook(bookId), String(clamped));
   } catch {
     // ignore storage errors
@@ -123,7 +133,7 @@ export function loadLocalBookmarks(bookId: string = DEFAULT_BOOK_ID): BookmarkIt
           typeof item.pageNumber === 'number' &&
           Number.isFinite(item.pageNumber) &&
           item.pageNumber >= 1 &&
-          item.pageNumber <= TOTAL_PAGES &&
+          item.pageNumber <= MAX_SUPPORTED_PAGES &&
           typeof item.label === 'string' &&
           typeof item.note === 'string'
       )
@@ -151,7 +161,7 @@ export function saveLocalBookmarks(
   try {
     const bounded = bookmarks.slice(0, MAX_LOCAL_BOOKMARKS).map((item) => ({
       id: item.id,
-      pageNumber: Math.max(1, Math.min(TOTAL_PAGES, Math.round(item.pageNumber))),
+      pageNumber: Math.max(1, Math.min(MAX_SUPPORTED_PAGES, Math.round(item.pageNumber))),
       label: item.label.trim().slice(0, MAX_LABEL_LEN),
       note: item.note.trim().slice(0, MAX_NOTE_LEN),
       updatedAtMs: item.updatedAtMs,

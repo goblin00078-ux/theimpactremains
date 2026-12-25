@@ -10,27 +10,31 @@ import {
 } from 'react';
 import { ChevronLeft, ChevronRight, BookOpen, MoveRight } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { PAGE_ASPECT_RATIO, getPageImageUrl as defaultGetPageImageUrl, getPageThumbUrl as defaultGetPageThumbUrl } from '../data/bookData';
 import {
-  PAGE_ASPECT_RATIO,
-  TOTAL_PAGES,
-  TOTAL_SPREADS,
-  getPageImageUrl,
-  getPageThumbUrl,
-  getSpreadIndexForPage,
-  getSpreadState,
-} from '../data/bookData';
+  getBookTotalPages,
+  getSpreadIndexForBookPage,
+  getSpreadStateForBook,
+  getTotalSpreads,
+} from '../lib/bookPagination';
+import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
+import type { LibraryBookEntry } from '../types';
 
-// Bounded in-memory decoded image cache so flipped pages stay hot in RAM/GPU
+// Bounded in-memory decoded image cache keyed by `${bookId}:${page}` so books never collide
 const MAX_CACHED_IMAGES = 28;
-const decodedImageCache = new Map<number, HTMLImageElement>();
-const inFlightPreloads = new Set<number>();
-const decodedReadyPages = new Set<number>();
+const decodedImageCache = new Map<string, HTMLImageElement>();
+const inFlightPreloads = new Set<string>();
+const decodedReadyPages = new Set<string>();
 
-function touchCachedImage(page: number, img: HTMLImageElement) {
-  if (decodedImageCache.has(page)) {
-    decodedImageCache.delete(page);
+function pageCacheKey(bookId: string, page: number): string {
+  return `${bookId}:${page}`;
+}
+
+function touchCachedImage(cacheKey: string, img: HTMLImageElement) {
+  if (decodedImageCache.has(cacheKey)) {
+    decodedImageCache.delete(cacheKey);
   }
-  decodedImageCache.set(page, img);
+  decodedImageCache.set(cacheKey, img);
   while (decodedImageCache.size > MAX_CACHED_IMAGES) {
     const oldestKey = decodedImageCache.keys().next().value;
     if (oldestKey === undefined) break;
@@ -39,27 +43,35 @@ function touchCachedImage(page: number, img: HTMLImageElement) {
   }
 }
 
-function preloadAndDecodePage(page: number): Promise<void> {
-  if (page < 1 || page > TOTAL_PAGES) return Promise.resolve();
-  const existing = decodedImageCache.get(page);
-  if (existing && decodedReadyPages.has(page)) {
-    touchCachedImage(page, existing);
+function preloadAndDecodePage(
+  bookId: string,
+  page: number,
+  totalPages: number,
+  resolvePageImg: (p: number) => string
+): Promise<void> {
+  if (page < 1 || page > totalPages) return Promise.resolve();
+  const srcUrl = resolvePageImg(page);
+  if (!srcUrl) return Promise.resolve();
+  const key = pageCacheKey(bookId, page);
+  const existing = decodedImageCache.get(key);
+  if (existing && decodedReadyPages.has(key)) {
+    touchCachedImage(key, existing);
     return Promise.resolve();
   }
-  if (inFlightPreloads.has(page)) return Promise.resolve();
+  if (inFlightPreloads.has(key)) return Promise.resolve();
 
-  inFlightPreloads.add(page);
+  inFlightPreloads.add(key);
   return new Promise<void>((resolve) => {
     const img = new Image();
     img.decoding = 'async';
     img.referrerPolicy = 'no-referrer';
-    img.src = getPageImageUrl(page);
+    img.src = srcUrl;
 
     const finalize = (ok: boolean) => {
-      inFlightPreloads.delete(page);
+      inFlightPreloads.delete(key);
       if (ok) {
-        touchCachedImage(page, img);
-        decodedReadyPages.add(page);
+        touchCachedImage(key, img);
+        decodedReadyPages.add(key);
       }
       resolve();
     };
@@ -80,6 +92,7 @@ function preloadAndDecodePage(page: number): Promise<void> {
 }
 
 interface FlipBookProps {
+  book?: LibraryBookEntry | null;
   currentPage: number;
   isSpread: boolean;
   isFullscreen: boolean;
@@ -307,34 +320,40 @@ function computePeelGeometry(
 }
 
 const PageImage = memo(function PageImage({
+  bookId,
   pageNumber,
   alt,
+  resolveImageUrl,
+  resolveThumbUrl,
   priority = false,
   className = '',
 }: {
+  bookId: string;
   pageNumber: number | null;
   alt: string;
+  resolveImageUrl: (page: number) => string;
+  resolveThumbUrl: (page: number) => string;
   priority?: boolean;
   className?: string;
 }) {
-  const isPreDecoded = pageNumber !== null && decodedReadyPages.has(pageNumber);
+  const key = pageNumber !== null ? pageCacheKey(bookId, pageNumber) : '';
+  const isPreDecoded = pageNumber !== null && decodedReadyPages.has(key);
   const [status, setStatus] = useState<{
-    page: number | null;
+    key: string;
     loaded: boolean;
     failed: boolean;
     retryCount: number;
   }>(() => ({
-    page: pageNumber,
+    key,
     loaded: isPreDecoded,
     failed: false,
     retryCount: 0,
   }));
   const retryTimerRef = useRef<number | null>(null);
 
-  const effectiveLoaded =
-    isPreDecoded || (status.page === pageNumber && status.loaded);
-  const effectiveFailed = status.page === pageNumber && status.failed;
-  const effectiveRetry = status.page === pageNumber ? status.retryCount : 0;
+  const effectiveLoaded = isPreDecoded || (status.key === key && status.loaded);
+  const effectiveFailed = status.key === key && status.failed;
+  const effectiveRetry = status.key === key ? status.retryCount : 0;
 
   useEffect(() => {
     return () => {
@@ -343,13 +362,14 @@ const PageImage = memo(function PageImage({
         retryTimerRef.current = null;
       }
     };
-  }, [pageNumber]);
+  }, [key]);
 
   if (!pageNumber) {
     return <div className={`h-full w-full bg-[#fbfaf7] ${className}`} />;
   }
 
-  if (effectiveFailed) {
+  const baseUrl = resolveImageUrl(pageNumber);
+  if (effectiveFailed || !baseUrl) {
     return (
       <div
         className={`flex h-full w-full flex-col items-center justify-center gap-3 bg-[#fbfaf7] p-6 text-center text-[#5d5a55] ${className}`}
@@ -360,13 +380,16 @@ const PageImage = memo(function PageImage({
     );
   }
 
-  const baseUrl = getPageImageUrl(pageNumber);
-  const src = effectiveRetry > 0 ? `${baseUrl}?r=${effectiveRetry}` : baseUrl;
+  const src =
+    effectiveRetry > 0
+      ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}r=${effectiveRetry}`
+      : baseUrl;
+  const thumbSrc = resolveThumbUrl(pageNumber);
 
   const handleLoad = (img: HTMLImageElement) => {
-    touchCachedImage(pageNumber, img);
-    decodedReadyPages.add(pageNumber);
-    setStatus({ page: pageNumber, loaded: true, failed: false, retryCount: effectiveRetry });
+    touchCachedImage(key, img);
+    decodedReadyPages.add(key);
+    setStatus({ key, loaded: true, failed: false, retryCount: effectiveRetry });
   };
 
   const handleError = () => {
@@ -375,23 +398,23 @@ const PageImage = memo(function PageImage({
       retryTimerRef.current = window.setTimeout(() => {
         retryTimerRef.current = null;
         setStatus({
-          page: pageNumber,
+          key,
           loaded: false,
           failed: false,
           retryCount: effectiveRetry + 1,
         });
       }, delay);
     } else {
-      setStatus({ page: pageNumber, loaded: false, failed: true, retryCount: effectiveRetry });
+      setStatus({ key, loaded: false, failed: true, retryCount: effectiveRetry });
     }
   };
 
   return (
     <div className="book-page-image relative h-full w-full bg-[#fbfaf7]">
       {/* Lightweight blurred thumbnail preview avoids white flash while full page decodes */}
-      {!effectiveLoaded && (
+      {!effectiveLoaded && thumbSrc && (
         <img
-          src={getPageThumbUrl(pageNumber)}
+          src={thumbSrc}
           alt=""
           aria-hidden="true"
           decoding="async"
@@ -476,19 +499,25 @@ function BookmarkRibbon({ side }: { side: 'right' | 'left' }) {
  *  - Curved cylindrical roll highlight & drop shadow along the folded crease
  */
 function FoldedLeafOverlay({
+  bookId,
   W,
   H,
   offsetX,
   frontPage,
   backPage,
+  resolveImageUrl,
+  resolveThumbUrl,
   geom,
   translucentSingleBack = false,
 }: {
+  bookId: string;
   W: number;
   H: number;
   offsetX: number;
   frontPage: number | null;
   backPage: number | null;
+  resolveImageUrl: (page: number) => string;
+  resolveThumbUrl: (page: number) => string;
   geom: PeelGeometry;
   translucentSingleBack?: boolean;
 }) {
@@ -511,7 +540,14 @@ function FoldedLeafOverlay({
         className="absolute inset-0 overflow-hidden bg-[#fbfaf7]"
         style={{ clipPath: flatClip, WebkitClipPath: flatClip, willChange: 'clip-path' }}
       >
-        <PageImage pageNumber={frontPage} alt="" priority />
+        <PageImage
+          bookId={bookId}
+          pageNumber={frontPage}
+          alt=""
+          resolveImageUrl={resolveImageUrl}
+          resolveThumbUrl={resolveThumbUrl}
+          priority
+        />
 
         {/* Soft ambient shadow cast onto flat resting sheet next to the fold crease */}
         <div
@@ -546,9 +582,9 @@ function FoldedLeafOverlay({
           {translucentSingleBack ? (
             <>
               <div className="absolute inset-0 bg-gradient-to-br from-[#faf8f2] via-[#f4f1ea] to-[#ebe7de]" />
-              {frontPage && (
+              {frontPage && resolveImageUrl(frontPage) && (
                 <img
-                  src={getPageImageUrl(frontPage)}
+                  src={resolveImageUrl(frontPage)}
                   alt=""
                   decoding="sync"
                   draggable={false}
@@ -558,9 +594,9 @@ function FoldedLeafOverlay({
                 />
               )}
             </>
-          ) : backPage ? (
+          ) : backPage && resolveImageUrl(backPage) ? (
             <img
-              src={getPageImageUrl(backPage)}
+              src={resolveImageUrl(backPage)}
               alt=""
               decoding="sync"
               draggable={false}
@@ -621,6 +657,7 @@ function FoldedLeafOverlay({
 }
 
 export function FlipBook({
+  book,
   currentPage,
   isSpread,
   isFullscreen,
@@ -636,6 +673,20 @@ export function FlipBook({
   hideSideArrows = false,
   showWatermark = false,
 }: FlipBookProps) {
+  const activeBook = book ?? getBookById(DEFAULT_BOOK_ID);
+  const activeBookId = activeBook?.id ?? DEFAULT_BOOK_ID;
+  const activeBookTitle = activeBook?.title ?? 'يبقى الأثر';
+  const totalPages = getBookTotalPages(activeBook);
+  const totalSpreads = getTotalSpreads(totalPages);
+  const resolveImageUrl = useCallback(
+    (p: number) => activeBook?.getPageImageUrl?.(p) ?? (activeBookId === DEFAULT_BOOK_ID ? defaultGetPageImageUrl(p) : ''),
+    [activeBook, activeBookId]
+  );
+  const resolveThumbUrl = useCallback(
+    (p: number) => activeBook?.getPageThumbUrl?.(p) ?? (activeBookId === DEFAULT_BOOK_ID ? defaultGetPageThumbUrl(p) : ''),
+    [activeBook, activeBookId]
+  );
+
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 1120,
@@ -735,7 +786,7 @@ export function FlipBook({
     const seen = new Set<number>();
 
     const enqueue = (p: number) => {
-      if (p >= 1 && p <= TOTAL_PAGES && !seen.has(p)) {
+      if (p >= 1 && p <= totalPages && !seen.has(p)) {
         seen.add(p);
         priorityQueue.push(p);
       }
@@ -747,14 +798,14 @@ export function FlipBook({
     enqueue(currentPage + 2);
     enqueue(currentPage - 1);
 
-    const pending = priorityQueue.filter((p) => !decodedReadyPages.has(p));
+    const pending = priorityQueue.filter((p) => !decodedReadyPages.has(pageCacheKey(activeBookId, p)));
     let cursor = 0;
     const concurrency = 2;
 
     const worker = async () => {
       while (!cancelled && cursor < pending.length) {
         const nextPage = pending[cursor++];
-        await preloadAndDecodePage(nextPage);
+        await preloadAndDecodePage(activeBookId, nextPage, totalPages, resolveImageUrl);
       }
     };
 
@@ -765,7 +816,7 @@ export function FlipBook({
     return () => {
       cancelled = true;
     };
-  }, [currentPage]);
+  }, [currentPage, activeBookId, totalPages, resolveImageUrl]);
 
   useEffect(() => {
     return () => {
@@ -775,8 +826,11 @@ export function FlipBook({
     };
   }, []);
 
-  const currentSpreadIndex = getSpreadIndexForPage(currentPage);
-  const currentSpread = useMemo(() => getSpreadState(currentSpreadIndex), [currentSpreadIndex]);
+  const currentSpreadIndex = getSpreadIndexForBookPage(currentPage, totalPages);
+  const currentSpread = useMemo(
+    () => getSpreadStateForBook(currentSpreadIndex, totalPages),
+    [currentSpreadIndex, totalPages]
+  );
 
   const pageDimensions = useMemo(() => {
     const isCompactHeight = stageSize.height < 520;
@@ -826,7 +880,7 @@ export function FlipBook({
 
   const { pageW, pageH } = pageDimensions;
 
-  const canGoNext = isSpread ? currentSpreadIndex < TOTAL_SPREADS - 1 : currentPage < TOTAL_PAGES;
+  const canGoNext = isSpread ? currentSpreadIndex < totalSpreads - 1 : currentPage < totalPages;
   const canGoPrev = isSpread ? currentSpreadIndex > 0 : currentPage > 1;
 
   /**
@@ -876,7 +930,7 @@ export function FlipBook({
           animFrameRef.current = null;
           setPeel(null);
           if (finish) {
-            const destSpread = getSpreadState(state.toSpread);
+            const destSpread = getSpreadStateForBook(state.toSpread, totalPages);
             const destPage = isSpread
               ? destSpread.rightPage ?? destSpread.leftPage ?? state.toPage
               : state.toPage;
@@ -887,7 +941,7 @@ export function FlipBook({
 
       animFrameRef.current = requestAnimationFrame(step);
     },
-    [isSpread, onPageChange, pageW, pageH]
+    [isSpread, onPageChange, pageW, pageH, totalPages]
   );
 
   const triggerFlip = useCallback(
@@ -905,22 +959,22 @@ export function FlipBook({
       const fromSpread = currentSpreadIndex;
       const toSpread =
         direction === 'next'
-          ? Math.min(TOTAL_SPREADS - 1, fromSpread + 1)
+          ? Math.min(totalSpreads - 1, fromSpread + 1)
           : Math.max(0, fromSpread - 1);
       const fromPage = currentPage;
       const toPage =
         direction === 'next'
-          ? Math.min(TOTAL_PAGES, fromPage + 1)
+          ? Math.min(totalPages, fromPage + 1)
           : Math.max(1, fromPage - 1);
 
       const heavy =
         (isSpread &&
           (fromSpread === 0 ||
             toSpread === 0 ||
-            fromSpread === TOTAL_SPREADS - 1 ||
-            toSpread === TOTAL_SPREADS - 1)) ||
+            fromSpread === totalSpreads - 1 ||
+            toSpread === totalSpreads - 1)) ||
         (!isSpread &&
-          (fromPage === 1 || toPage === 1 || fromPage === TOTAL_PAGES || toPage === TOTAL_PAGES));
+          (fromPage === 1 || toPage === 1 || fromPage === totalPages || toPage === totalPages));
 
       onFlipSound(direction, heavy);
       const cornerY = corner === 'top' ? 0 : pageH;
@@ -942,7 +996,7 @@ export function FlipBook({
         true
       );
     },
-    [canGoNext, canGoPrev, currentSpreadIndex, currentPage, isSpread, onFlipSound, animatePeelTo, pageW, pageH, dismissSwipeHint]
+    [canGoNext, canGoPrev, currentSpreadIndex, currentPage, isSpread, onFlipSound, animatePeelTo, pageW, pageH, dismissSwipeHint, totalPages, totalSpreads]
   );
 
   useEffect(() => {
@@ -979,20 +1033,20 @@ export function FlipBook({
     const fromSpread = currentSpreadIndex;
     const toSpread =
       direction === 'next'
-        ? Math.min(TOTAL_SPREADS - 1, fromSpread + 1)
+        ? Math.min(totalSpreads - 1, fromSpread + 1)
         : Math.max(0, fromSpread - 1);
     const toPage =
       direction === 'next'
-        ? Math.min(TOTAL_PAGES, currentPage + 1)
+        ? Math.min(totalPages, currentPage + 1)
         : Math.max(1, currentPage - 1);
     const heavy =
       (isSpread &&
         (fromSpread === 0 ||
           toSpread === 0 ||
-          fromSpread === TOTAL_SPREADS - 1 ||
-          toSpread === TOTAL_SPREADS - 1)) ||
+          fromSpread === totalSpreads - 1 ||
+          toSpread === totalSpreads - 1)) ||
       (!isSpread &&
-        (currentPage === 1 || toPage === 1 || currentPage === TOTAL_PAGES || toPage === TOTAL_PAGES));
+        (currentPage === 1 || toPage === 1 || currentPage === totalPages || toPage === totalPages));
     return { allowed, fromSpread, toSpread, toPage, heavy };
   };
 
@@ -1392,8 +1446,8 @@ export function FlipBook({
     }
   };
 
-  // Real physical page stack thickness shifts as the reader turns through the 90 pages
-  const readRatio = (currentPage - 1) / Math.max(1, TOTAL_PAGES - 1);
+  // Real physical page stack thickness shifts as the reader turns through the book
+  const readRatio = (currentPage - 1) / Math.max(1, totalPages - 1);
   const rightStackPx = Math.round(readRatio * 8);
   const leftStackPx = Math.round((1 - readRatio) * 8);
 
@@ -1408,8 +1462,8 @@ export function FlipBook({
     const isFrontClosed = !active && currentSpread.isCoverFront;
     const isBackClosed = !active && currentSpread.isCoverBack;
 
-    const fromSpreadState = active ? getSpreadState(active.fromSpread) : currentSpread;
-    const toSpreadState = active ? getSpreadState(active.toSpread) : currentSpread;
+    const fromSpreadState = active ? getSpreadStateForBook(active.fromSpread, totalPages) : currentSpread;
+    const toSpreadState = active ? getSpreadStateForBook(active.toSpread, totalPages) : currentSpread;
 
     let baseRightPage = currentSpread.rightPage;
     let baseLeftPage = currentSpread.leftPage;
@@ -1421,11 +1475,11 @@ export function FlipBook({
         baseRightPage = fromSpreadState.isCoverFront ? null : fromSpreadState.rightPage;
         baseLeftPage = toSpreadState.isCoverBack ? null : toSpreadState.leftPage;
         turningFront = fromSpreadState.isCoverFront ? 1 : fromSpreadState.leftPage;
-        turningBack = toSpreadState.isCoverBack ? TOTAL_PAGES : toSpreadState.rightPage;
+        turningBack = toSpreadState.isCoverBack ? totalPages : toSpreadState.rightPage;
       } else {
         baseRightPage = toSpreadState.isCoverFront ? null : toSpreadState.rightPage;
         baseLeftPage = fromSpreadState.isCoverBack ? null : fromSpreadState.leftPage;
-        turningFront = fromSpreadState.isCoverBack ? TOTAL_PAGES : fromSpreadState.rightPage;
+        turningFront = fromSpreadState.isCoverBack ? totalPages : fromSpreadState.rightPage;
         turningBack = toSpreadState.isCoverFront ? 1 : toSpreadState.leftPage;
       }
     }
@@ -1470,33 +1524,33 @@ export function FlipBook({
       : isFrontClosed
       ? 1
       : isBackClosed
-      ? TOTAL_PAGES
+      ? totalPages
       : foldDirection === 'next'
       ? currentSpread.leftPage
       : currentSpread.rightPage;
     const foldBack = active
       ? turningBack
       : isFrontClosed
-      ? 2
+      ? totalPages >= 2 ? 2 : null
       : isBackClosed
-      ? TOTAL_PAGES - 1
+      ? Math.max(1, totalPages - 1)
       : foldDirection === 'next'
-      ? getSpreadState(Math.min(TOTAL_SPREADS - 1, currentSpreadIndex + 1)).rightPage
-      : getSpreadState(Math.max(0, currentSpreadIndex - 1)).leftPage;
+      ? getSpreadStateForBook(Math.min(totalSpreads - 1, currentSpreadIndex + 1), totalPages).rightPage
+      : getSpreadStateForBook(Math.max(0, currentSpreadIndex - 1), totalPages).leftPage;
 
     const effectiveLeftBase = isFrontClosed
       ? peekGeom
-        ? 3
+        ? totalPages >= 3 ? 3 : 1
         : 1
       : !active && peekGeom && activePeek?.side === 'left'
-      ? getSpreadState(Math.min(TOTAL_SPREADS - 1, currentSpreadIndex + 1)).leftPage
+      ? getSpreadStateForBook(Math.min(totalSpreads - 1, currentSpreadIndex + 1), totalPages).leftPage
       : baseLeftPage;
     const effectiveRightBase = isBackClosed
       ? peekGeom
-        ? TOTAL_PAGES - 2
-        : TOTAL_PAGES
+        ? Math.max(1, totalPages - 2)
+        : totalPages
       : !active && peekGeom && activePeek?.side === 'right'
-      ? getSpreadState(Math.max(0, currentSpreadIndex - 1)).rightPage
+      ? getSpreadStateForBook(Math.max(0, currentSpreadIndex - 1), totalPages).rightPage
       : baseRightPage;
 
     // Determine which physical slots actually contain paper (no blank ghost side box on covers!)
@@ -1584,12 +1638,15 @@ export function FlipBook({
             {showLeftSlot && (
               <>
                 <PageImage
+                  bookId={activeBookId}
                   pageNumber={effectiveLeftBase}
+                  resolveImageUrl={resolveImageUrl}
+                  resolveThumbUrl={resolveThumbUrl}
                   alt={
                     effectiveLeftBase === 1
-                      ? 'غلاف كتاب يبقى الأثر'
+                      ? `غلاف كتاب ${activeBookTitle}`
                       : effectiveLeftBase
-                      ? `صفحة ${effectiveLeftBase} من كتاب يبقى الأثر`
+                      ? `صفحة ${effectiveLeftBase} من كتاب ${activeBookTitle}`
                       : 'صفحة فارغة'
                   }
                 />
@@ -1601,7 +1658,7 @@ export function FlipBook({
                   <div className="page-arch-sheen-left pointer-events-none absolute inset-0" />
                 )}
                 <StaticPageSheen
-                  isCover={effectiveLeftBase === 1 || effectiveLeftBase === TOTAL_PAGES}
+                  isCover={effectiveLeftBase === 1 || effectiveLeftBase === totalPages}
                 />
                 <div
                   className={`spine-fade-from-right pointer-events-none absolute inset-y-0 right-0 ${
@@ -1626,12 +1683,15 @@ export function FlipBook({
             {showRightSlot && (
               <>
                 <PageImage
+                  bookId={activeBookId}
                   pageNumber={effectiveRightBase}
+                  resolveImageUrl={resolveImageUrl}
+                  resolveThumbUrl={resolveThumbUrl}
                   alt={
-                    effectiveRightBase === TOTAL_PAGES
-                      ? 'الغلاف الخلفي لكتاب يبقى الأثر'
+                    effectiveRightBase === totalPages
+                      ? `الغلاف الخلفي لكتاب ${activeBookTitle}`
                       : effectiveRightBase
-                      ? `صفحة ${effectiveRightBase} من كتاب يبقى الأثر`
+                      ? `صفحة ${effectiveRightBase} من كتاب ${activeBookTitle}`
                       : 'صفحة فارغة'
                   }
                 />
@@ -1643,7 +1703,7 @@ export function FlipBook({
                   <div className="page-arch-sheen-right pointer-events-none absolute inset-0" />
                 )}
                 <StaticPageSheen
-                  isCover={effectiveRightBase === 1 || effectiveRightBase === TOTAL_PAGES}
+                  isCover={effectiveRightBase === 1 || effectiveRightBase === totalPages}
                 />
                 <div
                   className={`spine-fade-from-left pointer-events-none absolute inset-y-0 left-0 ${
@@ -1662,11 +1722,14 @@ export function FlipBook({
           {/* Exact Mathematical Diagonal Corner-Peel Folded Leaf */}
           {foldGeom && (
             <FoldedLeafOverlay
+              bookId={activeBookId}
               W={pageW}
               H={pageH}
               offsetX={foldDirection === 'next' ? 0 : pageW}
               frontPage={foldFront}
               backPage={foldBack}
+              resolveImageUrl={resolveImageUrl}
+              resolveThumbUrl={resolveThumbUrl}
               geom={foldGeom}
             />
           )}
@@ -1686,7 +1749,7 @@ export function FlipBook({
       ? isNextTurn
         ? active.toPage
         : active.fromPage
-      : peek?.side === 'left' && currentPage < TOTAL_PAGES
+      : peek?.side === 'left' && currentPage < totalPages
       ? currentPage + 1
       : currentPage;
 
@@ -1711,7 +1774,7 @@ export function FlipBook({
       : null;
 
     const peekGeom =
-      !active && peek?.side === 'left' && currentPage < TOTAL_PAGES
+      !active && peek?.side === 'left' && currentPage < totalPages
         ? computePeelGeometry(pageW, pageH, 'next', peek.corner, {
             x: Math.min(48, pageW * 0.16),
             y: peek.corner === 'top' ? 28 : pageH - 28,
@@ -1719,7 +1782,7 @@ export function FlipBook({
         : null;
 
     const foldGeom = activeGeom ?? peekGeom;
-    const isCoverSingle = underneathPage === 1 || underneathPage === TOTAL_PAGES;
+    const isCoverSingle = underneathPage === 1 || underneathPage === totalPages;
 
     return (
       <div
@@ -1727,7 +1790,7 @@ export function FlipBook({
         className="book-volume-shadow relative rounded-[3px] bg-[#fbfaf7] ring-1 ring-black/10 dark:ring-white/15"
         style={{ width: `${pageW}px`, height: `${pageH}px` }}
       >
-        {currentPage < TOTAL_PAGES && (
+        {currentPage < totalPages && (
           <div className="paper-stack-left pointer-events-none absolute inset-y-[2px] -left-[4px] w-[4px] rounded-l-[2px] opacity-80" />
         )}
         {currentPage > 1 && (
@@ -1737,8 +1800,11 @@ export function FlipBook({
         {/* Base underneath page */}
         <div className="relative h-full w-full overflow-hidden rounded-[3px]">
           <PageImage
+            bookId={activeBookId}
             pageNumber={underneathPage}
-            alt={`صفحة ${underneathPage} من كتاب يبقى الأثر`}
+            resolveImageUrl={resolveImageUrl}
+            resolveThumbUrl={resolveThumbUrl}
+            alt={`صفحة ${underneathPage} من كتاب ${activeBookTitle}`}
           />
           {bookmarkedPages.has(underneathPage) && !active && <BookmarkRibbon side="left" />}
           <StaticPageSheen isCover={isCoverSingle} />
@@ -1748,11 +1814,14 @@ export function FlipBook({
         {/* Folded corner / peeling leaf */}
         {foldGeom && frontLeafPage && (
           <FoldedLeafOverlay
+            bookId={activeBookId}
             W={pageW}
             H={pageH}
             offsetX={0}
             frontPage={frontLeafPage}
             backPage={null}
+            resolveImageUrl={resolveImageUrl}
+            resolveThumbUrl={resolveThumbUrl}
             geom={foldGeom}
             translucentSingleBack={true}
           />

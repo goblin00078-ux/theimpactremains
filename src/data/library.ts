@@ -1,4 +1,12 @@
-import type { BookThemePalette, LibraryBookEntry } from '../types';
+import type {
+  BookThemeKey,
+  BookThemePalette,
+  ChapterEntry,
+  CmsBookPageRecord,
+  CmsBookRecord,
+  CmsChapterRecord,
+  LibraryBookEntry,
+} from '../types';
 import {
   BOOK_METADATA,
   PDF_DOWNLOAD_URL,
@@ -164,6 +172,39 @@ const CEDAR_PALETTE: BookThemePalette = {
   },
 };
 
+export const THEME_PALETTES: Record<BookThemeKey, BookThemePalette> = {
+  brass: LIBRARY_HOME_PALETTE,
+  lapis: LAPIS_PALETTE,
+  cedar: CEDAR_PALETTE,
+};
+
+export const THEME_COVER_VISUALS: Record<
+  BookThemeKey,
+  LibraryBookEntry['coverVisual']
+> = {
+  brass: {
+    bgLight: '#f8f5ee',
+    bgDark: '#1b1d21',
+    foilTop: '#d4a96a',
+    foilBottom: '#7d5421',
+    motif: 'brass-lines',
+  },
+  lapis: {
+    bgLight: '#173664',
+    bgDark: '#0f2240',
+    foilTop: '#a8caf8',
+    foilBottom: '#5d8ed4',
+    motif: 'lapis-arch',
+  },
+  cedar: {
+    bgLight: '#174d38',
+    bgDark: '#0e2d21',
+    foilTop: '#9be0c2',
+    foilBottom: '#4ea382',
+    motif: 'cedar-grid',
+  },
+};
+
 export const LIBRARY_BOOKS: LibraryBookEntry[] = [
   {
     id: DEFAULT_BOOK_ID,
@@ -196,6 +237,11 @@ export const LIBRARY_BOOKS: LibraryBookEntry[] = [
     getChapterForPage,
     estimateRemainingReadingMinutes,
     palette: LIBRARY_HOME_PALETTE,
+    source: 'builtin',
+    featuredOnHome: true,
+    offlineEnabled: true,
+    sortOrder: 1,
+    cmsStatus: 'published',
     coverVisual: {
       bgLight: '#f8f5ee',
       bgDark: '#1b1d21',
@@ -208,6 +254,9 @@ export const LIBRARY_BOOKS: LibraryBookEntry[] = [
     id: 'upcoming-lapis',
     slug: 'edition-two',
     status: 'coming-soon',
+    cmsStatus: 'coming-soon',
+    source: 'builtin',
+    sortOrder: 2,
     orderNumber: '02',
     title: 'الإصدار الثاني',
     subtitle: 'إصدار قادم — قيد الإعداد',
@@ -231,6 +280,9 @@ export const LIBRARY_BOOKS: LibraryBookEntry[] = [
     id: 'upcoming-cedar',
     slug: 'edition-three',
     status: 'coming-soon',
+    cmsStatus: 'coming-soon',
+    source: 'builtin',
+    sortOrder: 3,
     orderNumber: '03',
     title: 'الإصدار الثالث',
     subtitle: 'إصدار قادم — قيد الإعداد',
@@ -252,9 +304,199 @@ export const LIBRARY_BOOKS: LibraryBookEntry[] = [
   },
 ];
 
-export function getBookById(bookId: string | null | undefined): LibraryBookEntry | null {
+export function convertCmsBookToLibraryEntry(
+  record: CmsBookRecord,
+  pages: CmsBookPageRecord[] = [],
+  chapters: CmsChapterRecord[] = []
+): LibraryBookEntry {
+  const builtin = LIBRARY_BOOKS.find((b) => b.id === record.id);
+  const themeKey: BookThemeKey =
+    record.themeKey === 'lapis' || record.themeKey === 'cedar' ? record.themeKey : 'brass';
+
+  const sortedPages = [...pages].sort((a, b) => a.pageNumber - b.pageNumber);
+  const pageMap = new Map<number, CmsBookPageRecord>();
+  sortedPages.forEach((p) => pageMap.set(p.pageNumber, p));
+
+  const effectiveTotalPages =
+    sortedPages.length > 0
+      ? Math.max(sortedPages[sortedPages.length - 1].pageNumber, sortedPages.length)
+      : record.totalPages > 0
+      ? record.totalPages
+      : builtin?.totalPages ?? 0;
+
+  const toc: ChapterEntry[] =
+    chapters.length > 0
+      ? [...chapters]
+          .sort((a, b) => a.orderIndex - b.orderIndex || a.pdfPage - b.pdfPage)
+          .map((ch) => ({
+            id: ch.id,
+            title: ch.title,
+            pdfPage: ch.pdfPage,
+            printedPage: ch.printedPage > 0 ? ch.printedPage : null,
+            section: ch.section,
+          }))
+      : builtin?.tableOfContents ?? [];
+
+  const coverUrl = record.coverUrl || sortedPages[0]?.imageUrl || '';
+  const coverThumbUrl =
+    record.coverThumbUrl ||
+    sortedPages[0]?.thumbUrl ||
+    coverUrl ||
+    builtin?.coverThumbUrl ||
+    '';
+
+  const resolvePageImage =
+    sortedPages.length > 0
+      ? (pdfPage: number) => {
+          const clamped = Math.max(1, Math.min(effectiveTotalPages || 1, Math.round(pdfPage)));
+          const found = pageMap.get(clamped);
+          if (found?.imageUrl) return found.imageUrl;
+          if (clamped === 1 && coverUrl) return coverUrl;
+          return builtin?.getPageImageUrl?.(clamped) ?? '';
+        }
+      : builtin?.getPageImageUrl;
+
+  const resolvePageThumb =
+    sortedPages.length > 0
+      ? (pdfPage: number) => {
+          const clamped = Math.max(1, Math.min(effectiveTotalPages || 1, Math.round(pdfPage)));
+          const found = pageMap.get(clamped);
+          if (found?.thumbUrl) return found.thumbUrl;
+          if (found?.imageUrl) return found.imageUrl;
+          if (clamped === 1 && coverThumbUrl) return coverThumbUrl;
+          return builtin?.getPageThumbUrl?.(clamped) ?? '';
+        }
+      : builtin?.getPageThumbUrl;
+
+  const resolveChapter =
+    toc.length > 0
+      ? (pdfPage: number): ChapterEntry => {
+          let active = toc[0];
+          for (const entry of toc) {
+            if (entry.pdfPage <= pdfPage) {
+              active = entry;
+            } else {
+              break;
+            }
+          }
+          return active;
+        }
+      : builtin?.getChapterForPage;
+
+  const resolvePrintedLabel =
+    record.id === DEFAULT_BOOK_ID && builtin?.getPrintedPageLabel && sortedPages.length === 0
+      ? builtin.getPrintedPageLabel
+      : (pdfPage: number) => {
+          const total = Math.max(1, effectiveTotalPages || 1);
+          const safe = Math.max(1, Math.min(total, Math.round(pdfPage)));
+          if (safe === 1) return 'الغلاف الأمامي';
+          if (safe === total && total > 1) return 'الغلاف الخلفي';
+          return `صفحة ${safe}`;
+        };
+
+  const resolveRemainingMinutes = (pdfPage: number) => {
+    const total = Math.max(1, effectiveTotalPages || 1);
+    const remaining = Math.max(0, total - Math.max(1, Math.round(pdfPage)));
+    return Math.round(remaining * 1.15);
+  };
+
+  return {
+    id: record.id,
+    slug: record.slug || record.id,
+    status: record.status === 'published' ? 'available' : 'coming-soon',
+    cmsStatus: record.status,
+    source: 'cloud',
+    orderNumber: record.orderNumber || builtin?.orderNumber || '01',
+    sortOrder: record.sortOrder,
+    featuredOnHome: record.featuredOnHome,
+    offlineEnabled: record.offlineEnabled,
+    title: record.title,
+    subtitle: record.subtitle,
+    author: record.author,
+    authorShort: builtin?.authorShort ?? record.author,
+    publisher: record.publisher,
+    keywords: record.keywords,
+    language: record.language || 'ar',
+    edition: record.edition,
+    city: record.city,
+    year: record.year,
+    depositNumber: record.depositNumber || undefined,
+    isbn: record.isbn || undefined,
+    isbnBarcodeUrl: builtin?.isbnBarcodeUrl,
+    pdfDownloadUrl: record.pdfUrl || builtin?.pdfDownloadUrl || undefined,
+    pdfFilename: record.pdfFilename || builtin?.pdfFilename || `${record.slug || record.id}.pdf`,
+    category: record.category || 'عام',
+    summary: record.summary,
+    totalPages: effectiveTotalPages || undefined,
+    printedPagesCount: record.printedPagesCount || effectiveTotalPages || undefined,
+    coverThumbUrl: coverThumbUrl || undefined,
+    wordmarkDarkUrl: record.wordmarkDarkUrl || builtin?.wordmarkDarkUrl || undefined,
+    wordmarkLightUrl: record.wordmarkLightUrl || builtin?.wordmarkLightUrl || undefined,
+    tableOfContents: toc.length > 0 ? toc : undefined,
+    getPageImageUrl: resolvePageImage,
+    getPageThumbUrl: resolvePageThumb,
+    getPrintedPageLabel: resolvePrintedLabel,
+    getChapterForPage: resolveChapter,
+    estimateRemainingReadingMinutes: resolveRemainingMinutes,
+    palette: THEME_PALETTES[themeKey],
+    coverVisual: THEME_COVER_VISUALS[themeKey],
+  };
+}
+
+/**
+ * Merges Firestore catalog books cleanly over built-in fallback books.
+ * - Preserves «يبقى الأثر» immediately even offline or before Firestore is seeded.
+ * - Hides built-in books if an admin explicitly marks them draft/archived in Firestore.
+ * - Public shelf only receives `published` and `coming-soon` entries.
+ */
+export function mergeCatalogBooks(cloudEntries: LibraryBookEntry[]): LibraryBookEntry[] {
+  const byId = new Map<string, LibraryBookEntry>();
+  LIBRARY_BOOKS.forEach((b) => byId.set(b.id, b));
+
+  for (const entry of cloudEntries) {
+    if (entry.cmsStatus === 'archived' || entry.cmsStatus === 'draft') {
+      byId.delete(entry.id);
+      continue;
+    }
+    byId.set(entry.id, entry);
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const orderA = a.sortOrder ?? (parseInt(a.orderNumber, 10) || 999);
+    const orderB = b.sortOrder ?? (parseInt(b.orderNumber, 10) || 999);
+    if (orderA !== orderB) return orderA - orderB;
+    return a.orderNumber.localeCompare(b.orderNumber, undefined, { numeric: true });
+  });
+}
+
+let runtimeCatalogBooks: LibraryBookEntry[] = [];
+const runtimePreviewBooks = new Map<string, LibraryBookEntry>();
+
+export function setRuntimeCatalogBooks(books: LibraryBookEntry[]): void {
+  runtimeCatalogBooks = books;
+}
+
+export function registerPreviewBook(book: LibraryBookEntry | null): void {
+  if (!book) {
+    runtimePreviewBooks.clear();
+    return;
+  }
+  runtimePreviewBooks.set(book.id, book);
+}
+
+export function getBookById(
+  bookId: string | null | undefined,
+  catalogBooks: LibraryBookEntry[] = runtimeCatalogBooks.length > 0
+    ? runtimeCatalogBooks
+    : LIBRARY_BOOKS
+): LibraryBookEntry | null {
   if (!bookId) return null;
+  const preview = runtimePreviewBooks.get(bookId);
+  if (preview) return preview;
   return (
-    LIBRARY_BOOKS.find((b) => b.id === bookId || b.slug === bookId) ?? null
+    catalogBooks.find((b) => b.id === bookId || b.slug === bookId) ??
+    runtimeCatalogBooks.find((b) => b.id === bookId || b.slug === bookId) ??
+    LIBRARY_BOOKS.find((b) => b.id === bookId || b.slug === bookId) ??
+    null
   );
 }

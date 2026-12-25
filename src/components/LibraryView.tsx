@@ -14,6 +14,7 @@ import {
   Moon,
   QrCode,
   Search,
+  Shield,
   ShieldCheck,
   Sun,
   User as UserIcon,
@@ -26,11 +27,11 @@ import {
   LIBRARY_HOME_PALETTE,
 } from '../data/library';
 import {
-  TOTAL_PAGES,
-  estimateRemainingReadingMinutes,
-  getChapterForPage,
-  getPrintedPageLabel,
-} from '../data/bookData';
+  estimateBookRemainingMinutes,
+  getBookChapterForPage,
+  getBookPrintedPageLabel,
+  getBookTotalPages,
+} from '../lib/bookPagination';
 import type { LibraryBookEntry, ThemeMode } from '../types';
 import { applyBookThemePalette } from '../lib/applyBookTheme';
 import { PublisherCrest } from './PublisherCrest';
@@ -39,8 +40,10 @@ import { cn } from '../lib/cn';
 import { sanitizeSearchQuery } from '../lib/sanitize';
 
 interface LibraryViewProps {
+  books?: LibraryBookEntry[];
   user: User | null;
   authLoading: boolean;
+  isAdminUser?: boolean;
   theme: ThemeMode;
   bookProgress: Record<string, number>;
   lastBookId: string;
@@ -53,6 +56,7 @@ interface LibraryViewProps {
   onToggleTheme: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
+  onOpenAdmin?: () => void;
 }
 
 function UpcomingBookCover({
@@ -162,8 +166,10 @@ function UpcomingBookCover({
 }
 
 export function LibraryView({
+  books,
   user,
   authLoading,
+  isAdminUser = false,
   theme,
   bookProgress,
   lastBookId,
@@ -176,7 +182,9 @@ export function LibraryView({
   onToggleTheme,
   onSignIn,
   onSignOut,
+  onOpenAdmin,
 }: LibraryViewProps) {
+  const catalogBooks = books && books.length > 0 ? books : LIBRARY_BOOKS;
   const [filter, setFilter] = useState<'all' | 'available' | 'coming-soon' | 'wishlist'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'default' | 'newest' | 'oldest' | 'progress' | 'continue'>('default');
@@ -185,6 +193,7 @@ export function LibraryView({
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [sortMenuAlign, setSortMenuAlign] = useState<'left' | 'right'>('right');
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
   const currentYear = new Date().getFullYear();
@@ -215,6 +224,30 @@ export function LibraryView({
     };
   }, [accountMenuOpen, sortMenuOpen]);
 
+  // Keep sort dropdown inside the viewport bounds on mobile/RTL and across resizes
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const updateSortAlign = () => {
+      const el = sortMenuRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const menuWidth = 160;
+      const margin = 16;
+      const spaceOpeningLeft = rect.right - margin;
+      const spaceOpeningRight = window.innerWidth - rect.left - margin;
+      if (spaceOpeningLeft >= menuWidth) {
+        setSortMenuAlign('right');
+      } else if (spaceOpeningRight >= menuWidth) {
+        setSortMenuAlign('left');
+      } else {
+        setSortMenuAlign(spaceOpeningLeft >= spaceOpeningRight ? 'right' : 'left');
+      }
+    };
+    updateSortAlign();
+    window.addEventListener('resize', updateSortAlign);
+    return () => window.removeEventListener('resize', updateSortAlign);
+  }, [sortMenuOpen, searchOpen]);
+
   // Avoid leaving filter stuck on hidden wishlist tab once emptied
   useEffect(() => {
     if (filter === 'wishlist' && wishlistIds.length === 0) {
@@ -227,15 +260,17 @@ export function LibraryView({
     () =>
       Array.from(
         new Set(
-          LIBRARY_BOOKS.filter((b) => b.status === 'available').flatMap((b) =>
-            b.category
-              .split(/\s+و(?=\S)|[،,]/)
-              .map((t) => t.trim())
-              .filter(Boolean)
-          )
+          catalogBooks
+            .filter((b) => b.status === 'available')
+            .flatMap((b) =>
+              b.category
+                .split(/\s+و(?=\S)|[،,]/)
+                .map((t) => t.trim())
+                .filter(Boolean)
+            )
         )
       ),
-    []
+    [catalogBooks]
   );
 
   // Live theme preview: shifts the entire gallery room to the selected upcoming book's palette
@@ -245,18 +280,19 @@ export function LibraryView({
   }, [previewBook, theme]);
 
   const primaryBook =
-    LIBRARY_BOOKS.find((b) => b.id === lastBookId && b.status === 'available') ??
-    LIBRARY_BOOKS[0];
+    catalogBooks.find((b) => b.id === lastBookId && b.status === 'available') ??
+    catalogBooks.find((b) => b.status === 'available') ??
+    catalogBooks[0];
   const primaryPage = bookProgress[primaryBook.id] ?? 1;
-  const primaryTotal = primaryBook.totalPages ?? TOTAL_PAGES;
+  const primaryTotal = getBookTotalPages(primaryBook);
   const primaryPercent =
     primaryPage <= 1 ? 0 : Math.min(100, Math.round((primaryPage / primaryTotal) * 100));
   const primaryChapter =
-    primaryBook.id === DEFAULT_BOOK_ID ? getChapterForPage(primaryPage) : null;
-  const primaryRemaining =
-    primaryBook.id === DEFAULT_BOOK_ID ? estimateRemainingReadingMinutes(primaryPage) : 0;
-  const primaryPageLabel =
-    primaryBook.id === DEFAULT_BOOK_ID ? getPrintedPageLabel(primaryPage) : String(primaryPage);
+    primaryBook.id === DEFAULT_BOOK_ID || (primaryBook.tableOfContents?.length ?? 0) > 0
+      ? getBookChapterForPage(primaryBook, primaryPage)
+      : null;
+  const primaryRemaining = estimateBookRemainingMinutes(primaryBook, primaryPage);
+  const primaryPageLabel = getBookPrintedPageLabel(primaryBook, primaryPage);
 
   const normalizedQuery = sanitizeSearchQuery(searchQuery);
   const filteredBooks = useMemo(() => {
@@ -270,13 +306,14 @@ export function LibraryView({
       return num;
     };
 
-    return LIBRARY_BOOKS.filter((b) => {
+    return catalogBooks.filter((b) => {
       if (filter === 'available' && b.status !== 'available') return false;
       if (filter === 'coming-soon' && b.status !== 'coming-soon') return false;
       if (filter === 'wishlist' && !wishlistSet.has(b.id)) return false;
       if (categoryFilter !== 'all' && !b.category.includes(categoryFilter)) return false;
       if (normalizedQuery) {
-        const haystack = `${b.title} ${b.subtitle} ${b.author} ${b.category} ${b.year} ${b.summary}`.toLowerCase();
+        const kw = (b.keywords ?? []).join(' ');
+        const haystack = `${b.title} ${b.subtitle} ${b.author} ${b.category} ${b.year} ${b.summary} ${kw}`.toLowerCase();
         if (!haystack.includes(normalizedQuery)) return false;
       }
       return true;
@@ -290,8 +327,8 @@ export function LibraryView({
         return diff !== 0 ? diff : a.orderNumber.localeCompare(b.orderNumber);
       }
       if (sortBy === 'progress') {
-        const pa = (bookProgress[a.id] ?? 0) / (a.totalPages ?? TOTAL_PAGES);
-        const pb = (bookProgress[b.id] ?? 0) / (b.totalPages ?? TOTAL_PAGES);
+        const pa = (bookProgress[a.id] ?? 0) / getBookTotalPages(a);
+        const pb = (bookProgress[b.id] ?? 0) / getBookTotalPages(b);
         return pb - pa;
       }
       if (sortBy === 'continue') {
@@ -300,7 +337,7 @@ export function LibraryView({
       }
       return a.orderNumber.localeCompare(b.orderNumber);
     });
-  }, [filter, wishlistSet, categoryFilter, normalizedQuery, sortBy, bookProgress, lastBookId]);
+  }, [catalogBooks, filter, wishlistSet, categoryFilter, normalizedQuery, sortBy, bookProgress, lastBookId]);
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -403,6 +440,19 @@ export function LibraryView({
                           حساب موحّد لجميع الكتب
                         </p>
                       </div>
+                      {isAdminUser && onOpenAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            onOpenAdmin();
+                          }}
+                          className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
+                        >
+                          <Shield className="h-4 w-4" />
+                          لوحة الإدارة
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -638,7 +688,25 @@ export function LibraryView({
               <div ref={sortMenuRef} className="relative">
                 <button
                   type="button"
-                  onClick={() => setSortMenuOpen((v) => !v)}
+                  onClick={() => {
+                    if (!sortMenuOpen && sortMenuRef.current) {
+                      const rect = sortMenuRef.current.getBoundingClientRect();
+                      const menuWidth = 160;
+                      const margin = 16;
+                      const spaceOpeningLeft = rect.right - margin;
+                      const spaceOpeningRight = window.innerWidth - rect.left - margin;
+                      setSortMenuAlign(
+                        spaceOpeningLeft >= menuWidth
+                          ? 'right'
+                          : spaceOpeningRight >= menuWidth
+                          ? 'left'
+                          : spaceOpeningLeft >= spaceOpeningRight
+                          ? 'right'
+                          : 'left'
+                      );
+                    }
+                    setSortMenuOpen((v) => !v);
+                  }}
                   aria-expanded={sortMenuOpen}
                   aria-haspopup="menu"
                   aria-label="ترتيب الرف"
@@ -661,7 +729,10 @@ export function LibraryView({
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -4, scale: 0.97 }}
                       transition={{ duration: 0.14 }}
-                      className="luxury-panel absolute left-0 top-11 z-40 w-40 overflow-hidden rounded-xl p-1.5"
+                      className={cn(
+                        'luxury-panel absolute top-11 z-50 w-40 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl p-1.5',
+                        sortMenuAlign === 'right' ? 'right-0 left-auto' : 'left-0 right-auto'
+                      )}
                     >
                       {[
                         { id: 'default' as const, label: 'الافتراضي' },
@@ -953,7 +1024,7 @@ export function LibraryView({
                 {filteredBooks.map((book) => {
                   const isAvailable = book.status === 'available';
                   const p = bookProgress[book.id] ?? 1;
-                  const total = book.totalPages ?? TOTAL_PAGES;
+                  const total = getBookTotalPages(book);
                   const pct =
                     isAvailable && p > 1 ? Math.min(100, Math.round((p / total) * 100)) : 0;
                   const isPreviewing = previewBook?.id === book.id;

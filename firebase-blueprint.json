@@ -5,254 +5,267 @@
       "description": "Private reading position and reader preferences for a signed-in reader of the library.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the authenticated reader owning this document."
-        },
-        "displayName": {
-          "type": "string",
-          "maxLength": 100,
-          "description": "Display name of the reader from Google Auth."
-        },
-        "currentPage": {
-          "type": "integer",
-          "description": "Last saved PDF page number for the default book between 1 and 90."
-        },
-        "viewMode": {
-          "type": "string",
-          "enum": ["auto", "single", "spread"],
-          "description": "Preferred book page display mode."
-        },
-        "theme": {
-          "type": "string",
-          "enum": ["light", "dark"],
-          "description": "Preferred reading room theme."
-        },
-        "soundEnabled": {
-          "type": "boolean",
-          "description": "Whether the paper page-flip sound effect is enabled."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the reader profile was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the reader profile was last updated."
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "currentPage": { "type": "integer" },
+        "viewMode": { "type": "string", "enum": ["auto", "single", "spread"] },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "soundEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "ownerId",
-        "displayName",
-        "currentPage",
-        "viewMode",
-        "theme",
-        "soundEnabled",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["ownerId", "displayName", "currentPage", "viewMode", "theme", "soundEnabled", "createdAt", "updatedAt"]
     },
     "Bookmark": {
       "title": "Bookmark",
       "description": "A saved bookmark and optional personal note for a specific page in the default book.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the authenticated reader owning this bookmark."
-        },
-        "pageNumber": {
-          "type": "integer",
-          "description": "PDF page number between 1 and 90."
-        },
-        "label": {
-          "type": "string",
-          "maxLength": 120,
-          "description": "Short chapter or user-chosen title for the bookmark."
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 1000,
-          "description": "Optional personal reading note."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the bookmark was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the bookmark was last updated."
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pageNumber": { "type": "integer" },
+        "label": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "ownerId",
-        "pageNumber",
-        "label",
-        "note",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["ownerId", "pageNumber", "label", "note", "createdAt", "updatedAt"]
     },
     "BookProgress": {
       "title": "BookProgress",
       "description": "Per-book reading progress and completion status isolated by book ID.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the authenticated reader owning this progress record."
-        },
-        "bookId": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Catalog identifier for the book."
-        },
-        "currentPage": {
-          "type": "integer",
-          "description": "Last saved page number between 1 and 2000."
-        },
-        "completed": {
-          "type": "boolean",
-          "description": "Whether the reader finished the book."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when last updated."
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "currentPage": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "ownerId",
-        "bookId",
-        "currentPage",
-        "completed",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["ownerId", "bookId", "currentPage", "completed", "createdAt", "updatedAt"]
     },
     "BookNote": {
       "title": "BookNote",
       "description": "Per-book personal reading note or bookmark isolated under the book subcollection.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the authenticated reader owning this note."
-        },
-        "bookId": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Catalog identifier for the book."
-        },
-        "pageNumber": {
-          "type": "integer",
-          "description": "Page number between 1 and 2000."
-        },
-        "label": {
-          "type": "string",
-          "maxLength": 120,
-          "description": "Short chapter or user-chosen title."
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 1000,
-          "description": "Personal note text."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when last updated."
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pageNumber": { "type": "integer" },
+        "label": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "ownerId",
-        "bookId",
-        "pageNumber",
-        "label",
-        "note",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["ownerId", "bookId", "pageNumber", "label", "note", "createdAt", "updatedAt"]
     },
     "WishlistItem": {
       "title": "WishlistItem",
       "description": "A book saved to the reader's personal wishlist / want-to-read shelf.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the authenticated reader owning this wishlist item."
-        },
-        "bookId": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Catalog identifier of the saved book."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when added to wishlist."
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "bookId", "createdAt"]
     },
     "ReleaseSubscription": {
       "title": "ReleaseSubscription",
-      "description": "Verified-user email notification request for an upcoming book release using deterministic {bookId}_{uid} ID to prevent duplicates and spam.",
+      "description": "Verified-user email notification request for an upcoming book release using deterministic {bookId}_{uid} ID.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the authenticated, email-verified subscriber."
-        },
-        "bookId": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Upcoming book identifier."
-        },
-        "email": {
-          "type": "string",
-          "maxLength": 160,
-          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
-          "description": "Verified subscriber email address matching auth token."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when subscribed."
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "bookId", "email", "createdAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted server/super-admin managed RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "editor", "viewer"] },
+        "assignedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "CatalogBook": {
+      "title": "CatalogBook",
+      "description": "Unified CMS catalog book document storing metadata, cover/PDF URLs, publishing status, and palette key.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "maxLength": 12 },
+        "sortOrder": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "published", "coming-soon", "archived"] },
+        "featuredOnHome": { "type": "boolean" },
+        "offlineEnabled": { "type": "boolean" },
+        "title": { "type": "string", "maxLength": 180 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "author": { "type": "string", "maxLength": 140 },
+        "publisher": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 120 },
+        "keywords": { "type": "array" },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "year": { "type": "string", "maxLength": 40 },
+        "edition": { "type": "string", "maxLength": 60 },
+        "city": { "type": "string", "maxLength": 80 },
+        "language": { "type": "string", "maxLength": 32 },
+        "isbn": { "type": "string", "maxLength": 40 },
+        "depositNumber": { "type": "string", "maxLength": 60 },
+        "totalPages": { "type": "integer" },
+        "printedPagesCount": { "type": "integer" },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "coverThumbUrl": { "type": "string", "maxLength": 1000 },
+        "coverStoragePath": { "type": "string", "maxLength": 400 },
+        "coverThumbStoragePath": { "type": "string", "maxLength": 400 },
+        "pdfUrl": { "type": "string", "maxLength": 1000 },
+        "pdfStoragePath": { "type": "string", "maxLength": 400 },
+        "pdfFilename": { "type": "string", "maxLength": 180 },
+        "wordmarkDarkUrl": { "type": "string", "maxLength": 1000 },
+        "wordmarkLightUrl": { "type": "string", "maxLength": 1000 },
+        "themeKey": { "type": "string", "enum": ["brass", "lapis", "cedar"] },
+        "scheduledPublishAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "slug",
+        "orderNumber",
+        "sortOrder",
+        "status",
+        "featuredOnHome",
+        "offlineEnabled",
+        "title",
+        "subtitle",
+        "author",
+        "publisher",
+        "category",
+        "keywords",
+        "summary",
+        "year",
+        "edition",
+        "city",
+        "language",
+        "isbn",
+        "depositNumber",
+        "totalPages",
+        "printedPagesCount",
+        "coverUrl",
+        "coverThumbUrl",
+        "coverStoragePath",
+        "coverThumbStoragePath",
+        "pdfUrl",
+        "pdfStoragePath",
+        "pdfFilename",
+        "wordmarkDarkUrl",
+        "wordmarkLightUrl",
+        "themeKey",
+        "scheduledPublishAt",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CatalogPage": {
+      "title": "CatalogPage",
+      "description": "Metadata and Storage URL for a single page inside a catalog book.",
+      "type": "object",
+      "properties": {
+        "bookId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pageNumber": { "type": "integer" },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "thumbUrl": { "type": "string", "maxLength": 1000 },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "thumbStoragePath": { "type": "string", "maxLength": 400 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "sizeBytes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bookId",
+        "pageNumber",
+        "imageUrl",
+        "thumbUrl",
+        "storagePath",
+        "thumbStoragePath",
+        "fileName",
+        "sizeBytes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CatalogChapter": {
+      "title": "CatalogChapter",
+      "description": "Table of contents entry belonging to a catalog book.",
+      "type": "object",
+      "properties": {
+        "bookId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 180 },
+        "pdfPage": { "type": "integer" },
+        "printedPage": { "type": "integer" },
+        "section": { "type": "string", "enum": ["front", "chapter", "back"] },
+        "orderIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookId", "title", "pdfPage", "printedPage", "section", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Reusable library category definition.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 80 },
+        "slug": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "description": { "type": "string", "maxLength": 300 },
+        "orderIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "description", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "Author": {
+      "title": "Author",
+      "description": "Reusable author profile managed from the admin panel.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 140 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "photoUrl": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "bio", "photoUrl", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only record of administrative actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "enum": ["super_admin", "admin", "editor", "viewer"] },
+        "action": { "type": "string", "maxLength": 80 },
+        "targetType": { "type": "string", "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetTitle": { "type": "string", "maxLength": 180 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "targetTitle", "details", "createdAt"]
     }
   },
   "firestore": {
@@ -262,23 +275,51 @@
     },
     "/users/{userId}/bookmarks/{bookmarkId}": {
       "schema": { "$ref": "#/entities/Bookmark" },
-      "description": "Private bookmarks and reading notes owned by the authenticated user (default book legacy path)."
+      "description": "Private bookmarks and reading notes owned by the authenticated user."
     },
     "/users/{userId}/books/{bookId}": {
       "schema": { "$ref": "#/entities/BookProgress" },
-      "description": "Per-book isolated reading progress and completion state owned by the authenticated user."
+      "description": "Per-book isolated reading progress and completion state."
     },
     "/users/{userId}/books/{bookId}/notes/{noteId}": {
       "schema": { "$ref": "#/entities/BookNote" },
-      "description": "Per-book isolated bookmarks and personal notes owned by the authenticated user."
+      "description": "Per-book isolated bookmarks and personal notes."
     },
     "/users/{userId}/wishlist/{bookId}": {
       "schema": { "$ref": "#/entities/WishlistItem" },
-      "description": "Books saved to the authenticated user's want-to-read wishlist."
+      "description": "Books saved to the authenticated user's wishlist."
     },
     "/releaseSubscriptions/{subId}": {
       "schema": { "$ref": "#/entities/ReleaseSubscription" },
-      "description": "Verified-user release alert subscriptions keyed by {bookId}_{uid}; list and update are denied, get/delete are strictly owner-only."
+      "description": "Verified-user release alert subscriptions; admins can list, owners can get/delete their own."
+    },
+    "/adminRoles/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "RBAC role records manageable only by Super Admin."
+    },
+    "/books/{bookId}": {
+      "schema": { "$ref": "#/entities/CatalogBook" },
+      "description": "Unified book catalog; published/coming-soon books are publicly readable; drafts/archived are admin-only."
+    },
+    "/books/{bookId}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/CatalogPage" },
+      "description": "Per-page media URLs for a catalog book."
+    },
+    "/books/{bookId}/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/CatalogChapter" },
+      "description": "Per-book table of contents entries."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Publicly readable library categories; editable by editors/admins."
+    },
+    "/authors/{authorId}": {
+      "schema": { "$ref": "#/entities/Author" },
+      "description": "Publicly readable author profiles; editable by editors/admins."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only administrative activity log."
     }
   }
 }

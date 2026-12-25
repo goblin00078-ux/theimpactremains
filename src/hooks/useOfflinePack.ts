@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getBookById, DEFAULT_BOOK_ID } from '../data/library';
+import type { LibraryBookEntry } from '../types';
 
 const BATCH_SIZE = 6;
-const ESTIMATED_SIZE_MB = 11;
+const DEFAULT_ESTIMATED_SIZE_MB = 11;
 
 export function getCacheNameForBook(bookId: string): string {
   return bookId === DEFAULT_BOOK_ID ? 'book-pages-cache' : `book-pages-cache-${bookId}`;
@@ -14,11 +15,19 @@ export function getThumbsCacheNameForBook(bookId: string): string {
 
 export type OfflinePackStatus = 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
 
-export function useOfflinePack(bookId: string = DEFAULT_BOOK_ID) {
-  const book = getBookById(bookId);
+export function useOfflinePack(
+  bookId: string = DEFAULT_BOOK_ID,
+  bookEntry?: LibraryBookEntry | null
+) {
+  const book = bookEntry ?? getBookById(bookId);
+  const offlineEnabled = book?.offlineEnabled !== false;
   const totalPages = book?.totalPages ?? 0;
   const pageUrlFn = book?.getPageImageUrl;
   const thumbUrlFn = book?.getPageThumbUrl;
+  const estimatedSizeMb =
+    bookId === DEFAULT_BOOK_ID
+      ? DEFAULT_ESTIMATED_SIZE_MB
+      : Math.max(1, Math.round((totalPages * 0.14) * 10) / 10);
   const cacheName = getCacheNameForBook(bookId);
   const thumbsCacheName = getThumbsCacheNameForBook(bookId);
 
@@ -187,12 +196,12 @@ export function useOfflinePack(bookId: string = DEFAULT_BOOK_ID) {
     totalPages > 0 ? Math.min(100, Math.round((downloaded / totalPages) * 100)) : 0;
 
   return {
-    supported: supported && totalPages > 0 && Boolean(pageUrlFn),
+    supported: supported && offlineEnabled && totalPages > 0 && Boolean(pageUrlFn),
     status,
     downloaded,
     total: totalPages,
     thumbsReady,
-    estimatedSizeMb: ESTIMATED_SIZE_MB,
+    estimatedSizeMb,
     progressPercent,
     startDownload,
     cancelDownload,
