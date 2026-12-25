@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { BookLogo } from './BookLogo';
 import { PWAInstallButton } from './PWAInstallButton';
-import { PDF_DOWNLOAD_URL } from '../data/bookData';
+import { PDF_DOWNLOAD_URL, TOTAL_PAGES } from '../data/bookData';
 import { cn } from '../lib/cn';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
@@ -64,15 +64,25 @@ export function TopBar({
   useFocusTrap(mobileSheetRef, mobileMenuOpen);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !mobileMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
     };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [menuOpen]);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [menuOpen, mobileMenuOpen]);
 
   const navItems = [
     ...(onBackToLibrary
@@ -344,7 +354,7 @@ export function TopBar({
                   className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-right text-sm font-medium transition-colors hover:bg-[var(--accent-soft)]"
                 >
                   <LayoutGrid className="h-4 w-4 text-[var(--accent)]" />
-                  معرض الصفحات (90 صفحة)
+                  معرض الصفحات ({TOTAL_PAGES} صفحة)
                 </button>
                 <button
                   type="button"

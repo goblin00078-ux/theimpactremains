@@ -93,6 +93,7 @@ interface FlipBookProps {
   onToggleChrome?: () => void;
   onEnterFullscreenWithRails?: () => void;
   hideSideArrows?: boolean;
+  showWatermark?: boolean;
 }
 
 const SWIPE_HINT_STORAGE_KEY = 'yabqa_athar_swipe_hint_seen_v1';
@@ -633,6 +634,7 @@ export function FlipBook({
   onToggleChrome,
   onEnterFullscreenWithRails,
   hideSideArrows = false,
+  showWatermark = false,
 }: FlipBookProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
@@ -739,18 +741,15 @@ export function FlipBook({
       }
     };
 
-    // Immediate visible pages first, then next 8 ahead and 4 behind interleaved
+    // Smart prefetch: current page + next 2 ahead and 1 behind (conserves mobile data)
     enqueue(currentPage);
     enqueue(currentPage + 1);
+    enqueue(currentPage + 2);
     enqueue(currentPage - 1);
-    for (let offset = 2; offset <= 8; offset++) {
-      enqueue(currentPage + offset);
-      if (offset <= 4) enqueue(currentPage - offset);
-    }
 
     const pending = priorityQueue.filter((p) => !decodedReadyPages.has(p));
     let cursor = 0;
-    const concurrency = 3;
+    const concurrency = 2;
 
     const worker = async () => {
       while (!cancelled && cursor < pending.length) {
@@ -1865,6 +1864,17 @@ export function FlipBook({
           </motion.button>
         )}
       </AnimatePresence>
+      {/* Optional ultra-light copyright preservation watermark */}
+      {showWatermark && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex select-none justify-center"
+        >
+          <span className="rounded px-2 py-0.5 text-[10px] font-medium tracking-wide text-[var(--ink)] opacity-25">
+            مكتبة الأثر · نسخة رقمية محفوظة الحقوق
+          </span>
+        </div>
+      )}
     </div>
   );
 }

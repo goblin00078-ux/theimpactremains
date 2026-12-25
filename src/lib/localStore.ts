@@ -8,6 +8,8 @@ const STORAGE_KEYS = {
   bookmarks: 'yabqa_athar_bookmarks_v1',
   nightDim: 'yabqa_athar_night_dim_v1',
   lastBook: 'athar_library_last_book_v1',
+  wishlist: 'athar_library_wishlist_v1',
+  subscribedBooks: 'athar_library_subscribed_books_v1',
 } as const;
 
 function pageKeyForBook(bookId: string): string {
@@ -21,7 +23,8 @@ function bookmarksKeyForBook(bookId: string): string {
 export const DEFAULT_PREFS: ReaderPreferences = {
   viewMode: 'auto',
   theme: 'light',
-  soundEnabled: true,
+  soundEnabled: false,
+  watermarkEnabled: false,
 };
 
 export function loadLastOpenedBookId(): string {
@@ -82,6 +85,10 @@ export function loadLocalPrefs(): ReaderPreferences {
           : DEFAULT_PREFS.theme,
       soundEnabled:
         typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : DEFAULT_PREFS.soundEnabled,
+      watermarkEnabled:
+        typeof parsed.watermarkEnabled === 'boolean'
+          ? parsed.watermarkEnabled
+          : DEFAULT_PREFS.watermarkEnabled,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -176,3 +183,73 @@ export function saveNightDim(value: number): void {
     // ignore storage errors
   }
 }
+
+export function loadLocalWishlist(): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.wishlist);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((id): id is string => typeof id === 'string' && SAFE_ID.test(id))
+      .slice(0, 50);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalWishlist(ids: string[]): void {
+  try {
+    const safe = Array.from(new Set(ids.filter((id) => SAFE_ID.test(id)))).slice(0, 50);
+    localStorage.setItem(STORAGE_KEYS.wishlist, JSON.stringify(safe));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadSubscribedBookIds(): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.subscribedBooks);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((id): id is string => typeof id === 'string' && SAFE_ID.test(id))
+      .slice(0, 50);
+  } catch {
+    return [];
+  }
+}
+
+export function saveSubscribedBookIds(ids: string[]): void {
+  try {
+    const safe = Array.from(new Set(ids.filter((id) => SAFE_ID.test(id)))).slice(0, 50);
+    localStorage.setItem(STORAGE_KEYS.subscribedBooks, JSON.stringify(safe));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Deletes all locally saved reader progress, notes, wishlist, and preferences.
+ */
+export function clearAllLocalReaderData(): void {
+  try {
+    const keysToDelete: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith('yabqa_athar_') ||
+          k.startsWith('athar_library_') ||
+          k.startsWith('library_'))
+      ) {
+        keysToDelete.push(k);
+      }
+    }
+    keysToDelete.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage errors
+  }
+}
+

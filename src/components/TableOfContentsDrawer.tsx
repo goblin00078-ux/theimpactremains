@@ -11,6 +11,7 @@ import {
 } from '../data/bookData';
 import type { ThemeMode } from '../types';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { sanitizeSearchQuery } from '../lib/sanitize';
 import { cn } from '../lib/cn';
 
 interface TableOfContentsDrawerProps {
@@ -42,11 +43,11 @@ export function TableOfContentsDrawer({
   const remainingMinutes = estimateRemainingReadingMinutes(currentPage);
 
   const filtered = useMemo(() => {
-    const q = query.trim();
+    const q = sanitizeSearchQuery(query);
     if (!q) return TABLE_OF_CONTENTS;
     return TABLE_OF_CONTENTS.filter(
       (entry) =>
-        entry.title.includes(q) ||
+        entry.title.toLowerCase().includes(q) ||
         String(entry.pdfPage) === q ||
         (entry.printedPage !== null && String(entry.printedPage) === q)
     );

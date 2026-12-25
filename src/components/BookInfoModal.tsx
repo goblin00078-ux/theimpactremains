@@ -1,7 +1,8 @@
 import { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Download, QrCode, WifiOff, CheckCircle2 } from 'lucide-react';
+import { X, Download, QrCode, WifiOff, CheckCircle2, Trash2, Award, ShieldCheck } from 'lucide-react';
 import { BOOK_METADATA, PDF_DOWNLOAD_URL, getPageThumbUrl } from '../data/bookData';
+import { DEFAULT_BOOK_ID } from '../data/library';
 import { assetUrl } from '../lib/assetUrl';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useOfflinePack } from '../hooks/useOfflinePack';
@@ -9,14 +10,28 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface BookInfoModalProps {
   open: boolean;
+  bookId?: string;
+  watermarkEnabled?: boolean;
+  onToggleWatermark?: () => void;
+  onOpenCertificate?: () => void;
+  onOpenPrivacy?: () => void;
   onClose: () => void;
   onOpenShare: () => void;
 }
 
-export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps) {
+export function BookInfoModal({
+  open,
+  bookId = DEFAULT_BOOK_ID,
+  watermarkEnabled = false,
+  onToggleWatermark,
+  onOpenCertificate,
+  onOpenPrivacy,
+  onClose,
+  onOpenShare,
+}: BookInfoModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
-  const offline = useOfflinePack();
+  const offline = useOfflinePack(bookId);
 
   return (
     <AnimatePresence>
@@ -147,7 +162,16 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
                           >
                             إلغاء
                           </button>
-                        ) : offline.status !== 'ready' ? (
+                        ) : offline.status === 'ready' || offline.downloaded > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => void offline.removeOfflinePack()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)] transition-colors hover:border-red-500/40 hover:text-red-600 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            تحرير المساحة
+                          </button>
+                        ) : (
                           <button
                             type="button"
                             onClick={() => void offline.startDownload()}
@@ -155,7 +179,7 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
                           >
                             حفظ الآن
                           </button>
-                        ) : null}
+                        )}
                       </div>
                       {(offline.status === 'downloading' || (offline.downloaded > 0 && offline.status !== 'ready')) && (
                         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
@@ -218,6 +242,53 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
                     className="h-auto w-[132px] select-none object-contain sm:w-[126px]"
                   />
                 </div>
+              </div>
+
+              {/* Quick reader options: completion certificate, subtle watermark, privacy */}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  {onOpenCertificate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenCertificate();
+                      }}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      <Award className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      شهادة إتمام القراءة
+                    </button>
+                  )}
+                  {onToggleWatermark && (
+                    <button
+                      type="button"
+                      onClick={onToggleWatermark}
+                      aria-pressed={watermarkEnabled}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)]"
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          watermarkEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
+                        }`}
+                      />
+                      علامة حفظ الحقوق
+                    </button>
+                  )}
+                </div>
+                {onOpenPrivacy && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPrivacy();
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    الخصوصية وحذف البيانات
+                  </button>
+                )}
               </div>
             </div>
           </motion.div>

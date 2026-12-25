@@ -5,7 +5,7 @@ import { X, Copy, Check, Download, Share2 } from 'lucide-react';
 import { BOOK_METADATA } from '../data/bookData';
 import { assetUrl } from '../lib/assetUrl';
 import { buildBookShareUrl } from '../lib/routing';
-import { DEFAULT_BOOK_ID } from '../data/library';
+import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface ShareQrModalProps {
@@ -47,6 +47,15 @@ function isFinderCell(row: number, col: number, count: number): boolean {
   return inTopLeft || inTopRight || inBottomLeft;
 }
 
+interface QrPosterMeta {
+  title: string;
+  author: string;
+  accent: string;
+  brassTop: string;
+  brassMid: string;
+  brassBottom: string;
+}
+
 /**
 - Ultra-sharp 2x museum-grade luxury QR poster card (1080x1380):
 -  - Double champagne-brass hairline frame with diamond finials & corner ticks
@@ -57,14 +66,15 @@ function isFinderCell(row: number, col: number, count: number): boolean {
 function renderLuxuryQrPoster(
   canvas: HTMLCanvasElement,
   url: string,
-  titleImg: HTMLImageElement | null
-) {
+  titleImg: HTMLImageElement | null,
+  meta: QrPosterMeta
+): boolean {
   const W = 1080;
   const H = 1380;
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return false;
 
   // Archival alabaster surface with gentle overhead light
   const bg = ctx.createLinearGradient(0, 0, 0, H);
@@ -82,12 +92,12 @@ function renderLuxuryQrPoster(
   drawRoundedRect(ctx, 0, 0, W, H, 54);
   ctx.fill();
 
-  // Brushed champagne-brass metallic gradient
+  // Metallic accent gradient synced to active book palette
   const brass = ctx.createLinearGradient(80, 50, W - 80, H - 50);
-  brass.addColorStop(0, '#d4a96a');
-  brass.addColorStop(0.32, '#9a6d33');
-  brass.addColorStop(0.65, '#c79a58');
-  brass.addColorStop(1, '#7d5421');
+  brass.addColorStop(0, meta.brassTop);
+  brass.addColorStop(0.32, meta.brassMid);
+  brass.addColorStop(0.65, meta.brassTop);
+  brass.addColorStop(1, meta.brassBottom);
 
   // Double hairline ornamental border
   ctx.strokeStyle = brass;
@@ -95,7 +105,7 @@ function renderLuxuryQrPoster(
   drawRoundedRect(ctx, 38, 38, W - 76, H - 76, 36);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(154, 107, 50, 0.28)';
+  ctx.strokeStyle = `${meta.accent}47`;
   ctx.lineWidth = 1.8;
   drawRoundedRect(ctx, 56, 56, W - 112, H - 112, 26);
   ctx.stroke();
@@ -105,7 +115,7 @@ function renderLuxuryQrPoster(
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(Math.PI / 4);
-    ctx.fillStyle = '#9a6d33';
+    ctx.fillStyle = meta.brassMid;
     ctx.fillRect(-r, -r, r * 2, r * 2);
     ctx.restore();
   };
@@ -118,7 +128,7 @@ function renderLuxuryQrPoster(
   ctx.textAlign = 'center';
   ctx.direction = 'rtl';
 
-  ctx.fillStyle = '#8a5f26';
+  ctx.fillStyle = meta.accent;
   ctx.font = '600 25px "IBM Plex Sans Arabic", system-ui, sans-serif';
   ctx.fillText('النسخة الرقمية التفاعلية', W / 2, 128);
 
@@ -129,19 +139,19 @@ function renderLuxuryQrPoster(
   } else {
     ctx.fillStyle = '#171614';
     ctx.font = '700 72px "IBM Plex Sans Arabic", system-ui, sans-serif';
-    ctx.fillText(BOOK_METADATA.title, W / 2, 224);
+    ctx.fillText(meta.title, W / 2, 224);
   }
 
   ctx.fillStyle = '#5c5953';
   ctx.font = '500 32px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText(BOOK_METADATA.author, W / 2, 294);
+  ctx.fillText(meta.author, W / 2, 294);
 
   // Tapered brass divider rule with center diamond
   const divGrad = ctx.createLinearGradient(250, 0, W - 250, 0);
-  divGrad.addColorStop(0, 'rgba(154, 107, 50, 0)');
-  divGrad.addColorStop(0.42, 'rgba(154, 107, 50, 0.65)');
-  divGrad.addColorStop(0.58, 'rgba(154, 107, 50, 0.65)');
-  divGrad.addColorStop(1, 'rgba(154, 107, 50, 0)');
+  divGrad.addColorStop(0, `${meta.accent}00`);
+  divGrad.addColorStop(0.42, `${meta.accent}a6`);
+  divGrad.addColorStop(0.58, `${meta.accent}a6`);
+  divGrad.addColorStop(1, `${meta.accent}00`);
   ctx.strokeStyle = divGrad;
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -163,13 +173,18 @@ function renderLuxuryQrPoster(
   ctx.fill();
   ctx.restore();
 
-  ctx.strokeStyle = 'rgba(154, 107, 50, 0.22)';
+  ctx.strokeStyle = `${meta.accent}38`;
   ctx.lineWidth = 2;
   drawRoundedRect(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 42);
   ctx.stroke();
 
   // High error-correction QR matrix so the centered brass crest scans instantaneously
-  const qr = QRCode.create(url, { errorCorrectionLevel: 'H' });
+  let qr: ReturnType<typeof QRCode.create>;
+  try {
+    qr = QRCode.create(url, { errorCorrectionLevel: 'H' });
+  } catch {
+    return false;
+  }
   const count = qr.modules.size;
   const innerPad = 54;
   const gridSize = qrBoxSize - innerPad * 2;
@@ -216,9 +231,9 @@ function renderLuxuryQrPoster(
       x + cell * 5,
       y + cell * 5
     );
-    eyeGrad.addColorStop(0, '#d4a96a');
-    eyeGrad.addColorStop(0.55, '#a77839');
-    eyeGrad.addColorStop(1, '#7d5421');
+    eyeGrad.addColorStop(0, meta.brassTop);
+    eyeGrad.addColorStop(0.55, meta.brassMid);
+    eyeGrad.addColorStop(1, meta.brassBottom);
     ctx.fillStyle = eyeGrad;
     drawRoundedRect(ctx, x + cell * 2, y + cell * 2, cell * 3, cell * 3, cell * 0.85);
     ctx.fill();
@@ -239,9 +254,9 @@ function renderLuxuryQrPoster(
   ctx.fill();
 
   const crestGrad = ctx.createLinearGradient(cx - 48, cy - 48, cx + 48, cy + 48);
-  crestGrad.addColorStop(0, '#d4a96a');
-  crestGrad.addColorStop(0.5, '#a77839');
-  crestGrad.addColorStop(1, '#7d5421');
+  crestGrad.addColorStop(0, meta.brassTop);
+  crestGrad.addColorStop(0.5, meta.brassMid);
+  crestGrad.addColorStop(1, meta.brassBottom);
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -290,9 +305,10 @@ function renderLuxuryQrPoster(
   ctx.font = '600 32px "IBM Plex Sans Arabic", system-ui, sans-serif';
   ctx.fillText('امسح الرمز لتصفح الكتاب كاملاً', W / 2, 1200);
 
-  ctx.fillStyle = '#8a5f26';
+  ctx.fillStyle = meta.accent;
   ctx.font = '600 35px "IBM Plex Sans Arabic", system-ui, sans-serif';
   ctx.fillText('كتاب يعكس مسيرتنا في الصحافة والإعلام', W / 2, 1268);
+  return true;
 }
 
 export function ShareQrModal({
@@ -304,6 +320,11 @@ export function ShareQrModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const [shareUrl, setShareUrl] = useState('');
+  const [qrReady, setQrReady] = useState(false);
+
+  const book = getBookById(bookId);
+  const activeTitle = book?.title ?? BOOK_METADATA.title;
+  const activeAuthor = book?.author ?? BOOK_METADATA.author;
 
   useFocusTrap(dialogRef, open);
 
@@ -311,27 +332,48 @@ export function ShareQrModal({
     if (!open) return;
     const liveUrl = getLiveSiteUrl(bookId);
     setShareUrl(liveUrl);
-    if (!liveUrl) return;
+    if (!liveUrl) {
+      setQrReady(false);
+      return;
+    }
+
+    const posterMeta: QrPosterMeta = {
+      title: activeTitle,
+      author: activeAuthor,
+      accent: book?.palette.light.accent ?? '#8a5f26',
+      brassTop: book?.palette.light.brassTop ?? '#d4a96a',
+      brassMid: book?.palette.light.brassMid ?? '#a77839',
+      brassBottom: book?.palette.light.brassBottom ?? '#7d5421',
+    };
 
     let cancelled = false;
-    const titleImg = new Image();
-    titleImg.crossOrigin = 'anonymous';
-    titleImg.src = assetUrl('/book-title-dark.png');
+    const wordmarkSrc = book?.wordmarkDarkUrl ?? (bookId === DEFAULT_BOOK_ID ? assetUrl('/book-title-dark.png') : '');
+    const titleImg = wordmarkSrc ? new Image() : null;
+    if (titleImg) {
+      titleImg.crossOrigin = 'anonymous';
+      titleImg.src = wordmarkSrc;
+    }
 
     const draw = () => {
       if (cancelled || !canvasRef.current) return;
-      renderLuxuryQrPoster(canvasRef.current, liveUrl, titleImg.complete ? titleImg : null);
+      const ok = renderLuxuryQrPoster(
+        canvasRef.current,
+        liveUrl,
+        titleImg && titleImg.complete ? titleImg : null,
+        posterMeta
+      );
+      setQrReady(ok);
     };
 
     const raf = requestAnimationFrame(draw);
-    titleImg.onload = draw;
+    if (titleImg) titleImg.onload = draw;
     document.fonts?.ready.then(draw).catch(() => {});
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf);
-      titleImg.onload = null;
+      if (titleImg) titleImg.onload = null;
     };
-  }, [open, bookId]);
+  }, [open, bookId, activeTitle, activeAuthor, book]);
 
   const handleCopy = async () => {
     const liveUrl = shareUrl || getLiveSiteUrl(bookId);
@@ -353,15 +395,16 @@ export function ShareQrModal({
   };
 
   const handleDownloadQr = () => {
-    if (!canvasRef.current) return;
+    if (!canvasRef.current || !qrReady) return;
+    const safeFileTitle = activeTitle.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-|-$/g, '') || 'book';
     const link = document.createElement('a');
-    link.download = 'يبقى-الأثر-QR.png';
+    link.download = `${safeFileTitle}-QR.png`;
     link.href = canvasRef.current.toDataURL('image/png');
     link.click();
   };
 
   const handleNativeShare = async () => {
-    const liveUrl = shareUrl || getLiveSiteUrl();
+    const liveUrl = shareUrl || getLiveSiteUrl(bookId);
     if (!liveUrl) return;
     if (typeof navigator.share !== 'function') {
       void handleCopy();
@@ -369,8 +412,8 @@ export function ShareQrModal({
     }
     try {
       await navigator.share({
-        title: `${BOOK_METADATA.title} — ${BOOK_METADATA.author}`,
-        text: 'كتاب يعكس مسيرتنا في الصحافة والإعلام',
+        title: `${activeTitle} — ${activeAuthor}`,
+        text: book?.subtitle || 'كتاب يعكس مسيرتنا في الصحافة والإعلام',
         url: liveUrl,
       });
     } catch {
@@ -453,7 +496,8 @@ export function ShareQrModal({
                     type="button"
                     whileTap={{ scale: 0.94 }}
                     onClick={handleCopy}
-                    className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    disabled={!shareUrl}
+                    className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-45"
                   >
                     {copied ? (
                       <>
@@ -475,7 +519,8 @@ export function ShareQrModal({
                     type="button"
                     whileTap={{ scale: 0.97 }}
                     onClick={handleDownloadQr}
-                    className="btn-brass flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold sm:h-10 sm:flex-1 sm:text-sm"
+                    disabled={!qrReady}
+                    className="btn-brass flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold disabled:opacity-45 sm:h-10 sm:flex-1 sm:text-sm"
                   >
                     <Download className="h-4 w-4 shrink-0" />
                     حفظ بطاقة QR
@@ -485,7 +530,8 @@ export function ShareQrModal({
                       type="button"
                       whileTap={{ scale: 0.95 }}
                       onClick={handleNativeShare}
-                      className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] sm:h-10 sm:px-5 sm:text-sm"
+                      disabled={!shareUrl}
+                      className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-45 sm:h-10 sm:px-5 sm:text-sm"
                     >
                       <Share2 className="h-4 w-4 shrink-0" />
                       إرسال

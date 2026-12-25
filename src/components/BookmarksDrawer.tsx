@@ -112,8 +112,9 @@ export function BookmarksDrawer({
   };
 
   return (
-    <AnimatePresence>
-      {open && (
+    <>
+      <AnimatePresence>
+        {open && (
         <motion.div
           key="bm-backdrop"
           initial={{ opacity: 0 }}
@@ -348,7 +349,8 @@ export function BookmarksDrawer({
             )}
           </motion.aside>
         </motion.div>
-      )}
+        )}
+      </AnimatePresence>
 
       <QuoteCardModal
         open={quoteItem !== null}
@@ -357,6 +359,6 @@ export function BookmarksDrawer({
         initialNote={quoteItem?.note ?? ''}
         onClose={() => setQuoteItem(null)}
       />
-    </AnimatePresence>
+    </>
   );
 }

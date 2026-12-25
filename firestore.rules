@@ -16,6 +16,13 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidBookId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -77,7 +84,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Validation Blueprint: Bookmark (shared across create and update)
+    // Validation Blueprint: Bookmark (legacy default-book path)
     function isValidBookmark(data, userId) {
       return data.keys().hasAll([
           'ownerId',
@@ -111,6 +118,114 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: BookProgress (per-book progress record)
+    function isValidBookProgress(data, userId, bookId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'bookId',
+          'currentPage',
+          'completed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'bookId',
+          'currentPage',
+          'completed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bookId is string
+        && data.bookId == bookId
+        && isValidBookId(data.bookId)
+        && data.currentPage is int
+        && data.currentPage >= 1
+        && data.currentPage <= 2000
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: BookNote (per-book personal notes)
+    function isValidBookNote(data, userId, bookId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'bookId',
+          'pageNumber',
+          'label',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'bookId',
+          'pageNumber',
+          'label',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bookId is string
+        && data.bookId == bookId
+        && isValidBookId(data.bookId)
+        && data.pageNumber is int
+        && data.pageNumber >= 1
+        && data.pageNumber <= 2000
+        && data.label is string
+        && data.label.size() <= 120
+        && data.note is string
+        && data.note.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: WishlistItem
+    function isValidWishlistItem(data, userId, bookId) {
+      return data.keys().hasAll(['ownerId', 'bookId', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'bookId', 'createdAt'])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bookId is string
+        && data.bookId == bookId
+        && isValidBookId(data.bookId)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: ReleaseSubscription (create-only, PII isolated)
+    function isValidReleaseSubscription(data) {
+      return data.keys().hasAll(['bookId', 'email', 'createdAt'])
+        && data.keys().hasOnly(['bookId', 'email', 'createdAt'])
+        && isValidBookId(data.bookId)
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 160
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.createdAt is timestamp;
+    }
+
+    // Write-only release notification subscriptions (never readable from client SDKs)
+    match /releaseSubscriptions/{subId} {
+      allow get, list, update, delete: if false;
+      allow create: if isValidId(subId)
+        && isValidReleaseSubscription(incoming())
+        && incoming().createdAt == request.time;
+    }
+
     // Private reader profile and progress
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -136,13 +251,14 @@ service cloud.firestore {
 
       allow delete: if isValidId(userId) && isOwner(userId);
 
-      // Private page bookmarks & notes (Master Gate enforces parent ownership)
-      match /bookmarks/{bookmarkId} {
-        function parentOwnedByCaller() {
-          return exists(/databases/$(database)/documents/users/$(userId))
-            && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
-        }
+      // Master Gate helper scoped to parent user document
+      function parentOwnedByCaller() {
+        return exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+      }
 
+      // Legacy private page bookmarks & notes for default book
+      match /bookmarks/{bookmarkId} {
         allow get: if isValidId(userId)
           && isValidId(bookmarkId)
           && isOwner(userId)
@@ -172,6 +288,107 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId)
           && isValidId(bookmarkId)
+          && isOwner(userId)
+          && parentOwnedByCaller();
+      }
+
+      // Per-book isolated reading progress
+      match /books/{bookId} {
+        allow get: if isValidId(userId)
+          && isValidBookId(bookId)
+          && isOwner(userId)
+          && parentOwnedByCaller();
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidBookId(bookId)
+          && isOwner(userId)
+          && isValidBookProgress(incoming(), userId, bookId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentOwnedByCaller();
+
+        allow update: if isValidId(userId)
+          && isValidBookId(bookId)
+          && isOwner(userId)
+          && isValidBookProgress(incoming(), userId, bookId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().bookId == existing().bookId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['currentPage', 'completed', 'updatedAt'])
+          && parentOwnedByCaller();
+
+        allow delete: if isValidId(userId)
+          && isValidBookId(bookId)
+          && isOwner(userId)
+          && parentOwnedByCaller();
+
+        // Per-book isolated notes & bookmarks
+        match /notes/{noteId} {
+          allow get: if isValidId(userId)
+            && isValidBookId(bookId)
+            && isValidId(noteId)
+            && isOwner(userId)
+            && parentOwnedByCaller();
+
+          allow list: if isOwner(userId)
+            && resource.data.ownerId == request.auth.uid
+            && resource.data.bookId == bookId;
+
+          allow create: if isValidId(userId)
+            && isValidBookId(bookId)
+            && isValidId(noteId)
+            && isOwner(userId)
+            && isValidBookNote(incoming(), userId, bookId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && parentOwnedByCaller();
+
+          allow update: if isValidId(userId)
+            && isValidBookId(bookId)
+            && isValidId(noteId)
+            && isOwner(userId)
+            && isValidBookNote(incoming(), userId, bookId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().bookId == existing().bookId
+            && incoming().pageNumber == existing().pageNumber
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'note', 'updatedAt'])
+            && parentOwnedByCaller();
+
+          allow delete: if isValidId(userId)
+            && isValidBookId(bookId)
+            && isValidId(noteId)
+            && isOwner(userId)
+            && parentOwnedByCaller();
+        }
+      }
+
+      // Reader's saved / want-to-read wishlist
+      match /wishlist/{bookId} {
+        allow get: if isValidId(userId)
+          && isValidBookId(bookId)
+          && isOwner(userId)
+          && parentOwnedByCaller();
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidBookId(bookId)
+          && isOwner(userId)
+          && isValidWishlistItem(incoming(), userId, bookId)
+          && incoming().createdAt == request.time
+          && parentOwnedByCaller();
+
+        allow update: if false;
+
+        allow delete: if isValidId(userId)
+          && isValidBookId(bookId)
           && isOwner(userId)
           && parentOwnedByCaller();
       }

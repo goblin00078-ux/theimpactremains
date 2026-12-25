@@ -1,13 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  Bell,
   BookOpen,
+  CheckCircle2,
   Clock,
+  Heart,
   LogOut,
   Moon,
   QrCode,
+  Search,
+  ShieldCheck,
   Sun,
   User as UserIcon,
   X,
@@ -29,12 +34,18 @@ import { applyBookThemePalette } from '../lib/applyBookTheme';
 import { PublisherCrest } from './PublisherCrest';
 import { cn } from '../lib/cn';
 
+import { sanitizeSearchQuery } from '../lib/sanitize';
+
 interface LibraryViewProps {
   user: User | null;
   authLoading: boolean;
   theme: ThemeMode;
   bookProgress: Record<string, number>;
   lastBookId: string;
+  wishlistIds: string[];
+  onToggleWishlist: (bookId: string) => void;
+  onOpenReleaseAlert: (book: LibraryBookEntry) => void;
+  onOpenPrivacy: () => void;
   onOpenBook: (bookId: string) => void;
   onShareBook: (bookId: string) => void;
   onToggleTheme: () => void;
@@ -154,16 +165,68 @@ export function LibraryView({
   theme,
   bookProgress,
   lastBookId,
+  wishlistIds,
+  onToggleWishlist,
+  onOpenReleaseAlert,
+  onOpenPrivacy,
   onOpenBook,
   onShareBook,
   onToggleTheme,
   onSignIn,
   onSignOut,
 }: LibraryViewProps) {
-  const [filter, setFilter] = useState<'all' | 'available' | 'coming-soon'>('all');
+  const [filter, setFilter] = useState<'all' | 'available' | 'coming-soon' | 'wishlist'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'default' | 'newest' | 'oldest' | 'progress' | 'continue'>('default');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const currentYear = new Date().getFullYear();
+  const wishlistSet = useMemo(() => new Set(wishlistIds), [wishlistIds]);
+
+  // Dismiss account dropdown on outside click or Escape key
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [accountMenuOpen]);
+
+  // Avoid leaving filter stuck on hidden wishlist tab once emptied
+  useEffect(() => {
+    if (filter === 'wishlist' && wishlistIds.length === 0) {
+      setFilter('all');
+    }
+  }, [filter, wishlistIds.length]);
+
+  // Calm derived category tags from catalog entries (split only on Arabic conjunction " و", never inside words)
+  const availableCategories = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          LIBRARY_BOOKS.filter((b) => b.status === 'available').flatMap((b) =>
+            b.category
+              .split(/\s+و(?=\S)|[،,]/)
+              .map((t) => t.trim())
+              .filter(Boolean)
+          )
+        )
+      ),
+    []
+  );
 
   // Live theme preview: shifts the entire gallery room to the selected upcoming book's palette
   useEffect(() => {
@@ -185,9 +248,49 @@ export function LibraryView({
   const primaryPageLabel =
     primaryBook.id === DEFAULT_BOOK_ID ? getPrintedPageLabel(primaryPage) : String(primaryPage);
 
-  const filteredBooks = LIBRARY_BOOKS.filter((b) =>
-    filter === 'all' ? true : b.status === filter
-  );
+  const normalizedQuery = sanitizeSearchQuery(searchQuery);
+  const filteredBooks = useMemo(() => {
+    const toComparableGregorianYear = (raw: string): number => {
+      const num = parseInt(raw.replace(/[^\d]/g, ''), 10);
+      if (!Number.isFinite(num)) return 0;
+      // Normalize Hijri years (e.g. 1448 هـ) to approximate Gregorian year for fair sorting
+      if (raw.includes('هـ') && num > 1000 && num < 1600) {
+        return Math.round(num - num / 33 + 622);
+      }
+      return num;
+    };
+
+    return LIBRARY_BOOKS.filter((b) => {
+      if (filter === 'available' && b.status !== 'available') return false;
+      if (filter === 'coming-soon' && b.status !== 'coming-soon') return false;
+      if (filter === 'wishlist' && !wishlistSet.has(b.id)) return false;
+      if (categoryFilter !== 'all' && !b.category.includes(categoryFilter)) return false;
+      if (normalizedQuery) {
+        const haystack = `${b.title} ${b.subtitle} ${b.author} ${b.category} ${b.year} ${b.summary}`.toLowerCase();
+        if (!haystack.includes(normalizedQuery)) return false;
+      }
+      return true;
+    }).sort((a, b) => {
+      if (sortBy === 'newest') {
+        const diff = toComparableGregorianYear(b.year) - toComparableGregorianYear(a.year);
+        return diff !== 0 ? diff : b.orderNumber.localeCompare(a.orderNumber);
+      }
+      if (sortBy === 'oldest') {
+        const diff = toComparableGregorianYear(a.year) - toComparableGregorianYear(b.year);
+        return diff !== 0 ? diff : a.orderNumber.localeCompare(b.orderNumber);
+      }
+      if (sortBy === 'progress') {
+        const pa = (bookProgress[a.id] ?? 0) / (a.totalPages ?? TOTAL_PAGES);
+        const pb = (bookProgress[b.id] ?? 0) / (b.totalPages ?? TOTAL_PAGES);
+        return pb - pa;
+      }
+      if (sortBy === 'continue') {
+        if (a.id === lastBookId) return -1;
+        if (b.id === lastBookId) return 1;
+      }
+      return a.orderNumber.localeCompare(b.orderNumber);
+    });
+  }, [filter, wishlistSet, categoryFilter, normalizedQuery, sortBy, bookProgress, lastBookId]);
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -202,7 +305,7 @@ export function LibraryView({
       {/* Clean 3-zone Top Bar matching the editorial contract */}
       <header className="sticky top-0 z-40 border-b border-[var(--border-hairline)] bg-[var(--surface)] pt-[env(safe-area-inset-top)] backdrop-blur-2xl">
         <div className="brass-hairline-top pointer-events-none h-[1.5px] w-full" />
-        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-8 px-[max(1rem,var(--safe-x))] sm:px-[max(1.5rem,var(--safe-x))] lg:px-[max(2rem,var(--safe-x))]">
+        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-3 px-[max(1rem,var(--safe-x))] sm:gap-8 sm:px-[max(1.5rem,var(--safe-x))] lg:px-[max(2rem,var(--safe-x))]">
           {/* Zone 1: Fixed Publisher Crest + Library Wordmark */}
           <button
             type="button"
@@ -246,7 +349,7 @@ export function LibraryView({
           </nav>
 
           {/* Zone 3: Single primary action (Sign In / Account) */}
-          <div className="relative shrink-0">
+          <div ref={accountMenuRef} className="relative shrink-0">
             {authLoading ? (
               <div className="h-9 w-24 animate-pulse rounded-xl bg-[var(--accent-soft)]" />
             ) : user ? (
@@ -309,7 +412,7 @@ export function LibraryView({
               <button
                 type="button"
                 onClick={onSignIn}
-                className="btn-brass shrink-0 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                className="btn-brass shrink-0 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold sm:px-4 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
                 تسجيل الدخول
               </button>
@@ -480,7 +583,65 @@ export function LibraryView({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Expandable compact instant search */}
+              <div className="flex items-center">
+                {searchOpen ? (
+                  <div className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--accent)]/50 bg-[var(--surface-solid)] px-2.5 shadow-2xs">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    <input
+                      type="search"
+                      autoFocus
+                      maxLength={80}
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="ابحث بالاسم أو التصنيف أو السنة..."
+                      aria-label="البحث في المكتبة"
+                      className="w-36 bg-transparent text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none sm:w-48"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setSearchOpen(false);
+                      }}
+                      aria-label="إغلاق البحث"
+                      className="rounded p-0.5 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSearchOpen(true)}
+                    aria-label="بحث داخل المكتبة"
+                    title="بحث داخل المكتبة"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    <Search className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Flexible sort control */}
+              <select
+                value={sortBy}
+                onChange={(e) =>
+                  setSortBy(
+                    e.target.value as 'default' | 'newest' | 'oldest' | 'progress' | 'continue'
+                  )
+                }
+                aria-label="ترتيب الرف"
+                className="h-9 cursor-pointer rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors focus:border-[var(--accent)] focus:outline-none"
+              >
+                <option value="default">الترتيب</option>
+                <option value="newest">الأحدث</option>
+                <option value="oldest">الأقدم</option>
+                <option value="progress">الأكثر قراءة</option>
+                <option value="continue">متابعة القراءة</option>
+              </select>
+
               {/* Interactive segmented filter */}
               <div
                 role="tablist"
@@ -491,6 +652,9 @@ export function LibraryView({
                   { id: 'all' as const, label: 'الكل' },
                   { id: 'available' as const, label: 'متاح الآن' },
                   { id: 'coming-soon' as const, label: 'قريباً' },
+                  ...(wishlistIds.length > 0
+                    ? [{ id: 'wishlist' as const, label: `قائمتي (${wishlistIds.length})` }]
+                    : []),
                 ].map((tab) => {
                   const active = filter === tab.id;
                   return (
@@ -501,7 +665,7 @@ export function LibraryView({
                       aria-selected={active}
                       onClick={() => setFilter(tab.id)}
                       className={cn(
-                        'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                        'whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors sm:px-3',
                         active
                           ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
                           : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -513,7 +677,7 @@ export function LibraryView({
                 })}
               </div>
 
-              {/* Light / Dark theme toggle in shelf toolbar (outside top header contract) */}
+              {/* Light / Dark theme toggle in shelf toolbar */}
               <button
                 type="button"
                 onClick={onToggleTheme}
@@ -536,6 +700,39 @@ export function LibraryView({
             </div>
           </div>
 
+          {/* Calm category tags strip */}
+          {availableCategories.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('all')}
+                className={cn(
+                  'rounded-lg border px-2.5 py-1 font-medium transition-colors',
+                  categoryFilter === 'all'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border-hairline)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                )}
+              >
+                جميع التصنيفات
+              </button>
+              {availableCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter((prev) => (prev === cat ? 'all' : cat))}
+                  className={cn(
+                    'rounded-lg border px-2.5 py-1 font-medium transition-colors',
+                    categoryFilter === cat
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-hairline)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  )}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Realistic Wooden Gallery Bookshelf (same compact side-by-side layout on mobile & desktop) */}
           <div className="real-shelf-wall relative mt-7 overflow-hidden rounded-2xl px-2.5 pb-6 pt-8 sm:mt-8 sm:px-8 sm:pb-8 sm:pt-12">
             {/* Soft overhead gallery lamp spotlight onto the shelf */}
@@ -550,7 +747,7 @@ export function LibraryView({
 
             {/* Row of compact physical books resting directly on the wooden ledge */}
             <div className="relative z-10 flex items-end justify-center pb-0 pt-2 sm:pt-3">
-              <div className="flex items-end justify-center gap-2 min-[390px]:gap-3 sm:gap-6 md:gap-8">
+              <div className="flex items-end justify-center gap-1.5 min-[360px]:gap-2 min-[390px]:gap-3 sm:gap-6 md:gap-8">
                 {/* Right L-shaped brass/accent bookend */}
                 <div
                   aria-hidden="true"
@@ -559,6 +756,12 @@ export function LibraryView({
                   <div className="shelf-bookend-blade h-full w-[3.5px] rounded-t-[2px] sm:w-[5px]" />
                   <div className="shelf-bookend-blade absolute bottom-0 right-0 h-[3px] w-full rounded-l-[1px] sm:h-[4px]" />
                 </div>
+
+                {filteredBooks.length === 0 && (
+                  <div className="px-4 py-10 text-center text-xs text-[var(--ink-muted)] sm:py-14 sm:text-sm">
+                    لا توجد كتب مطابقة للبحث أو التصفية الحالية.
+                  </div>
+                )}
 
                 {filteredBooks.map((book) => {
                   const isAvailable = book.status === 'available';
@@ -584,7 +787,7 @@ export function LibraryView({
                             : `${book.title} — يصدر قريباً`
                         }
                         className={cn(
-                          'relative block w-[82px] shrink-0 origin-bottom cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] min-[390px]:w-[94px] sm:w-[132px] md:w-[144px]',
+                          'relative block w-[68px] shrink-0 origin-bottom cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] min-[360px]:w-[82px] min-[390px]:w-[94px] sm:w-[132px] md:w-[144px]',
                           !isAvailable && !isPreviewing && 'opacity-78 saturate-[0.72] hover:opacity-95 hover:saturate-90',
                           isPreviewing
                             ? '-translate-y-1.5 scale-[1.02] opacity-100 saturate-100 sm:-translate-y-2'
@@ -680,7 +883,7 @@ export function LibraryView({
 
             {/* Column-aligned museum catalog plaques directly under their corresponding books */}
             <div className="relative z-10 mt-3.5 flex items-stretch justify-center sm:mt-4">
-              <div className="flex items-stretch justify-center gap-2 min-[390px]:gap-3 sm:gap-6 md:gap-8">
+              <div className="flex items-stretch justify-center gap-1.5 min-[360px]:gap-2 min-[390px]:gap-3 sm:gap-6 md:gap-8">
                 {/* Right spacer matching the brass bookend width above */}
                 <div aria-hidden="true" className="w-[10px] shrink-0 sm:w-[18px]" />
 
@@ -696,7 +899,7 @@ export function LibraryView({
                     <div
                       key={book.id}
                       className={cn(
-                        'group/plaque relative flex min-h-[62px] w-[87px] shrink-0 flex-col justify-between overflow-hidden rounded-[4px] px-1.5 py-2 text-center transition-all duration-200 min-[390px]:w-[103px] sm:min-h-[72px] sm:w-[141px] sm:px-3 sm:py-2.5 md:w-[153px]',
+                        'group/plaque relative flex min-h-[62px] w-[73px] shrink-0 flex-col justify-between overflow-hidden rounded-[4px] px-1 py-2 text-center transition-all duration-200 min-[360px]:w-[87px] min-[360px]:px-1.5 min-[390px]:w-[103px] sm:min-h-[72px] sm:w-[141px] sm:px-3 sm:py-2.5 md:w-[153px]',
                         isAvailable
                           ? 'shelf-plaque hover:-translate-y-0.5 hover:border-[var(--accent)]'
                           : cn(
@@ -767,7 +970,16 @@ export function LibraryView({
                       <div className="mt-1 flex items-center justify-center gap-1.5 border-t border-[var(--border-hairline)] pt-1 text-[8.5px] text-[var(--ink-muted)] sm:mt-1.5 sm:pt-1.5 sm:text-[10px]">
                         {isAvailable ? (
                           <>
-                            {pct > 0 ? (
+                            {p >= 86 ? (
+                              <span className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                                <CheckCircle2 className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                                <span>مكتمل</span>
+                              </span>
+                            ) : pct >= 40 ? (
+                              <span className="font-semibold text-[var(--accent)]">
+                                منتصف القراءة
+                              </span>
+                            ) : pct > 0 ? (
                               <span className="font-mono-num font-semibold text-[var(--accent)]">
                                 {pct}% مقروء
                               </span>
@@ -787,10 +999,45 @@ export function LibraryView({
                             </button>
                           </>
                         ) : (
-                          <span className="inline-flex items-center gap-1 opacity-75">
-                            <Clock className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
-                            <span>قريباً</span>
-                          </span>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onToggleWishlist(book.id)}
+                              aria-label={
+                                wishlistSet.has(book.id)
+                                  ? `إزالة ${book.title} من قائمة الرغبات`
+                                  : `إضافة ${book.title} إلى قائمة الرغبات`
+                              }
+                              title="أرغب بقراءته"
+                              className={cn(
+                                'inline-flex cursor-pointer items-center gap-0.5 rounded px-0.5 transition-colors hover:text-[var(--accent)]',
+                                wishlistSet.has(book.id)
+                                  ? 'text-[var(--accent)]'
+                                  : 'text-[var(--ink-muted)]'
+                              )}
+                            >
+                              <Heart
+                                className={cn(
+                                  'h-2.5 w-2.5 sm:h-3 sm:w-3',
+                                  wishlistSet.has(book.id) && 'fill-current'
+                                )}
+                              />
+                              <span className="hidden sm:inline">
+                                {wishlistSet.has(book.id) ? 'بقائمتي' : 'رغبة'}
+                              </span>
+                            </button>
+                            <span aria-hidden="true" className="opacity-30">|</span>
+                            <button
+                              type="button"
+                              onClick={() => onOpenReleaseAlert(book)}
+                              aria-label={`تنبيه صدور ${book.title}`}
+                              title="نبّهني عند الصدور"
+                              className="inline-flex cursor-pointer items-center gap-0.5 rounded px-0.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)]"
+                            >
+                              <Bell className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                              <span className="hidden sm:inline">تنبيه</span>
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -811,10 +1058,20 @@ export function LibraryView({
               {LIBRARY_BRAND.title} · {LIBRARY_BRAND.author}
             </span>
           </div>
-          <span>
-            جميع الحقوق محفوظة ©{' '}
-            <span className="font-mono-num">{currentYear}</span>
-          </span>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            <button
+              type="button"
+              onClick={onOpenPrivacy}
+              className="inline-flex items-center gap-1 transition-colors hover:text-[var(--ink)]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              الخصوصية والبيانات
+            </button>
+            <span>
+              جميع الحقوق محفوظة ©{' '}
+              <span className="font-mono-num">{currentYear}</span>
+            </span>
+          </div>
         </footer>
       </main>
     </div>

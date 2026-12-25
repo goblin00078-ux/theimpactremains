@@ -27,8 +27,12 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error('Reader ErrorBoundary caught:', error.name);
   }
 
-  private handleReload = (): void => {
+  private handleRetry = (): void => {
     this.setState({ hasError: false, message: '' });
+  };
+
+  private handleFullReload = (): void => {
+    window.location.reload();
   };
 
   public render(): ReactNode {
@@ -41,16 +45,25 @@ export class ErrorBoundary extends Component<Props, State> {
           <div className="max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)] p-8 text-center">
             <h2 className="font-display text-2xl font-bold">تعذّر عرض هذه الصفحة مؤقتاً</h2>
             <p className="mt-3 text-sm leading-relaxed text-[var(--ink-muted)]">
-              يمكنك إعادة المحاولة لمتابعة قراءة كتاب «يبقى الأثر» من مكانك المحفوظ.
+              يمكنك إعادة المحاولة أو تحديث الصفحة لمتابعة القراءة من مكانك المحفوظ.
             </p>
-            <button
-              type="button"
-              onClick={this.handleReload}
-              className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-            >
-              <RefreshCw className="h-4 w-4" />
-              إعادة المحاولة
-            </button>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={this.handleRetry}
+                className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+              >
+                <RefreshCw className="h-4 w-4" />
+                إعادة المحاولة
+              </button>
+              <button
+                type="button"
+                onClick={this.handleFullReload}
+                className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-solid)] px-4 py-2.5 text-sm font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                تحديث الصفحة
+              </button>
+            </div>
           </div>
         </div>
       );

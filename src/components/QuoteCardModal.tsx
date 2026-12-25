@@ -2,14 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Download, Share2 } from 'lucide-react';
 import { BOOK_METADATA, getChapterForPage, getPrintedPageLabel } from '../data/bookData';
+import { DEFAULT_BOOK_ID, LIBRARY_HOME_PALETTE, getBookById } from '../data/library';
 import { assetUrl } from '../lib/assetUrl';
+import { sanitizePlainText } from '../lib/sanitize';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+
+type QuoteAspectRatio = '4:5' | '9:16' | '16:9';
+
+const ASPECT_OPTIONS: { id: QuoteAspectRatio; label: string; width: number; height: number }[] = [
+  { id: '4:5', label: 'إنستغرام 4:5', width: 1080, height: 1350 },
+  { id: '9:16', label: 'ستوري 9:16', width: 1080, height: 1920 },
+  { id: '16:9', label: 'إكس / X 16:9', width: 1600, height: 900 },
+];
 
 interface QuoteCardModalProps {
   open: boolean;
   pageNumber: number;
   initialLabel: string;
   initialNote: string;
+  bookId?: string;
   onClose: () => void;
 }
 
@@ -69,14 +80,25 @@ function renderQuoteCard(
   quoteText: string,
   chapterTitle: string,
   pageNumber: number,
-  titleImg: HTMLImageElement | null
+  titleImg: HTMLImageElement | null,
+  ratio: QuoteAspectRatio,
+  accentHex: string,
+  brassTop: string,
+  brassBottom: string,
+  bookTitle: string,
+  bookSubtitle: string,
+  authorName: string
 ) {
-  const W = 1080;
-  const H = 1350;
+  const preset = ASPECT_OPTIONS.find((a) => a.id === ratio) ?? ASPECT_OPTIONS[0];
+  const W = preset.width;
+  const H = preset.height;
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+
+  const isWide = ratio === '16:9';
+  const isTall = ratio === '9:16';
 
   // Warm archival alabaster backdrop
   const bg = ctx.createLinearGradient(0, 0, 0, H);
@@ -84,125 +106,142 @@ function renderQuoteCard(
   bg.addColorStop(0.55, '#f6f1e6');
   bg.addColorStop(1, '#ece3d2');
   ctx.fillStyle = bg;
-  drawRoundedRect(ctx, 0, 0, W, H, 52);
+  drawRoundedRect(ctx, 0, 0, W, H, isWide ? 36 : 52);
   ctx.fill();
 
-  // Subtle brass frame
+  // Dynamic book-identity accent frame
   const brass = ctx.createLinearGradient(60, 40, W - 60, H - 40);
-  brass.addColorStop(0, '#d4a96a');
-  brass.addColorStop(0.35, '#9a6d33');
-  brass.addColorStop(0.7, '#c79a58');
-  brass.addColorStop(1, '#7d5421');
+  brass.addColorStop(0, brassTop);
+  brass.addColorStop(0.45, accentHex);
+  brass.addColorStop(1, brassBottom);
 
   ctx.strokeStyle = brass;
-  ctx.lineWidth = 3.5;
-  drawRoundedRect(ctx, 44, 44, W - 88, H - 88, 34);
+  ctx.lineWidth = isWide ? 3 : 3.5;
+  drawRoundedRect(ctx, 44, 44, W - 88, H - 88, isWide ? 24 : 34);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(154, 107, 50, 0.28)';
-  ctx.lineWidth = 1.6;
-  drawRoundedRect(ctx, 62, 62, W - 124, H - 124, 24);
+  ctx.strokeStyle = `${accentHex}44`;
+  ctx.lineWidth = 1.5;
+  drawRoundedRect(ctx, 62, 62, W - 124, H - 124, isWide ? 18 : 24);
   ctx.stroke();
 
   const drawDiamond = (cx: number, cy: number, r: number) => {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(Math.PI / 4);
-    ctx.fillStyle = '#9a6d33';
+    ctx.fillStyle = accentHex;
     ctx.fillRect(-r, -r, r * 2, r * 2);
     ctx.restore();
   };
-  drawDiamond(W / 2, 44, 7.5);
-  drawDiamond(W / 2, H - 44, 7.5);
+  drawDiamond(W / 2, 44, 7);
+  drawDiamond(W / 2, H - 44, 7);
 
   ctx.textAlign = 'center';
   ctx.direction = 'rtl';
 
-  // Header ornament & book mark
+  const headerY = isWide ? 102 : isTall ? 190 : 118;
   if (titleImg && titleImg.complete && titleImg.naturalWidth > 0) {
-    const targetH = 92;
+    const targetH = isWide ? 62 : 92;
     const targetW = (titleImg.naturalWidth / titleImg.naturalHeight) * targetH;
-    ctx.drawImage(titleImg, (W - targetW) / 2, 118, targetW, targetH);
+    ctx.drawImage(titleImg, (W - targetW) / 2, headerY, targetW, targetH);
   } else {
     ctx.fillStyle = '#171614';
-    ctx.font = '700 68px "IBM Plex Sans Arabic", system-ui, sans-serif';
-    ctx.fillText(BOOK_METADATA.title, W / 2, 192);
+    ctx.font = `700 ${isWide ? 48 : 68}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+    ctx.fillText(bookTitle, W / 2, headerY + 64);
   }
 
-  ctx.fillStyle = '#8a5f26';
-  ctx.font = '600 26px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText('مقتبس وملاحظة قراءة', W / 2, 260);
+  ctx.fillStyle = accentHex;
+  ctx.font = `600 ${isWide ? 22 : 26}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+  ctx.fillText('مقتبس وملاحظة قراءة', W / 2, headerY + (isWide ? 106 : 142));
 
-  // Opening ornamental quote mark
-  ctx.fillStyle = 'rgba(154, 107, 50, 0.34)';
-  ctx.font = '700 132px Georgia, serif';
-  ctx.fillText('“', W / 2, 392);
+  // Opening quote mark
+  ctx.fillStyle = `${accentHex}55`;
+  ctx.font = `700 ${isWide ? 96 : 132}px Georgia, serif`;
+  ctx.fillText('“', W / 2, isWide ? 310 : isTall ? 560 : 392);
 
   // Adaptive quote typography
-  const cleanQuote = quoteText.trim() || chapterTitle;
+  const cleanQuote = sanitizePlainText(quoteText, 400) || chapterTitle;
   const len = cleanQuote.length;
-  const fontSize = len > 320 ? 34 : len > 190 ? 40 : len > 100 ? 48 : 56;
-  const lineHeight = Math.round(fontSize * 1.72);
+  const baseSize = isWide
+    ? len > 240
+      ? 30
+      : len > 140
+      ? 36
+      : 44
+    : len > 320
+    ? 34
+    : len > 190
+    ? 40
+    : len > 100
+    ? 48
+    : 56;
+  const lineHeight = Math.round(baseSize * 1.7);
   ctx.fillStyle = '#241c13';
-  ctx.font = `600 ${fontSize}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+  ctx.font = `600 ${baseSize}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
 
-  const lines = wrapRtlLines(ctx, cleanQuote, W - 210, 9);
+  const maxLines = isWide ? 5 : isTall ? 11 : 9;
+  const lines = wrapRtlLines(ctx, cleanQuote, W - (isWide ? 260 : 210), maxLines);
   const blockH = lines.length * lineHeight;
-  const centerY = 660;
-  let startY = centerY - blockH / 2 + fontSize * 0.72;
+  const centerY = isWide ? 470 : isTall ? 980 : 660;
+  let startY = centerY - blockH / 2 + baseSize * 0.72;
 
   for (const line of lines) {
     ctx.fillText(line, W / 2, startY);
     startY += lineHeight;
   }
 
-  // Closing rule & chapter/page metadata
-  const ruleGrad = ctx.createLinearGradient(250, 0, W - 250, 0);
-  ruleGrad.addColorStop(0, 'rgba(154, 107, 50, 0)');
-  ruleGrad.addColorStop(0.42, 'rgba(154, 107, 50, 0.65)');
-  ruleGrad.addColorStop(0.58, 'rgba(154, 107, 50, 0.65)');
-  ruleGrad.addColorStop(1, 'rgba(154, 107, 50, 0)');
+  // Closing rule & metadata
+  const ruleY = isWide ? 690 : isTall ? 1560 : 1046;
+  const ruleGrad = ctx.createLinearGradient(220, 0, W - 220, 0);
+  ruleGrad.addColorStop(0, `${accentHex}00`);
+  ruleGrad.addColorStop(0.5, `${accentHex}aa`);
+  ruleGrad.addColorStop(1, `${accentHex}00`);
   ctx.strokeStyle = ruleGrad;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(250, 1046);
-  ctx.lineTo(W - 250, 1046);
+  ctx.moveTo(220, ruleY);
+  ctx.lineTo(W - 220, ruleY);
   ctx.stroke();
-  drawDiamond(W / 2, 1046, 5);
+  drawDiamond(W / 2, ruleY, 5);
 
   const pageLabel = getPrintedPageLabel(pageNumber);
   const printedInfo = pageNumber >= 6 && pageNumber <= 85 ? `صفحة ${pageLabel}` : pageLabel;
 
   ctx.fillStyle = '#241c13';
-  ctx.font = '700 32px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText(chapterTitle, W / 2, 1116);
+  ctx.font = `700 ${isWide ? 28 : 32}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+  ctx.fillText(chapterTitle, W / 2, ruleY + (isWide ? 56 : 70));
 
-  ctx.fillStyle = '#8a5f26';
-  ctx.font = '500 27px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText(`${printedInfo} · ${BOOK_METADATA.author}`, W / 2, 1170);
+  ctx.fillStyle = accentHex;
+  ctx.font = `500 ${isWide ? 22 : 27}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+  ctx.fillText(`${printedInfo} · ${authorName}`, W / 2, ruleY + (isWide ? 98 : 124));
 
-  ctx.fillStyle = '#6c5a46';
-  ctx.font = '400 22px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText(BOOK_METADATA.subtitle, W / 2, 1222);
+  if (!isWide) {
+    ctx.fillStyle = '#6c5a46';
+    ctx.font = '400 22px "IBM Plex Sans Arabic", system-ui, sans-serif';
+    ctx.fillText(bookSubtitle, W / 2, ruleY + 176);
+  }
 }
 
-/**
- * Generates a high-resolution shareable quote / reading-note card matching
- * the book's ivory-and-brass editorial identity.
- */
 export function QuoteCardModal({
   open,
   pageNumber,
   initialLabel,
   initialNote,
+  bookId = DEFAULT_BOOK_ID,
   onClose,
 }: QuoteCardModalProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const [quoteText, setQuoteText] = useState('');
+  const [ratio, setRatio] = useState<QuoteAspectRatio>('4:5');
 
   useFocusTrap(dialogRef, open);
 
+  const book = getBookById(bookId) ?? getBookById(DEFAULT_BOOK_ID);
+  const palette = book?.palette ?? LIBRARY_HOME_PALETTE;
+  const bookTitle = book?.title ?? BOOK_METADATA.title;
+  const bookSubtitle = book?.subtitle ?? BOOK_METADATA.subtitle;
+  const authorName = book?.author ?? BOOK_METADATA.author;
   const chapterTitle = getChapterForPage(pageNumber).title || initialLabel;
 
   useEffect(() => {
@@ -224,7 +263,14 @@ export function QuoteCardModal({
         quoteText,
         chapterTitle,
         pageNumber,
-        titleImg.complete ? titleImg : null
+        titleImg.complete ? titleImg : null,
+        ratio,
+        palette.light.accent,
+        palette.light.brassTop,
+        palette.light.brassBottom,
+        bookTitle,
+        bookSubtitle,
+        authorName
       );
     };
 
@@ -236,12 +282,12 @@ export function QuoteCardModal({
       cancelAnimationFrame(raf);
       titleImg.onload = null;
     };
-  }, [open, quoteText, chapterTitle, pageNumber]);
+  }, [open, quoteText, chapterTitle, pageNumber, ratio, palette, bookTitle, bookSubtitle, authorName]);
 
   const handleDownload = () => {
     if (!canvasRef.current) return;
     const link = document.createElement('a');
-    link.download = `يبقى-الأثر-ص${pageNumber}.png`;
+    link.download = `${bookTitle.replace(/\s+/g, '-')}-ص${pageNumber}-${ratio.replace(':', 'x')}.png`;
     link.href = canvasRef.current.toDataURL('image/png');
     link.click();
   };
@@ -254,11 +300,11 @@ export function QuoteCardModal({
         canvasRef.current?.toBlob((b) => resolve(b), 'image/png')
       );
       if (blob && typeof navigator.canShare === 'function') {
-        const file = new File([blob], `يبقى-الأثر-ص${pageNumber}.png`, { type: 'image/png' });
+        const file = new File([blob], `quote-p${pageNumber}.png`, { type: 'image/png' });
         if (navigator.canShare({ files: [file] })) {
           await navigator.share({
-            title: `${BOOK_METADATA.title} — ${chapterTitle}`,
-            text: `من كتاب «${BOOK_METADATA.title}» (${pageLabel})`,
+            title: `${bookTitle} — ${chapterTitle}`,
+            text: `من كتاب «${bookTitle}» (${pageLabel})`,
             files: [file],
           });
           return;
@@ -266,8 +312,8 @@ export function QuoteCardModal({
       }
       if (typeof navigator.share === 'function') {
         await navigator.share({
-          title: `${BOOK_METADATA.title} — ${chapterTitle}`,
-          text: `«${quoteText.trim()}»\n— ${BOOK_METADATA.title} (${chapterTitle}، ${pageLabel})`,
+          title: `${bookTitle} — ${chapterTitle}`,
+          text: `«${sanitizePlainText(quoteText, 400)}»\n— ${bookTitle} (${chapterTitle}، ${pageLabel})`,
         });
         return;
       }
@@ -300,7 +346,7 @@ export function QuoteCardModal({
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ type: 'spring', stiffness: 360, damping: 30 }}
             onClick={(e) => e.stopPropagation()}
-            className="luxury-panel flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl text-[var(--ink)] [@media(orientation:landscape)_and_(max-height:540px)]:max-w-xl"
+            className="luxury-panel flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl text-[var(--ink)]"
           >
             <div className="brass-hairline-top h-[1.5px] w-full shrink-0" />
             <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-4 py-2.5 sm:px-5 sm:py-3">
@@ -315,11 +361,37 @@ export function QuoteCardModal({
               </button>
             </div>
 
-            <div className="quiet-scroll flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 sm:px-5 sm:py-4 [@media(orientation:landscape)_and_(max-height:540px)]:flex-row [@media(orientation:landscape)_and_(max-height:540px)]:items-center [@media(orientation:landscape)_and_(max-height:540px)]:gap-4">
-              <div className="mx-auto flex w-full max-w-[220px] shrink-0 justify-center sm:max-w-[250px] [@media(orientation:landscape)_and_(max-height:540px)]:mx-0 [@media(orientation:landscape)_and_(max-height:540px)]:w-auto [@media(orientation:landscape)_and_(max-height:540px)]:max-w-none">
+            <div className="quiet-scroll flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 sm:px-5 sm:py-4">
+              {/* Aspect ratio switcher */}
+              <div className="flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1">
+                {ASPECT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRatio(opt.id)}
+                    className={`flex-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                      ratio === opt.id
+                        ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                className={`mx-auto flex w-full shrink-0 justify-center ${
+                  ratio === '16:9'
+                    ? 'max-w-[340px]'
+                    : ratio === '9:16'
+                    ? 'max-w-[180px]'
+                    : 'max-w-[230px]'
+                }`}
+              >
                 <canvas
                   ref={canvasRef}
-                  className="h-auto w-full rounded-[16px] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.28)] ring-1 ring-black/5 dark:ring-white/10 [@media(orientation:landscape)_and_(max-height:540px)]:max-h-[calc(90dvh-82px)] [@media(orientation:landscape)_and_(max-height:540px)]:w-auto"
+                  className="h-auto w-full rounded-[14px] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.28)] ring-1 ring-black/5 dark:ring-white/10"
                 />
               </div>
 
@@ -352,7 +424,7 @@ export function QuoteCardModal({
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.95 }}
-                    onClick={handleShare}
+                    onClick={() => void handleShare()}
                     className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] sm:h-10 sm:px-5 sm:text-sm"
                   >
                     <Share2 className="h-4 w-4 shrink-0" />

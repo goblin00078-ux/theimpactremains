@@ -89,7 +89,7 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/book-thumbs\/.*\.jpg$/i,
+              urlPattern: /\/book-thumbs\/.*\.(webp|jpg)$/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'book-thumbs-cache',
@@ -165,6 +165,21 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/firebase')) return 'vendor-firebase';
+            if (id.includes('node_modules/framer-motion')) return 'vendor-motion';
+            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
+              return 'vendor-react';
+            }
+            if (id.includes('node_modules/lucide-react')) return 'vendor-icons';
+            return undefined;
+          },
+        },
       },
     },
     server: {

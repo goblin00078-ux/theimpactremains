@@ -2,7 +2,7 @@
   "entities": {
     "ReaderProfile": {
       "title": "ReaderProfile",
-      "description": "Private reading position and reader preferences for a signed-in reader of the book 'يبقى الأثر'.",
+      "description": "Private reading position and reader preferences for a signed-in reader of the library.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -18,7 +18,7 @@
         },
         "currentPage": {
           "type": "integer",
-          "description": "Last saved PDF page number between 1 and 90."
+          "description": "Last saved PDF page number for the default book between 1 and 90."
         },
         "viewMode": {
           "type": "string",
@@ -58,7 +58,7 @@
     },
     "Bookmark": {
       "title": "Bookmark",
-      "description": "A saved bookmark and optional personal note for a specific page in the book.",
+      "description": "A saved bookmark and optional personal note for a specific page in the default book.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -100,6 +100,153 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "BookProgress": {
+      "title": "BookProgress",
+      "description": "Per-book reading progress and completion status isolated by book ID.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the authenticated reader owning this progress record."
+        },
+        "bookId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Catalog identifier for the book."
+        },
+        "currentPage": {
+          "type": "integer",
+          "description": "Last saved page number between 1 and 2000."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the reader finished the book."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "bookId",
+        "currentPage",
+        "completed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookNote": {
+      "title": "BookNote",
+      "description": "Per-book personal reading note or bookmark isolated under the book subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the authenticated reader owning this note."
+        },
+        "bookId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Catalog identifier for the book."
+        },
+        "pageNumber": {
+          "type": "integer",
+          "description": "Page number between 1 and 2000."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Short chapter or user-chosen title."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Personal note text."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "bookId",
+        "pageNumber",
+        "label",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WishlistItem": {
+      "title": "WishlistItem",
+      "description": "A book saved to the reader's personal wishlist / want-to-read shelf.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the authenticated reader owning this wishlist item."
+        },
+        "bookId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Catalog identifier of the saved book."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when added to wishlist."
+        }
+      },
+      "required": ["ownerId", "bookId", "createdAt"]
+    },
+    "ReleaseSubscription": {
+      "title": "ReleaseSubscription",
+      "description": "Create-only email notification request for an upcoming book release. Never publicly readable.",
+      "type": "object",
+      "properties": {
+        "bookId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Upcoming book identifier."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+          "description": "Subscriber email address."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when subscribed."
+        }
+      },
+      "required": ["bookId", "email", "createdAt"]
     }
   },
   "firestore": {
@@ -109,7 +256,23 @@
     },
     "/users/{userId}/bookmarks/{bookmarkId}": {
       "schema": { "$ref": "#/entities/Bookmark" },
-      "description": "Private bookmarks and reading notes owned by the authenticated user."
+      "description": "Private bookmarks and reading notes owned by the authenticated user (default book legacy path)."
+    },
+    "/users/{userId}/books/{bookId}": {
+      "schema": { "$ref": "#/entities/BookProgress" },
+      "description": "Per-book isolated reading progress and completion state owned by the authenticated user."
+    },
+    "/users/{userId}/books/{bookId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/BookNote" },
+      "description": "Per-book isolated bookmarks and personal notes owned by the authenticated user."
+    },
+    "/users/{userId}/wishlist/{bookId}": {
+      "schema": { "$ref": "#/entities/WishlistItem" },
+      "description": "Books saved to the authenticated user's want-to-read wishlist."
+    },
+    "/releaseSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/ReleaseSubscription" },
+      "description": "Write-only release alert email subscriptions; reads, lists, updates, and deletes are strictly denied."
     }
   }
 }

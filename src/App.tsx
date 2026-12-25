@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import { onAuthStateChanged, type User } from 'firebase/auth';
@@ -9,12 +9,17 @@ import {
   signOutReader,
   ensureAndLoadReaderProfile,
   saveCloudProgress,
+  saveCloudBookProgress,
   saveCloudPreferences,
   loadCloudBookmarks,
   upsertCloudBookmark,
   deleteCloudBookmark,
+  loadCloudWishlist,
+  toggleCloudWishlist,
+  deleteAllReaderCloudData,
 } from './lib/firebase';
 import {
+  DEFAULT_PREFS,
   loadLocalPage,
   saveLocalPage,
   loadLocalPrefs,
@@ -25,7 +30,13 @@ import {
   saveNightDim,
   loadLastOpenedBookId,
   saveLastOpenedBookId,
+  loadLocalWishlist,
+  saveLocalWishlist,
+  loadSubscribedBookIds,
+  saveSubscribedBookIds,
+  clearAllLocalReaderData,
 } from './lib/localStore';
+import { triggerHaptic } from './lib/haptics';
 import {
   DEFAULT_BOOK_ID,
   LIBRARY_HOME_PALETTE,
@@ -44,7 +55,7 @@ import {
   getAdjacentChapters,
   getPrintedPageLabel,
 } from './data/bookData';
-import type { BookmarkItem, ReaderPreferences, ThemeMode } from './types';
+import type { BookmarkItem, LibraryBookEntry, ReaderPreferences, ThemeMode } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopBar } from './components/TopBar';
 import { BottomControlBar } from './components/BottomControlBar';
@@ -53,7 +64,6 @@ import {
   LeftSpreadRail,
   SpreadTopProgressHairline,
 } from './components/SpreadSideRails';
-import { FlipBook } from './components/FlipBook';
 import { TableOfContentsDrawer } from './components/TableOfContentsDrawer';
 import { BookmarksDrawer } from './components/BookmarksDrawer';
 import { ThumbnailsModal } from './components/ThumbnailsModal';
@@ -62,6 +72,14 @@ import { ShareQrModal } from './components/ShareQrModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ResumeReadingBanner } from './components/ResumeReadingBanner';
 import { LibraryView } from './components/LibraryView';
+import { PrivacyModal } from './components/PrivacyModal';
+import { ReleaseAlertModal } from './components/ReleaseAlertModal';
+import { CompletionCertificateModal } from './components/CompletionCertificateModal';
+
+// Code-split the heavy 3D FlipBook engine so the Library landing loads instantaneously
+const FlipBook = lazy(() =>
+  import('./components/FlipBook').then((m) => ({ default: m.FlipBook }))
+);
 
 function useViewportLayout(): {
   canSpread: boolean;
@@ -120,7 +138,14 @@ function ReaderApp() {
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [certificateOpen, setCertificateOpen] = useState(false);
+  const [alertBook, setAlertBook] = useState<LibraryBookEntry | null>(null);
   const [libraryShareBookId, setLibraryShareBookId] = useState<string | null>(null);
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => loadLocalWishlist());
+  const [subscribedBookIds, setSubscribedBookIds] = useState<string[]>(() =>
+    loadSubscribedBookIds()
+  );
 
   // Auth & Cloud Sync
   const [user, setUser] = useState<User | null>(null);
@@ -131,6 +156,7 @@ function ReaderApp() {
   const fsHideTimerRef = useRef<number | null>(null);
   const saveDebounceRef = useRef<number | null>(null);
   const saveStatusTimerRef = useRef<number | null>(null);
+  const authSessionSeqRef = useRef<number>(0);
   const initialPageRef = useRef<number>(currentPage);
   const lastSavedCloudPageRef = useRef<number>(currentPage);
   const rootContainerRef = useRef<HTMLDivElement>(null);
@@ -219,8 +245,12 @@ function ReaderApp() {
   const handleOpenBook = useCallback((bookId: string) => {
     const target = getBookById(bookId);
     if (!target || target.status !== 'available') return;
+    const bookLocalPage = loadLocalPage(target.id);
+    const bookLocalBookmarks = loadLocalBookmarks(target.id);
     setActiveBookId(target.id);
     setLastBookId(target.id);
+    setCurrentPage(bookLocalPage);
+    setBookmarks(bookLocalBookmarks);
     saveLastOpenedBookId(target.id);
     syncUrlToBook(target.id);
     setZoom(1);
@@ -229,6 +259,7 @@ function ReaderApp() {
     setThumbnailsOpen(false);
     setInfoOpen(false);
     setShareOpen(false);
+    setCertificateOpen(false);
     setResumeBannerOpen(false);
   }, []);
 
@@ -244,6 +275,7 @@ function ReaderApp() {
     setThumbnailsOpen(false);
     setInfoOpen(false);
     setShareOpen(false);
+    setCertificateOpen(false);
     setResumeBannerOpen(false);
     setActiveBookId(null);
     syncUrlToLibrary();
@@ -304,46 +336,83 @@ function ReaderApp() {
     }, 2200);
   }, [isFullscreen]);
 
-  // Firebase Auth listener & initial cloud hydration
+  // Firebase Auth listener & initial cloud hydration (with race-condition guard)
   useEffect(() => {
+    let mounted = true;
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      const seq = ++authSessionSeqRef.current;
+      if (!mounted) return;
       setUser(nextUser);
       setAuthLoading(false);
       if (!nextUser) {
         setCloudReady(false);
         return;
       }
+      if (!nextUser.emailVerified) {
+        setCloudReady(false);
+        showToast('يرجى توثيق بريد حساب Google لتفعيل المزامنة السحابية');
+        return;
+      }
       try {
-        const localPage = loadLocalPage();
+        const localPage = loadLocalPage(DEFAULT_BOOK_ID);
         const localPrefs = loadLocalPrefs();
         const profile = await ensureAndLoadReaderProfile(nextUser, localPage, localPrefs);
+        if (!mounted || seq !== authSessionSeqRef.current) return;
+
         const cloudMarks = await loadCloudBookmarks(nextUser);
+        if (!mounted || seq !== authSessionSeqRef.current) return;
+
+        const cloudWishlist = await loadCloudWishlist(nextUser).catch(() => []);
+        if (!mounted || seq !== authSessionSeqRef.current) return;
+
+        // Preserve local reading progress if cloud profile is still at cover (page 1)
+        const resolvedPage =
+          profile.currentPage === 1 && localPage > 1 ? localPage : profile.currentPage;
 
         lastSavedCloudPageRef.current = profile.currentPage;
-        setCurrentPage(profile.currentPage);
-        saveLocalPage(profile.currentPage);
-        setPrefs(profile.prefs);
-        saveLocalPrefs(profile.prefs);
+        setCurrentPage(resolvedPage);
+        saveLocalPage(resolvedPage, DEFAULT_BOOK_ID);
+        setPrefs((prev) => ({
+          ...profile.prefs,
+          watermarkEnabled: prev.watermarkEnabled,
+        }));
+        saveLocalPrefs({
+          ...profile.prefs,
+          watermarkEnabled: localPrefs.watermarkEnabled,
+        });
         setBookmarks(cloudMarks);
-        saveLocalBookmarks(cloudMarks);
+        saveLocalBookmarks(cloudMarks, DEFAULT_BOOK_ID);
+        if (cloudWishlist.length > 0) {
+          setWishlistIds((prev) => {
+            const merged = Array.from(new Set([...prev, ...cloudWishlist]));
+            saveLocalWishlist(merged);
+            return merged;
+          });
+        }
         setCloudReady(true);
 
-        if (profile.currentPage > 1) {
-          showToast(`تمت مزامنة موقع قراءتك (صفحة ${profile.currentPage})`);
+        if (resolvedPage > 1) {
+          showToast(`تمت مزامنة موقع قراءتك (صفحة ${resolvedPage})`);
         } else {
           showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
         }
       } catch {
+        if (!mounted || seq !== authSessionSeqRef.current) return;
         setCloudReady(false);
         showToast('تعذرت مزامنة البيانات السحابية مؤقتاً');
       }
     });
-    return () => unsub();
+    return () => {
+      mounted = false;
+      authSessionSeqRef.current += 1;
+      unsub();
+    };
   }, [showToast]);
 
   // Persist current page locally + debounced Firestore write (>= 1.2s)
   useEffect(() => {
-    saveLocalPage(currentPage);
+    const bookKey = activeBookId ?? DEFAULT_BOOK_ID;
+    saveLocalPage(currentPage, bookKey);
 
     if (!user || !cloudReady) return;
     if (currentPage === lastSavedCloudPageRef.current) return;
@@ -355,6 +424,7 @@ function ReaderApp() {
     saveDebounceRef.current = window.setTimeout(async () => {
       try {
         await saveCloudProgress(user, currentPage);
+        void saveCloudBookProgress(user, bookKey, currentPage, currentPage >= 86).catch(() => {});
         lastSavedCloudPageRef.current = currentPage;
         setSaveStatus('تم حفظ مكان القراءة');
         if (saveStatusTimerRef.current !== null) {
@@ -377,7 +447,7 @@ function ReaderApp() {
         window.clearTimeout(saveStatusTimerRef.current);
       }
     };
-  }, [currentPage, user, cloudReady]);
+  }, [currentPage, user, cloudReady, activeBookId]);
 
   const updatePrefs = useCallback(
     (patch: Partial<ReaderPreferences>) => {
@@ -395,6 +465,7 @@ function ReaderApp() {
 
   const handleFlipSound = useCallback(
     (direction: 'next' | 'prev', heavy = false) => {
+      triggerHaptic('light');
       if (prefs.soundEnabled) {
         pageFlipAudio.playFlip(direction, heavy);
       }
@@ -566,6 +637,7 @@ function ReaderApp() {
   );
 
   const handleQuickToggleBookmark = useCallback(() => {
+    triggerHaptic('bookmark');
     const markedVisiblePage = visibleSpreadPages.find((p) => bookmarkedPages.has(p));
     if (markedVisiblePage !== undefined) {
       void handleDeleteBookmark(markedVisiblePage);
@@ -575,10 +647,88 @@ function ReaderApp() {
     }
   }, [visibleSpreadPages, bookmarkedPages, currentPage, handleDeleteBookmark, handleSaveBookmark]);
 
+  const handleToggleWishlist = useCallback(
+    (bookId: string) => {
+      triggerHaptic('bookmark');
+      setWishlistIds((prev) => {
+        const exists = prev.includes(bookId);
+        const next = exists ? prev.filter((id) => id !== bookId) : [...prev, bookId];
+        saveLocalWishlist(next);
+        if (user && cloudReady) {
+          void toggleCloudWishlist(user, bookId, !exists).catch(() => {});
+        }
+        showToast(
+          exists ? 'تمت إزالة الكتاب من قائمة «أرغب بقراءته»' : 'أُضيف إلى قائمة «أرغب بقراءته»',
+          2000
+        );
+        return next;
+      });
+    },
+    [user, cloudReady, showToast]
+  );
+
+  const handleSubscribedToRelease = useCallback(
+    (bookId: string) => {
+      setSubscribedBookIds((prev) => {
+        const next = Array.from(new Set([...prev, bookId]));
+        saveSubscribedBookIds(next);
+        return next;
+      });
+      showToast('تم تفعيل التنبيه بنجاح', 2200);
+    },
+    [showToast]
+  );
+
+  const handleToggleWatermark = useCallback(() => {
+    setPrefs((prev) => {
+      const next = { ...prev, watermarkEnabled: !prev.watermarkEnabled };
+      saveLocalPrefs(next);
+      showToast(
+        next.watermarkEnabled ? 'تم تفعيل علامة حفظ الحقوق' : 'تم إخفاء علامة حفظ الحقوق',
+        1800
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  const handleDeleteAllData = useCallback(async () => {
+    if (user && cloudReady) {
+      await deleteAllReaderCloudData(user);
+      await signOutReader();
+    }
+    clearAllLocalReaderData();
+    lastSavedCloudPageRef.current = 1;
+    setCurrentPage(1);
+    setPrefs(DEFAULT_PREFS);
+    setNightDim(0.82);
+    setLastBookId(DEFAULT_BOOK_ID);
+    setBookmarks([]);
+    setWishlistIds([]);
+    setSubscribedBookIds([]);
+    setCloudReady(false);
+    showToast('تم حذف جميع بياناتك بنجاح');
+  }, [user, cloudReady, showToast]);
+
   const handleSignIn = useCallback(async () => {
     try {
       await signInWithGoogle();
-    } catch {
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code ?? '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        showToast('المتصفح منع نافذة تسجيل الدخول. يرجى السماح بالنوافذ المنبثقة.');
+        return;
+      }
+      if (code === 'auth/network-request-failed') {
+        showToast('تعذر الاتصال بالإنترنت أثناء تسجيل الدخول.');
+        return;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        showToast('هذا النطاق غير مضاف بعد ضمن النطاقات المسموح بها لتسجيل الدخول.');
+        return;
+      }
       showToast('تعذر إتمام تسجيل الدخول بحساب Google');
     }
   }, [showToast]);
@@ -710,6 +860,10 @@ function ReaderApp() {
           theme={prefs.theme}
           bookProgress={{ [DEFAULT_BOOK_ID]: currentPage }}
           lastBookId={lastBookId}
+          wishlistIds={wishlistIds}
+          onToggleWishlist={handleToggleWishlist}
+          onOpenReleaseAlert={(book) => setAlertBook(book)}
+          onOpenPrivacy={() => setPrivacyOpen(true)}
           onOpenBook={handleOpenBook}
           onShareBook={(bookId) => setLibraryShareBookId(bookId)}
           onToggleTheme={handleToggleTheme}
@@ -720,6 +874,22 @@ function ReaderApp() {
           open={libraryShareBookId !== null}
           bookId={libraryShareBookId ?? DEFAULT_BOOK_ID}
           onClose={() => setLibraryShareBookId(null)}
+        />
+        <ReleaseAlertModal
+          book={alertBook}
+          defaultEmail={user?.email}
+          isWishlisted={Boolean(alertBook && wishlistIds.includes(alertBook.id))}
+          isSubscribed={Boolean(alertBook && subscribedBookIds.includes(alertBook.id))}
+          onToggleWishlist={handleToggleWishlist}
+          onSubscribed={handleSubscribedToRelease}
+          onClose={() => setAlertBook(null)}
+        />
+        <PrivacyModal
+          open={privacyOpen}
+          isSignedIn={Boolean(user && cloudReady)}
+          userEmail={user?.email}
+          onClose={() => setPrivacyOpen(false)}
+          onDeleteAllData={handleDeleteAllData}
         />
         <Toaster
           position="bottom-center"
@@ -843,27 +1013,36 @@ function ReaderApp() {
       )}
 
       <main className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <FlipBook
-          currentPage={currentPage}
-          isSpread={isSpread}
-          isFullscreen={isFullscreen}
-          showChrome={fsChromeVisible}
-          zoom={zoom}
-          bookmarkedPages={bookmarkedPages}
-          hideSideArrows={useSideRails}
-          onPageChange={setCurrentPage}
-          onFlipSound={handleFlipSound}
-          onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}
-          onZoomChange={setZoom}
-          onToggleChrome={
-            !isFullscreen || fsWithRails ? () => setChromeHidden((v) => !v) : undefined
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center text-sm text-[var(--ink-muted)]">
+              جارٍ فتح الكتاب...
+            </div>
           }
-          onEnterFullscreenWithRails={
-            isSpread && isLandscape && isCompactHeight && !isFullscreen && !isStandalonePwa
-              ? handleEnterFullscreenWithRails
-              : undefined
-          }
-        />
+        >
+          <FlipBook
+            currentPage={currentPage}
+            isSpread={isSpread}
+            isFullscreen={isFullscreen}
+            showChrome={fsChromeVisible}
+            zoom={zoom}
+            bookmarkedPages={bookmarkedPages}
+            hideSideArrows={useSideRails}
+            showWatermark={Boolean(prefs.watermarkEnabled)}
+            onPageChange={setCurrentPage}
+            onFlipSound={handleFlipSound}
+            onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}
+            onZoomChange={setZoom}
+            onToggleChrome={
+              !isFullscreen || fsWithRails ? () => setChromeHidden((v) => !v) : undefined
+            }
+            onEnterFullscreenWithRails={
+              isSpread && isLandscape && isCompactHeight && !isFullscreen && !isStandalonePwa
+                ? handleEnterFullscreenWithRails
+                : undefined
+            }
+          />
+        </Suspense>
 
         {/* Ultra-minimal floating Exit Fullscreen button (appears ONLY on hover/tap in pure fullscreen without rails!) */}
         <AnimatePresence>
@@ -1004,6 +1183,11 @@ function ReaderApp() {
 
       <BookInfoModal
         open={infoOpen}
+        bookId={activeBookId}
+        watermarkEnabled={Boolean(prefs.watermarkEnabled)}
+        onToggleWatermark={handleToggleWatermark}
+        onOpenCertificate={() => setCertificateOpen(true)}
+        onOpenPrivacy={() => setPrivacyOpen(true)}
         onClose={() => setInfoOpen(false)}
         onOpenShare={() => setShareOpen(true)}
       />
@@ -1012,6 +1196,21 @@ function ReaderApp() {
         open={shareOpen}
         onClose={() => setShareOpen(false)}
         bookId={activeBookId}
+      />
+
+      <CompletionCertificateModal
+        open={certificateOpen}
+        bookId={activeBookId}
+        defaultReaderName={user?.displayName}
+        onClose={() => setCertificateOpen(false)}
+      />
+
+      <PrivacyModal
+        open={privacyOpen}
+        isSignedIn={Boolean(user && cloudReady)}
+        userEmail={user?.email}
+        onClose={() => setPrivacyOpen(false)}
+        onDeleteAllData={handleDeleteAllData}
       />
     </div>
     </MotionConfig>

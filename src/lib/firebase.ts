@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -7,6 +7,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  getFirestore,
   initializeFirestore,
   doc,
   getDoc,
@@ -20,11 +21,14 @@ import {
   where,
   limit,
   serverTimestamp,
+  type Firestore,
   type Timestamp,
 } from 'firebase/firestore';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { BookmarkItem, ReaderPreferences, ThemeMode, ViewMode } from '../types';
 import { TOTAL_PAGES } from '../data/bookData';
+import { isValidEmailAddress, sanitizeBookId, sanitizePlainText } from './sanitize';
 
 // Blueprint validation constants synced verbatim from firebase-blueprint.json
 export const FIELD_LIMITS = {
@@ -38,14 +42,39 @@ export const FIELD_LIMITS = {
 
 const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
-const app = initializeApp(firebaseConfig);
-export const db = initializeFirestore(
-  app,
-  { experimentalAutoDetectLongPolling: true },
-  firebaseConfig.firestoreDatabaseId
-);
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+// Optional Firebase App Check (activates automatically once VITE_FIREBASE_APPCHECK_SITE_KEY is configured)
+const appCheckSiteKey = (import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY || '').trim();
+if (typeof window !== 'undefined' && appCheckSiteKey) {
+  try {
+    initializeAppCheck(app, {
+      provider: new ReCaptchaV3Provider(appCheckSiteKey),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch {
+    // Skip if already initialized in dev mode
+  }
+}
+
+function initDb(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalAutoDetectLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = initDb();
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
+
+// In-memory cache of existing `users/{uid}/books/{bookId}` docs to avoid a redundant getDoc on every page turn
+const existingBookProgressDocs = new Set<string>();
 
 export enum OperationType {
   CREATE = 'create',
@@ -61,9 +90,17 @@ export interface FirestoreErrorInfo {
   operationType: OperationType;
   path: string | null;
   authInfo: {
-    userId?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
+    userId: string | undefined;
+    email: string | null | undefined;
+    emailVerified: boolean | undefined;
+    isAnonymous: boolean | undefined;
+    tenantId: string | null | undefined;
+    providerInfo: Array<{
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }>;
   };
 }
 
@@ -75,18 +112,30 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid ?? null,
-      emailVerified: auth.currentUser?.emailVerified ?? null,
-      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData.map((provider) => ({
+          providerId: provider.providerId,
+          displayName: provider.displayName,
+          email: provider.email,
+          photoUrl: provider.photoURL,
+        })) ?? [],
     },
     operationType,
     path,
   };
   console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error('حدث خطأ أثناء مزامنة بيانات القراءة.');
+  throw new Error(JSON.stringify(errInfo));
 }
 
+let connectionTested = false;
 async function testConnection(): Promise<void> {
+  if (connectionTested) return;
+  connectionTested = true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -104,6 +153,7 @@ export async function signInWithGoogle(): Promise<User> {
 }
 
 export async function signOutReader(): Promise<void> {
+  existingBookProgressDocs.clear();
   await firebaseSignOut(auth);
 }
 
@@ -114,7 +164,7 @@ function clampPage(page: number): number {
 }
 
 function sanitizeText(value: string, maxLen: number): string {
-  return value.trim().slice(0, maxLen);
+  return sanitizePlainText(value, maxLen);
 }
 
 export function getBookmarkDocId(pageNumber: number): string {
@@ -197,14 +247,33 @@ export async function ensureAndLoadReaderProfile(
 
 export async function saveCloudProgress(user: User, page: number): Promise<void> {
   assertValidUid(user.uid);
+  const safePage = clampPage(page);
   const path = `users/${user.uid}`;
   const docRef = doc(db, 'users', user.uid);
   try {
     await updateDoc(docRef, {
-      currentPage: clampPage(page),
+      currentPage: safePage,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'not-found') {
+      try {
+        await setDoc(docRef, {
+          ownerId: user.uid,
+          displayName: sanitizeText(user.displayName || 'قارئ', FIELD_LIMITS.displayName) || 'قارئ',
+          currentPage: safePage,
+          viewMode: 'auto',
+          theme: 'light',
+          soundEnabled: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (createError) {
+        handleFirestoreError(createError, OperationType.CREATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -224,6 +293,24 @@ export async function saveCloudPreferences(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'not-found') {
+      try {
+        await setDoc(docRef, {
+          ownerId: user.uid,
+          displayName: sanitizeText(user.displayName || 'قارئ', FIELD_LIMITS.displayName) || 'قارئ',
+          currentPage: 1,
+          viewMode: prefs.viewMode,
+          theme: prefs.theme,
+          soundEnabled: prefs.soundEnabled,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (createError) {
+        handleFirestoreError(createError, OperationType.CREATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -310,3 +397,185 @@ export async function deleteCloudBookmark(user: User, pageNumber: number): Promi
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function saveCloudBookProgress(
+  user: User,
+  bookId: string,
+  pageNumber: number,
+  completed: boolean
+): Promise<void> {
+  assertValidUid(user.uid);
+  const safeBookId = sanitizeBookId(bookId);
+  if (!safeBookId) return;
+  const safePage = Math.max(1, Math.min(2000, Math.round(pageNumber)));
+  const cacheKey = `${user.uid}:${safeBookId}`;
+  const path = `users/${user.uid}/books/${safeBookId}`;
+  const docRef = doc(db, 'users', user.uid, 'books', safeBookId);
+  try {
+    if (existingBookProgressDocs.has(cacheKey)) {
+      await updateDoc(docRef, {
+        currentPage: safePage,
+        completed: Boolean(completed),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const existing = await getDoc(docRef);
+    if (existing.exists()) {
+      await updateDoc(docRef, {
+        currentPage: safePage,
+        completed: Boolean(completed),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        ownerId: user.uid,
+        bookId: safeBookId,
+        currentPage: safePage,
+        completed: Boolean(completed),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    existingBookProgressDocs.add(cacheKey);
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'not-found') {
+      existingBookProgressDocs.delete(cacheKey);
+      try {
+        await setDoc(docRef, {
+          ownerId: user.uid,
+          bookId: safeBookId,
+          currentPage: safePage,
+          completed: Boolean(completed),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        existingBookProgressDocs.add(cacheKey);
+        return;
+      } catch (createError) {
+        handleFirestoreError(createError, OperationType.CREATE, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function loadCloudWishlist(user: User): Promise<string[]> {
+  assertValidUid(user.uid);
+  const path = `users/${user.uid}/wishlist`;
+  try {
+    const q = query(
+      collection(db, 'users', user.uid, 'wishlist'),
+      where('ownerId', '==', user.uid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    const ids: string[] = [];
+    snap.forEach((docSnap) => {
+      const safe = sanitizeBookId(docSnap.id);
+      if (safe) ids.push(safe);
+    });
+    return ids;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function toggleCloudWishlist(
+  user: User,
+  bookId: string,
+  save: boolean
+): Promise<void> {
+  assertValidUid(user.uid);
+  const safeBookId = sanitizeBookId(bookId);
+  if (!safeBookId) return;
+  const path = `users/${user.uid}/wishlist/${safeBookId}`;
+  const docRef = doc(db, 'users', user.uid, 'wishlist', safeBookId);
+  try {
+    if (save) {
+      await setDoc(docRef, {
+        ownerId: user.uid,
+        bookId: safeBookId,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(docRef);
+    }
+  } catch (error) {
+    handleFirestoreError(error, save ? OperationType.CREATE : OperationType.DELETE, path);
+  }
+}
+
+export async function subscribeToReleaseAlert(bookId: string, email: string): Promise<void> {
+  const safeBookId = sanitizeBookId(bookId);
+  const cleanEmail = email.trim().toLowerCase().slice(0, 160);
+  if (!safeBookId || !isValidEmailAddress(cleanEmail)) {
+    throw new Error('يرجى إدخال بريد إلكتروني صحيح.');
+  }
+  const subId = `sub-${safeBookId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const path = `releaseSubscriptions/${subId}`;
+  try {
+    await setDoc(doc(db, 'releaseSubscriptions', subId), {
+      bookId: safeBookId,
+      email: cleanEmail,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+/**
+ * Deletes all user-owned Firestore documents (bookmarks, books/notes, wishlist, profile).
+ */
+export async function deleteAllReaderCloudData(user: User): Promise<void> {
+  assertValidUid(user.uid);
+  const path = `users/${user.uid}`;
+  try {
+    const bookmarkSnap = await getDocs(
+      query(
+        collection(db, 'users', user.uid, 'bookmarks'),
+        where('ownerId', '==', user.uid),
+        limit(200)
+      )
+    );
+    await Promise.all(bookmarkSnap.docs.map((d) => deleteDoc(d.ref)));
+
+    const wishlistSnap = await getDocs(
+      query(
+        collection(db, 'users', user.uid, 'wishlist'),
+        where('ownerId', '==', user.uid),
+        limit(100)
+      )
+    );
+    await Promise.all(wishlistSnap.docs.map((d) => deleteDoc(d.ref)));
+
+    const booksSnap = await getDocs(
+      query(
+        collection(db, 'users', user.uid, 'books'),
+        where('ownerId', '==', user.uid),
+        limit(100)
+      )
+    );
+    for (const bookDoc of booksSnap.docs) {
+      const notesSnap = await getDocs(
+        query(
+          collection(db, 'users', user.uid, 'books', bookDoc.id, 'notes'),
+          where('ownerId', '==', user.uid),
+          where('bookId', '==', bookDoc.id),
+          limit(200)
+        )
+      );
+      await Promise.all(notesSnap.docs.map((n) => deleteDoc(n.ref)));
+      await deleteDoc(bookDoc.ref);
+    }
+
+    await deleteDoc(doc(db, 'users', user.uid));
+    existingBookProgressDocs.clear();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

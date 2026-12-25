@@ -21,6 +21,7 @@ export interface ReaderPreferences {
   viewMode: ViewMode;
   theme: ThemeMode;
   soundEnabled: boolean;
+  watermarkEnabled?: boolean;
 }
 
 export interface SpreadState {

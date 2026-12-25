@@ -1,12 +1,18 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { TOTAL_PAGES, getPageImageUrl } from '../data/bookData';
+import { DEFAULT_BOOK_ID } from '../data/library';
 
-const CACHE_NAME = 'book-pages-cache';
 const BATCH_SIZE = 6;
+const ESTIMATED_SIZE_MB = 9;
+
+export function getCacheNameForBook(bookId: string): string {
+  return bookId === DEFAULT_BOOK_ID ? 'book-pages-cache' : `book-pages-cache-${bookId}`;
+}
 
 export type OfflinePackStatus = 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
 
-export function useOfflinePack() {
+export function useOfflinePack(bookId: string = DEFAULT_BOOK_ID) {
+  const cacheName = getCacheNameForBook(bookId);
   const [status, setStatus] = useState<OfflinePackStatus>('idle');
   const [downloaded, setDownloaded] = useState(0);
   const [supported, setSupported] = useState(true);
@@ -18,7 +24,7 @@ export function useOfflinePack() {
       return 0;
     }
     try {
-      const cache = await caches.open(CACHE_NAME);
+      const cache = await caches.open(cacheName);
       let count = 0;
       for (let p = 1; p <= TOTAL_PAGES; p++) {
         const hit = await cache.match(getPageImageUrl(p));
@@ -30,7 +36,7 @@ export function useOfflinePack() {
     } catch {
       return 0;
     }
-  }, []);
+  }, [cacheName]);
 
   useEffect(() => {
     void checkCachedCount();
@@ -53,7 +59,7 @@ export function useOfflinePack() {
     setStatus('downloading');
 
     try {
-      const cache = await caches.open(CACHE_NAME);
+      const cache = await caches.open(cacheName);
       const missing: string[] = [];
       let cachedSoFar = 0;
 
@@ -100,12 +106,24 @@ export function useOfflinePack() {
       }
       setStatus('error');
     }
-  }, [status]);
+  }, [status, cacheName]);
 
   const cancelDownload = useCallback(() => {
     abortRef.current?.abort();
     setStatus('idle');
   }, []);
+
+  const removeOfflinePack = useCallback(async () => {
+    abortRef.current?.abort();
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    try {
+      await caches.delete(cacheName);
+      setDownloaded(0);
+      setStatus('idle');
+    } catch {
+      // ignore cache errors
+    }
+  }, [cacheName]);
 
   const progressPercent = Math.min(100, Math.round((downloaded / TOTAL_PAGES) * 100));
 
@@ -114,8 +132,10 @@ export function useOfflinePack() {
     status,
     downloaded,
     total: TOTAL_PAGES,
+    estimatedSizeMb: ESTIMATED_SIZE_MB,
     progressPercent,
     startDownload,
     cancelDownload,
+    removeOfflinePack,
   };
 }
