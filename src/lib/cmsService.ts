@@ -10,10 +10,10 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
-  type Timestamp,
 } from 'firebase/firestore';
 import {
   deleteObject,
@@ -23,9 +23,15 @@ import {
   type UploadTask,
 } from 'firebase/storage';
 import type {
+  AdminInviteRecord,
+  AdminInviteStatus,
+  AdminMemberStatus,
   AdminRole,
   AdminRoleRecord,
+  AnalyticsEventRecord,
+  AnalyticsEventType,
   AuditLogRecord,
+  AuditLogResult,
   BookThemeKey,
   CmsAuthorRecord,
   CmsBookPageRecord,
@@ -34,19 +40,47 @@ import type {
   CmsCategoryRecord,
   CmsChapterRecord,
   LibraryBookEntry,
+  OwnershipConfigRecord,
+  OwnershipTransferRecord,
+  OwnershipTransferStatus,
+  ReleaseAlertRecord,
+  ReleaseAlertStatus,
   ReleaseSubscriptionRecord,
 } from '../types';
 import { convertCmsBookToLibraryEntry } from '../data/library';
+import { getDaysAgoDateKeyUTC, scrubSensitiveText } from './adminAnalytics';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { db, handleFirestoreError, OperationType, storage } from './firebase';
 import { isValidEmailAddress, sanitizeBookId, sanitizePlainText } from './sanitize';
+import {
+  canEditContent,
+  canManageAdminActions,
+  canManageRoles,
+  canManageTargetRole,
+  canPublishContent,
+  canManageUsersSection,
+  computeInviteIdForEmail,
+  getAssignableRoles,
+  isAuthRecent,
+  isSoleOwnerRole,
+  MEMBER_STATUS_LABELS_AR,
+  resolveEffectiveRole,
+  ROLE_LABELS_AR,
+} from './roleLogic';
 
-export const BOOTSTRAPPED_SUPER_ADMIN_EMAIL = 'goblin00078@gmail.com';
-
-export const ROLE_LABELS_AR: Record<AdminRole, string> = {
-  super_admin: 'المالك / مدير أعلى',
-  admin: 'مدير',
-  editor: 'محرر',
-  viewer: 'عارض فقط',
+export {
+  canEditContent,
+  canManageAdminActions,
+  canManageRoles,
+  canManageTargetRole,
+  canManageUsersSection,
+  canPublishContent,
+  computeInviteIdForEmail,
+  getAssignableRoles,
+  isAuthRecent,
+  isSoleOwnerRole,
+  MEMBER_STATUS_LABELS_AR,
+  ROLE_LABELS_AR,
 };
 
 export const STATUS_LABELS_AR: Record<CmsBookStatus, string> = {
@@ -60,6 +94,34 @@ export interface AdminActor {
   uid: string;
   email: string;
   role: AdminRole;
+  canPublish?: boolean;
+  isSoleOwner?: boolean;
+}
+
+export type AdminAccessDiagnostic =
+  | 'none'
+  | 'network_error'
+  | 'role_without_ownership'
+  | 'permission_denied'
+  | 'quota_exceeded'
+  | 'other_error';
+
+export interface AdminAccessDiagnosticDetails {
+  databaseId: string;
+  ownershipStatus: string;
+  roleStatus: string;
+}
+
+export interface ResolvedAdminAccess {
+  role: AdminRole | null;
+  status: 'active' | 'suspended' | 'none' | 'unverified';
+  canPublish: boolean;
+  isSoleOwner: boolean;
+  ownership: OwnershipConfigRecord | null;
+  pendingInvite: AdminInviteRecord | null;
+  pendingTransfer: OwnershipTransferRecord | null;
+  diagnosticCode?: AdminAccessDiagnostic;
+  diagnosticDetails?: AdminAccessDiagnosticDetails;
 }
 
 function toMillis(val: unknown): number {
@@ -95,37 +157,250 @@ function sanitizeStoragePath(path: string): string {
   return (path || '').trim().slice(0, 400);
 }
 
-export function canEditContent(role: AdminRole | null): boolean {
-  return role === 'super_admin' || role === 'admin' || role === 'editor';
+function mapDocToOwnership(data: Record<string, unknown>): OwnershipConfigRecord {
+  return {
+    ownerUid: String(data.ownerUid || ''),
+    ownerEmail: String(data.ownerEmail || ''),
+    transferVersion: typeof data.transferVersion === 'number' ? Math.floor(data.transferVersion) : 1,
+    initializedBy: String(data.initializedBy || ''),
+    initializedAtMs: toMillis(data.initializedAt),
+    updatedAtMs: toMillis(data.updatedAt),
+  };
 }
 
-export function canManageAdminActions(role: AdminRole | null): boolean {
-  return role === 'super_admin' || role === 'admin';
+function mapDocToTransfer(data: Record<string, unknown>): OwnershipTransferRecord {
+  const rawStatus = data.status;
+  const status: OwnershipTransferStatus =
+    rawStatus === 'accepted_by_recipient' ||
+    rawStatus === 'completed' ||
+    rawStatus === 'cancelled'
+      ? rawStatus
+      : 'pending_recipient';
+  return {
+    fromUid: String(data.fromUid || ''),
+    fromEmail: String(data.fromEmail || ''),
+    toEmail: String(data.toEmail || ''),
+    toUid: String(data.toUid || ''),
+    status,
+    recipientAcceptedAtMs:
+      typeof data.recipientAcceptedAtMs === 'number' ? Math.floor(data.recipientAcceptedAtMs) : 0,
+    completedAtMs: typeof data.completedAtMs === 'number' ? Math.floor(data.completedAtMs) : 0,
+    createdAtMs: toMillis(data.createdAt),
+    updatedAtMs: toMillis(data.updatedAt),
+    expiresAtMs: toMillis(data.expiresAt),
+  };
 }
 
-export function canManageRoles(role: AdminRole | null): boolean {
-  return role === 'super_admin';
+function mapDocToInvite(id: string, data: Record<string, unknown>): AdminInviteRecord {
+  const rawRole = data.role;
+  const role: Exclude<AdminRole, 'super_admin'> =
+    rawRole === 'admin' || rawRole === 'editor' ? rawRole : 'viewer';
+  const rawStatus = data.status;
+  const status: AdminInviteStatus =
+    rawStatus === 'accepted' || rawStatus === 'revoked' ? rawStatus : 'pending';
+  return {
+    id,
+    email: String(data.email || ''),
+    displayName: String(data.displayName || ''),
+    role,
+    canPublish: Boolean(data.canPublish),
+    status,
+    invitedByUid: String(data.invitedByUid || ''),
+    invitedByEmail: String(data.invitedByEmail || ''),
+    acceptedByUid: String(data.acceptedByUid || ''),
+    createdAtMs: toMillis(data.createdAt),
+    updatedAtMs: toMillis(data.updatedAt),
+    expiresAtMs: toMillis(data.expiresAt),
+  };
 }
 
-/**
- * Resolves the verified caller's RBAC role without ever trusting client-stored values.
- */
-export async function fetchMyAdminRole(user: User | null): Promise<AdminRole | null> {
-  if (!user || !user.emailVerified) return null;
-  if (user.email && user.email.toLowerCase() === BOOTSTRAPPED_SUPER_ADMIN_EMAIL) {
-    return 'super_admin';
-  }
+export async function isUserAuthRecent(user: User, maxAgeSeconds: number = 600): Promise<boolean> {
   try {
-    const snap = await getDoc(doc(db, 'adminRoles', user.uid));
+    const tokenResult = await user.getIdTokenResult();
+    const rawAuthTime = tokenResult.claims.auth_time;
+    const authTimeSec = typeof rawAuthTime === 'number' ? rawAuthTime : Number(rawAuthTime);
+    return isAuthRecent(authTimeSec, maxAgeSeconds);
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchOwnershipConfig(): Promise<OwnershipConfigRecord | null> {
+  try {
+    const snap = await getDoc(doc(db, 'systemConfig', 'ownership'));
     if (!snap.exists()) return null;
-    const role = snap.data().role;
-    if (role === 'super_admin' || role === 'admin' || role === 'editor' || role === 'viewer') {
-      return role;
+    return mapDocToOwnership(snap.data() as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchActiveOwnershipTransfer(): Promise<OwnershipTransferRecord | null> {
+  try {
+    const snap = await getDoc(doc(db, 'ownershipTransfers', 'active'));
+    if (!snap.exists()) return null;
+    return mapDocToTransfer(snap.data() as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPendingInviteForUser(user: User): Promise<AdminInviteRecord | null> {
+  if (!user.emailVerified || !user.email) return null;
+  try {
+    const inviteId = await computeInviteIdForEmail(user.email);
+    const snap = await getDoc(doc(db, 'adminInvites', inviteId));
+    if (!snap.exists()) return null;
+    const rec = mapDocToInvite(snap.id, snap.data() as Record<string, unknown>);
+    if (
+      rec.status === 'pending' &&
+      rec.email.toLowerCase() === user.email.toLowerCase() &&
+      rec.expiresAtMs > Date.now()
+    ) {
+      return rec;
     }
     return null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Resolves the verified caller's RBAC access strictly from Firestore ownership/roles.
+ * Zero hardcoded emails, zero localStorage/sessionStorage trust, zero first-user auto-claim.
+ */
+export async function fetchMyAdminAccess(user: User | null): Promise<ResolvedAdminAccess> {
+  if (!user) {
+    return {
+      role: null,
+      status: 'none',
+      canPublish: false,
+      isSoleOwner: false,
+      ownership: null,
+      pendingInvite: null,
+      pendingTransfer: null,
+    };
+  }
+  if (!user.emailVerified) {
+    return {
+      role: null,
+      status: 'unverified',
+      canPublish: false,
+      isSoleOwner: false,
+      ownership: null,
+      pendingInvite: null,
+      pendingTransfer: null,
+    };
+  }
+
+  let ownership: OwnershipConfigRecord | null = null;
+  let ownershipNetworkError = false;
+  let ownershipErrorCode = '';
+  let ownershipStatus = 'missing';
+  try {
+    const ownershipSnap = await getDoc(doc(db, 'systemConfig', 'ownership'));
+    if (ownershipSnap.exists()) {
+      ownership = mapDocToOwnership(ownershipSnap.data() as Record<string, unknown>);
+      ownershipStatus = ownership.ownerUid === user.uid ? 'matched' : 'mismatch';
+    }
+  } catch (err) {
+    ownership = null;
+    const code = String((err as { code?: unknown } | null)?.code || 'unknown');
+    ownershipErrorCode = code;
+    ownershipStatus = code;
+    if (code === 'unavailable' || code === 'deadline-exceeded') {
+      ownershipNetworkError = true;
+    }
+    console.warn('Admin access check failed on systemConfig/ownership:', code);
+  }
+
+  let roleDoc: Record<string, unknown> | null = null;
+  let roleNetworkError = false;
+  let roleErrorCode = '';
+  let roleStatus = 'missing';
+  try {
+    const roleSnap = await getDoc(doc(db, 'adminRoles', user.uid));
+    if (roleSnap.exists()) {
+      roleDoc = roleSnap.data() as Record<string, unknown>;
+      roleStatus = 'present';
+    }
+  } catch (err) {
+    roleDoc = null;
+    const code = String((err as { code?: unknown } | null)?.code || 'unknown');
+    roleErrorCode = code;
+    roleStatus = code;
+    if (code === 'unavailable' || code === 'deadline-exceeded') {
+      roleNetworkError = true;
+    }
+    console.warn('Admin access check failed on adminRoles/{uid}:', code);
+  }
+
+  const resolved = resolveEffectiveRole({
+    emailVerified: user.emailVerified,
+    uid: user.uid,
+    ownershipOwnerUid: ownership?.ownerUid ?? null,
+    roleDoc,
+  });
+
+  let diagnosticCode: AdminAccessDiagnostic = 'none';
+  if (!resolved.role && resolved.status === 'none') {
+    if (roleDoc && roleDoc.role === 'super_admin' && !ownership?.ownerUid) {
+      diagnosticCode = 'role_without_ownership';
+    } else if (ownershipNetworkError || roleNetworkError) {
+      diagnosticCode = 'network_error';
+    } else if (
+      ownershipErrorCode === 'resource-exhausted' ||
+      roleErrorCode === 'resource-exhausted'
+    ) {
+      diagnosticCode = 'quota_exceeded';
+    } else if (
+      ownershipErrorCode === 'permission-denied' ||
+      roleErrorCode === 'permission-denied'
+    ) {
+      diagnosticCode = 'permission_denied';
+    } else if (ownershipErrorCode || roleErrorCode) {
+      diagnosticCode = 'other_error';
+    }
+  }
+
+  let pendingTransfer: OwnershipTransferRecord | null = null;
+  const userEmailLower = (user.email || '').trim().toLowerCase();
+  if (resolved.isSoleOwner) {
+    pendingTransfer = await fetchActiveOwnershipTransfer();
+  } else if (!ownershipNetworkError) {
+    const transfer = await fetchActiveOwnershipTransfer();
+    if (
+      transfer &&
+      transfer.toEmail.toLowerCase() === userEmailLower &&
+      (transfer.status === 'pending_recipient' || transfer.status === 'accepted_by_recipient') &&
+      transfer.expiresAtMs > Date.now()
+    ) {
+      pendingTransfer = transfer;
+    }
+  }
+
+  let pendingInvite: AdminInviteRecord | null = null;
+  if (!resolved.role && resolved.status === 'none' && !roleNetworkError) {
+    pendingInvite = await fetchPendingInviteForUser(user);
+  }
+
+  return {
+    ...resolved,
+    ownership,
+    pendingInvite,
+    pendingTransfer,
+    diagnosticCode,
+    diagnosticDetails: {
+      databaseId: firebaseConfig.firestoreDatabaseId,
+      ownershipStatus,
+      roleStatus,
+    },
+  };
+}
+
+export async function fetchMyAdminRole(user: User | null): Promise<AdminRole | null> {
+  const access = await fetchMyAdminAccess(user);
+  return access.role;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -138,28 +413,43 @@ export async function writeAuditLog(
   targetType: string,
   targetId: string,
   targetTitle: string,
-  details: string = ''
+  details: string = '',
+  meta?: {
+    result?: AuditLogResult;
+    previousValue?: string;
+    nextValue?: string;
+  }
 ): Promise<void> {
   if (!canEditContent(actor.role)) return;
   const logId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const payload: Record<string, unknown> = {
+    actorUid: actor.uid,
+    actorEmail: sanitizePlainText(actor.email.toLowerCase(), 160),
+    actorRole: actor.role,
+    action: sanitizePlainText(action, 80) || 'action',
+    targetType: sanitizePlainText(targetType, 40) || 'item',
+    targetId: sanitizePlainText(targetId, 128),
+    targetTitle: scrubSensitiveText(sanitizePlainText(targetTitle, 180), 180),
+    details: scrubSensitiveText(details, 500),
+    createdAt: serverTimestamp(),
+  };
+  if (meta?.result === 'success' || meta?.result === 'failed') {
+    payload.result = meta.result;
+  }
+  if (typeof meta?.previousValue === 'string' && meta.previousValue.trim()) {
+    payload.previousValue = scrubSensitiveText(meta.previousValue, 500);
+  }
+  if (typeof meta?.nextValue === 'string' && meta.nextValue.trim()) {
+    payload.nextValue = scrubSensitiveText(meta.nextValue, 500);
+  }
   try {
-    await setDoc(doc(db, 'auditLogs', logId), {
-      actorUid: actor.uid,
-      actorEmail: sanitizePlainText(actor.email, 160),
-      actorRole: actor.role,
-      action: sanitizePlainText(action, 80) || 'action',
-      targetType: sanitizePlainText(targetType, 40) || 'item',
-      targetId: sanitizePlainText(targetId, 128),
-      targetTitle: sanitizePlainText(targetTitle, 180),
-      details: sanitizePlainText(details, 500),
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'auditLogs', logId), payload);
   } catch {
     // Do not break primary action if audit write fails
   }
 }
 
-export async function listAuditLogs(maxCount: number = 100): Promise<AuditLogRecord[]> {
+export async function listAuditLogs(maxCount: number = 150): Promise<AuditLogRecord[]> {
   const path = 'auditLogs';
   try {
     const q = query(
@@ -170,6 +460,9 @@ export async function listAuditLogs(maxCount: number = 100): Promise<AuditLogRec
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
       const data = d.data();
+      const rawResult = data.result;
+      const result: AuditLogResult | undefined =
+        rawResult === 'success' || rawResult === 'failed' ? rawResult : undefined;
       return {
         id: d.id,
         actorUid: String(data.actorUid || ''),
@@ -180,6 +473,13 @@ export async function listAuditLogs(maxCount: number = 100): Promise<AuditLogRec
         targetId: String(data.targetId || ''),
         targetTitle: String(data.targetTitle || ''),
         details: String(data.details || ''),
+        ...(result ? { result } : {}),
+        ...(typeof data.previousValue === 'string' && data.previousValue
+          ? { previousValue: data.previousValue }
+          : {}),
+        ...(typeof data.nextValue === 'string' && data.nextValue
+          ? { nextValue: data.nextValue }
+          : {}),
         createdAtMs: toMillis(data.createdAt),
       };
     });
@@ -199,11 +499,21 @@ export async function listAdminRoles(): Promise<AdminRoleRecord[]> {
     return snap.docs
       .map((d) => {
         const data = d.data();
+        const rawRole = data.role;
+        const role: AdminRole =
+          rawRole === 'super_admin' || rawRole === 'admin' || rawRole === 'editor'
+            ? rawRole
+            : 'viewer';
+        const status: AdminMemberStatus = data.status === 'suspended' ? 'suspended' : 'active';
         return {
           uid: String(data.uid || d.id),
           email: String(data.email || ''),
           displayName: String(data.displayName || ''),
-          role: (data.role as AdminRole) || 'viewer',
+          role,
+          status,
+          canPublish: role === 'super_admin' || role === 'admin' ? true : Boolean(data.canPublish),
+          acceptedFromInviteId:
+            typeof data.acceptedFromInviteId === 'string' ? data.acceptedFromInviteId : '',
           assignedBy: String(data.assignedBy || ''),
           createdAtMs: toMillis(data.createdAt),
           updatedAtMs: toMillis(data.updatedAt),
@@ -215,10 +525,197 @@ export async function listAdminRoles(): Promise<AdminRoleRecord[]> {
   }
 }
 
+export async function listAdminInvites(): Promise<AdminInviteRecord[]> {
+  const path = 'adminInvites';
+  try {
+    const snap = await getDocs(query(collection(db, 'adminInvites'), limit(100)));
+    return snap.docs
+      .map((d) => mapDocToInvite(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createAdminInvite(
+  actor: AdminActor,
+  payload: {
+    email: string;
+    displayName: string;
+    role: Exclude<AdminRole, 'super_admin'>;
+    canPublish: boolean;
+    expiresInDays?: number;
+  }
+): Promise<AdminInviteRecord> {
+  const cleanEmail = payload.email.trim().toLowerCase();
+  if (!isValidEmailAddress(cleanEmail)) {
+    throw new Error('البريد الإلكتروني غير صالح.');
+  }
+  if (!canManageTargetRole(actor.role, payload.role)) {
+    throw new Error('لا تملك صلاحية إضافة مستخدم بهذا الدور.');
+  }
+  const inviteId = await computeInviteIdForEmail(cleanEmail);
+  const path = `adminInvites/${inviteId}`;
+  const docRef = doc(db, 'adminInvites', inviteId);
+  const days = Math.max(1, Math.min(14, Math.floor(payload.expiresInDays ?? 7)));
+  const expiresAtDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  const normalizedCanPublish = payload.role === 'admin' ? true : payload.role === 'editor' ? Boolean(payload.canPublish) : false;
+
+  try {
+    const existing = await getDoc(docRef);
+    const common = {
+      id: inviteId,
+      email: cleanEmail,
+      displayName: sanitizePlainText(payload.displayName, 100),
+      role: payload.role,
+      canPublish: normalizedCanPublish,
+      status: 'pending' as AdminInviteStatus,
+      invitedByUid: actor.uid,
+      invitedByEmail: actor.email.trim().toLowerCase(),
+      acceptedByUid: '',
+      updatedAt: serverTimestamp(),
+      expiresAt: Timestamp.fromDate(expiresAtDate),
+    };
+    if (existing.exists()) {
+      await updateDoc(docRef, {
+        displayName: common.displayName,
+        role: common.role,
+        canPublish: common.canPublish,
+        status: common.status,
+        invitedByUid: common.invitedByUid,
+        invitedByEmail: common.invitedByEmail,
+        acceptedByUid: '',
+        updatedAt: serverTimestamp(),
+        expiresAt: common.expiresAt,
+      });
+    } else {
+      await setDoc(docRef, {
+        ...common,
+        createdAt: serverTimestamp(),
+      });
+    }
+    await writeAuditLog(
+      actor,
+      'invite_created',
+      'invite',
+      inviteId,
+      cleanEmail,
+      `Role: ${payload.role}, canPublish: ${normalizedCanPublish}`
+    );
+    return {
+      ...common,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+      expiresAtMs: expiresAtDate.getTime(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function revokeAdminInvite(
+  actor: AdminActor,
+  invite: AdminInviteRecord
+): Promise<void> {
+  if (!canManageTargetRole(actor.role, invite.role)) {
+    throw new Error('لا تملك صلاحية إلغاء هذه الدعوة.');
+  }
+  const path = `adminInvites/${invite.id}`;
+  try {
+    await updateDoc(doc(db, 'adminInvites', invite.id), {
+      status: 'revoked',
+      acceptedByUid: '',
+      expiresAt: Timestamp.fromDate(new Date(Date.now() + 60 * 60 * 1000)),
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(actor, 'invite_revoked', 'invite', invite.id, invite.email, `Role: ${invite.role}`);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAdminInvite(
+  actor: AdminActor,
+  invite: AdminInviteRecord
+): Promise<void> {
+  if (!canManageTargetRole(actor.role, invite.role)) {
+    throw new Error('لا تملك صلاحية حذف هذه الدعوة.');
+  }
+  const path = `adminInvites/${invite.id}`;
+  try {
+    await deleteDoc(doc(db, 'adminInvites', invite.id));
+    await writeAuditLog(actor, 'invite_deleted', 'invite', invite.id, invite.email);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Atomic invite acceptance: binds the invited role strictly to the caller's real Firebase Auth UID.
+ */
+export async function acceptAdminInvite(user: User, invite: AdminInviteRecord): Promise<void> {
+  if (!user.emailVerified || !user.email) {
+    throw new Error('يجب توثيق بريد Google قبل تفعيل الصلاحية.');
+  }
+  const cleanEmail = user.email.trim().toLowerCase();
+  if (cleanEmail !== invite.email.toLowerCase()) {
+    throw new Error('البريد الإلكتروني الحالي لا يطابق بريد الدعوة.');
+  }
+  const batch = writeBatch(db);
+  const roleRef = doc(db, 'adminRoles', user.uid);
+  const inviteRef = doc(db, 'adminInvites', invite.id);
+  const logRef = doc(db, 'auditLogs', `log-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  batch.set(roleRef, {
+    uid: user.uid,
+    email: cleanEmail,
+    displayName: sanitizePlainText(invite.displayName || user.displayName || cleanEmail, 100),
+    role: invite.role,
+    status: 'active',
+    canPublish: invite.canPublish,
+    acceptedFromInviteId: invite.id,
+    assignedBy: invite.invitedByUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.update(inviteRef, {
+    status: 'accepted',
+    acceptedByUid: user.uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(logRef, {
+    actorUid: user.uid,
+    actorEmail: cleanEmail,
+    actorRole: invite.role,
+    action: 'invite_accepted',
+    targetType: 'role',
+    targetId: user.uid,
+    targetTitle: cleanEmail,
+    details: `Accepted invite ${invite.id} as ${invite.role}`,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `adminInvites/${invite.id}`);
+  }
+}
+
 export async function saveAdminRole(
   actor: AdminActor,
-  payload: { uid: string; email: string; displayName: string; role: AdminRole },
-  isExisting: boolean
+  payload: {
+    uid: string;
+    email: string;
+    displayName: string;
+    role: Exclude<AdminRole, 'super_admin'>;
+    status?: AdminMemberStatus;
+    canPublish?: boolean;
+  },
+  isExisting: boolean,
+  ownerUid?: string
 ): Promise<void> {
   const cleanUid = payload.uid.trim();
   const cleanEmail = payload.email.trim().toLowerCase();
@@ -228,23 +725,38 @@ export async function saveAdminRole(
   if (!isValidEmailAddress(cleanEmail)) {
     throw new Error('البريد الإلكتروني غير صالح.');
   }
+  if (!canManageTargetRole(actor.role, payload.role, actor.uid, cleanUid, ownerUid)) {
+    throw new Error('لا تملك صلاحية تعديل هذا الحساب أو منحه هذا الدور.');
+  }
+  const normalizedStatus: AdminMemberStatus = payload.status === 'suspended' ? 'suspended' : 'active';
+  const normalizedCanPublish =
+    payload.role === 'admin' ? true : payload.role === 'editor' ? Boolean(payload.canPublish) : false;
+
   const path = `adminRoles/${cleanUid}`;
   const docRef = doc(db, 'adminRoles', cleanUid);
   try {
     if (isExisting) {
-      await updateDoc(docRef, {
-        email: cleanEmail,
+      const updatePayload: Record<string, unknown> = {
         displayName: sanitizePlainText(payload.displayName, 100),
         role: payload.role,
+        status: normalizedStatus,
+        canPublish: normalizedCanPublish,
         assignedBy: actor.uid,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (actor.role === 'super_admin') {
+        updatePayload.email = cleanEmail;
+      }
+      await updateDoc(docRef, updatePayload);
     } else {
       await setDoc(docRef, {
         uid: cleanUid,
         email: cleanEmail,
         displayName: sanitizePlainText(payload.displayName, 100),
         role: payload.role,
+        status: 'active',
+        canPublish: normalizedCanPublish,
+        acceptedFromInviteId: '',
         assignedBy: actor.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -256,20 +768,282 @@ export async function saveAdminRole(
       'role',
       cleanUid,
       cleanEmail,
-      `Role: ${payload.role}`
+      `Role: ${payload.role}, status: ${normalizedStatus}, canPublish: ${normalizedCanPublish}`
     );
   } catch (error) {
     handleFirestoreError(error, isExisting ? OperationType.UPDATE : OperationType.CREATE, path);
   }
 }
 
-export async function deleteAdminRole(actor: AdminActor, uid: string, email: string): Promise<void> {
+export async function updateAdminMemberStatus(
+  actor: AdminActor,
+  member: AdminRoleRecord,
+  newStatus: AdminMemberStatus,
+  ownerUid?: string
+): Promise<void> {
+  if (!canManageTargetRole(actor.role, member.role, actor.uid, member.uid, ownerUid)) {
+    throw new Error('لا تملك صلاحية تغيير حالة هذا الحساب.');
+  }
+  const path = `adminRoles/${member.uid}`;
+  try {
+    await updateDoc(doc(db, 'adminRoles', member.uid), {
+      status: newStatus,
+      assignedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actor,
+      newStatus === 'suspended' ? 'role_suspended' : 'role_reactivated',
+      'role',
+      member.uid,
+      member.email,
+      `Changed status to ${newStatus}`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAdminRole(
+  actor: AdminActor,
+  uid: string,
+  email: string,
+  targetRole: AdminRole,
+  ownerUid?: string
+): Promise<void> {
+  if (!canManageTargetRole(actor.role, targetRole, actor.uid, uid, ownerUid)) {
+    throw new Error('لا تملك صلاحية سحب صلاحية هذا الحساب أو حذف المالك الأساسي.');
+  }
   const path = `adminRoles/${uid}`;
   try {
     await deleteDoc(doc(db, 'adminRoles', uid));
-    await writeAuditLog(actor, 'role_revoked', 'role', uid, email, 'Revoked admin access');
+    await writeAuditLog(actor, 'role_revoked', 'role', uid, email, `Revoked ${targetRole} access`);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Replaces an existing admin/editor/viewer by revoking the old UID record and creating a verified pending invite for the replacement email.
+ * Never modifies or deletes any books, pages, chapters, or reader data.
+ */
+export async function replaceAdminMember(
+  actor: AdminActor,
+  oldMember: AdminRoleRecord,
+  replacement: { email: string; displayName: string; role: Exclude<AdminRole, 'super_admin'>; canPublish: boolean },
+  ownerUid?: string
+): Promise<AdminInviteRecord> {
+  if (!canManageTargetRole(actor.role, oldMember.role, actor.uid, oldMember.uid, ownerUid)) {
+    throw new Error('لا تملك صلاحية استبدال هذا الحساب.');
+  }
+  if (!canManageTargetRole(actor.role, replacement.role)) {
+    throw new Error('لا تملك صلاحية تعيين الدور الجديد.');
+  }
+  const cleanEmail = replacement.email.trim().toLowerCase();
+  if (!isValidEmailAddress(cleanEmail)) {
+    throw new Error('البريد الإلكتروني للبديل غير صالح.');
+  }
+  await deleteDoc(doc(db, 'adminRoles', oldMember.uid));
+  const invite = await createAdminInvite(actor, replacement);
+  await writeAuditLog(
+    actor,
+    'admin_replaced',
+    'role',
+    oldMember.uid,
+    `${oldMember.email} -> ${cleanEmail}`,
+    `Revoked ${oldMember.role}, invited ${replacement.role}`
+  );
+  return invite;
+}
+
+/* -------------------------------------------------------------------------- */
+/*                      Two-Party Atomic Ownership Transfer                   */
+/* -------------------------------------------------------------------------- */
+
+export async function initiateOwnershipTransfer(
+  actor: AdminActor,
+  targetEmail: string
+): Promise<OwnershipTransferRecord> {
+  if (actor.role !== 'super_admin' || !actor.isSoleOwner) {
+    throw new Error('فقط المالك الأساسي يمكنه بدء عملية نقل الملكية.');
+  }
+  const cleanTarget = targetEmail.trim().toLowerCase();
+  if (!isValidEmailAddress(cleanTarget)) {
+    throw new Error('البريد الإلكتروني للمالك الجديد غير صالح.');
+  }
+  if (cleanTarget === actor.email.trim().toLowerCase()) {
+    throw new Error('لا يمكن نقل الملكية إلى البريد الإلكتروني الحالي نفسه.');
+  }
+  const expiresAtDate = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const transferRef = doc(db, 'ownershipTransfers', 'active');
+  const payload = {
+    fromUid: actor.uid,
+    fromEmail: actor.email.trim().toLowerCase(),
+    toEmail: cleanTarget,
+    toUid: '',
+    status: 'pending_recipient' as OwnershipTransferStatus,
+    recipientAcceptedAtMs: 0,
+    completedAtMs: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    expiresAt: Timestamp.fromDate(expiresAtDate),
+  };
+
+  try {
+    const existing = await getDoc(transferRef);
+    if (existing.exists()) {
+      await updateDoc(transferRef, payload);
+    } else {
+      await setDoc(transferRef, payload);
+    }
+    await writeAuditLog(
+      actor,
+      'ownership_transfer_initiated',
+      'ownership',
+      'active',
+      cleanTarget,
+      'Awaiting verified Google login and acceptance by recipient'
+    );
+    return {
+      fromUid: payload.fromUid,
+      fromEmail: payload.fromEmail,
+      toEmail: payload.toEmail,
+      toUid: '',
+      status: 'pending_recipient',
+      recipientAcceptedAtMs: 0,
+      completedAtMs: 0,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+      expiresAtMs: expiresAtDate.getTime(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'ownershipTransfers/active');
+  }
+}
+
+export async function acceptOwnershipTransfer(user: User): Promise<void> {
+  if (!user.emailVerified || !user.email) {
+    throw new Error('يجب تسجيل الدخول بحساب Google موثّق.');
+  }
+  const transferRef = doc(db, 'ownershipTransfers', 'active');
+  try {
+    await updateDoc(transferRef, {
+      status: 'accepted_by_recipient',
+      toUid: user.uid,
+      recipientAcceptedAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'ownershipTransfers/active');
+  }
+}
+
+export async function cancelOwnershipTransfer(actor?: AdminActor): Promise<void> {
+  const transferRef = doc(db, 'ownershipTransfers', 'active');
+  try {
+    await updateDoc(transferRef, {
+      status: 'cancelled',
+      updatedAt: serverTimestamp(),
+    });
+    if (actor && actor.role === 'super_admin') {
+      await writeAuditLog(
+        actor,
+        'ownership_transfer_cancelled',
+        'ownership',
+        'active',
+        'ownership',
+        'Transfer request cancelled'
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'ownershipTransfers/active');
+  }
+}
+
+/**
+ * Atomically executes Step 3 of ownership transfer:
+ * 1) Updates /systemConfig/ownership to the verified accepted recipient UID & increments transferVersion
+ * 2) Promotes recipient in /adminRoles/{toUid} to active super_admin
+ * 3) Deletes previous owner's /adminRoles/{fromUid} entry immediately
+ * 4) Marks /ownershipTransfers/active as completed
+ * 5) Appends an immutable auditLogs entry
+ */
+export async function finalizeOwnershipTransfer(
+  actor: AdminActor,
+  ownership: OwnershipConfigRecord,
+  transfer: OwnershipTransferRecord
+): Promise<void> {
+  if (actor.role !== 'super_admin' || !actor.isSoleOwner) {
+    throw new Error('فقط المالك الحالي يمكنه تأكيد نقل الملكية.');
+  }
+  if (transfer.status !== 'accepted_by_recipient' || !transfer.toUid) {
+    throw new Error('لم يتم قبول طلب النقل من المالك الجديد بعد.');
+  }
+
+  const newOwnerRoleRef = doc(db, 'adminRoles', transfer.toUid);
+  const existingNewOwnerRole = await getDoc(newOwnerRoleRef);
+
+  const batch = writeBatch(db);
+  const ownershipRef = doc(db, 'systemConfig', 'ownership');
+  const transferRef = doc(db, 'ownershipTransfers', 'active');
+  const oldOwnerRoleRef = doc(db, 'adminRoles', actor.uid);
+  const logRef = doc(db, 'auditLogs', `log-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  batch.update(ownershipRef, {
+    ownerUid: transfer.toUid,
+    ownerEmail: transfer.toEmail.toLowerCase(),
+    transferVersion: ownership.transferVersion + 1,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (existingNewOwnerRole.exists()) {
+    batch.update(newOwnerRoleRef, {
+      email: transfer.toEmail.toLowerCase(),
+      role: 'super_admin',
+      status: 'active',
+      canPublish: true,
+      assignedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(newOwnerRoleRef, {
+      uid: transfer.toUid,
+      email: transfer.toEmail.toLowerCase(),
+      displayName: sanitizePlainText(transfer.toEmail.split('@')[0] || 'المالك الجديد', 100),
+      role: 'super_admin',
+      status: 'active',
+      canPublish: true,
+      acceptedFromInviteId: '',
+      assignedBy: actor.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.delete(oldOwnerRoleRef);
+
+  batch.update(transferRef, {
+    status: 'completed',
+    completedAtMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(logRef, {
+    actorUid: actor.uid,
+    actorEmail: actor.email.trim().toLowerCase(),
+    actorRole: 'super_admin',
+    action: 'ownership_transferred',
+    targetType: 'ownership',
+    targetId: transfer.toUid,
+    targetTitle: transfer.toEmail,
+    details: `Transferred from ${actor.uid} to ${transfer.toUid} (v${ownership.transferVersion + 1})`,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'systemConfig/ownership');
   }
 }
 
@@ -277,8 +1051,19 @@ export async function deleteAdminRole(actor: AdminActor, uid: string, email: str
 /*                               Storage Helpers                              */
 /* -------------------------------------------------------------------------- */
 
+export type UploadTaskState = 'running' | 'paused' | 'success' | 'canceled' | 'error';
+
+export interface UploadProgressInfo {
+  percent: number;
+  bytesTransferred: number;
+  totalBytes: number;
+  state: UploadTaskState;
+}
+
 export interface ActiveUploadHandle {
   promise: Promise<{ downloadUrl: string; storagePath: string; sizeBytes: number }>;
+  pause: () => boolean;
+  resume: () => boolean;
   cancel: () => void;
 }
 
@@ -286,7 +1071,7 @@ export function uploadFileToStorage(
   storagePath: string,
   fileOrBlob: File | Blob,
   contentType: string,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number, info?: UploadProgressInfo) => void
 ): ActiveUploadHandle {
   const storageRef = ref(storage, storagePath);
   const task: UploadTask = uploadBytesResumable(storageRef, fileOrBlob, {
@@ -299,16 +1084,38 @@ export function uploadFileToStorage(
       task.on(
         'state_changed',
         (snapshot) => {
-          if (snapshot.totalBytes > 0 && onProgress) {
-            onProgress(Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
+          const totalBytes = snapshot.totalBytes || fileOrBlob.size || 0;
+          const bytesTransferred = snapshot.bytesTransferred || 0;
+          const percent = totalBytes > 0 ? Math.min(100, Math.round((bytesTransferred / totalBytes) * 100)) : 0;
+          if (onProgress) {
+            const state: UploadTaskState = snapshot.state === 'paused' ? 'paused' : 'running';
+            onProgress(percent, { percent, bytesTransferred, totalBytes, state });
           }
         },
         (err) => {
+          const code = String((err as { code?: unknown } | null)?.code || '');
+          if (onProgress) {
+            onProgress(0, {
+              percent: 0,
+              bytesTransferred: 0,
+              totalBytes: fileOrBlob.size || 0,
+              state: code === 'storage/canceled' ? 'canceled' : 'error',
+            });
+          }
           reject(err);
         },
         async () => {
           try {
             const downloadUrl = await getDownloadURL(task.snapshot.ref);
+            if (onProgress) {
+              const total = fileOrBlob.size || task.snapshot.totalBytes || 0;
+              onProgress(100, {
+                percent: 100,
+                bytesTransferred: total,
+                totalBytes: total,
+                state: 'success',
+              });
+            }
             resolve({
               downloadUrl,
               storagePath,
@@ -324,6 +1131,20 @@ export function uploadFileToStorage(
 
   return {
     promise,
+    pause: () => {
+      try {
+        return task.pause();
+      } catch {
+        return false;
+      }
+    },
+    resume: () => {
+      try {
+        return task.resume();
+      } catch {
+        return false;
+      }
+    },
     cancel: () => {
       try {
         task.cancel();
@@ -332,6 +1153,46 @@ export function uploadFileToStorage(
       }
     },
   };
+}
+
+/**
+ * Deletes a previously stored PDF only after a new PDF has safely replaced it in Firestore
+ * and only when the caller holds Admin/Super Admin deletion rights.
+ */
+export async function cleanupReplacedPdfPath(
+  actor: AdminActor,
+  oldStoragePath: string,
+  newStoragePath: string
+): Promise<void> {
+  if (!canManageAdminActions(actor.role)) return;
+  const cleanOld = sanitizeStoragePath(oldStoragePath);
+  const cleanNew = sanitizeStoragePath(newStoragePath);
+  if (!cleanOld || cleanOld === cleanNew) return;
+  if (!/^books\/[a-zA-Z0-9_-]{1,64}\/pdf\/[a-zA-Z0-9._-]+\.pdf$/i.test(cleanOld)) return;
+  await safeDeleteStoragePath(cleanOld);
+}
+
+/**
+ * Deletes a previously stored cover or thumbnail only after its replacement is saved in Firestore
+ * and only when the caller holds Admin/Super Admin deletion rights.
+ */
+export async function cleanupReplacedCoverPath(
+  actor: AdminActor,
+  oldStoragePath: string,
+  newStoragePath: string
+): Promise<void> {
+  if (!canManageAdminActions(actor.role)) return;
+  const cleanOld = sanitizeStoragePath(oldStoragePath);
+  const cleanNew = sanitizeStoragePath(newStoragePath);
+  if (!cleanOld || cleanOld === cleanNew) return;
+  if (
+    !/^books\/[a-zA-Z0-9_-]{1,64}\/(cover|thumbs)\/[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(
+      cleanOld
+    )
+  ) {
+    return;
+  }
+  await safeDeleteStoragePath(cleanOld);
 }
 
 export async function safeDeleteStoragePath(storagePath: string): Promise<void> {
@@ -573,6 +1434,10 @@ export async function saveCatalogBook(
   const docRef = doc(db, 'books', safeId);
   try {
     if (isNew) {
+      const existingNew = await getDoc(docRef);
+      if (existingNew.exists()) {
+        throw new Error('يوجد كتاب مسجل بالفعل بهذا المعرّف. اختر معرّفاً مختلفاً أو قم بتحرير الكتاب الموجود.');
+      }
       await setDoc(docRef, {
         ...payload,
         createdAt: serverTimestamp(),
@@ -627,7 +1492,8 @@ export async function updateCatalogBookStatus(
       'book',
       book.id,
       book.title,
-      `Changed status from ${book.status} to ${newStatus}`
+      `Changed status from ${book.status} to ${newStatus}`,
+      { result: 'success', previousValue: book.status, nextValue: newStatus }
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -636,27 +1502,46 @@ export async function updateCatalogBookStatus(
 
 export async function deleteCatalogBookAndFiles(
   actor: AdminActor,
-  book: CmsBookRecord
-): Promise<{ deletedPages: number; deletedChapters: number }> {
+  book: CmsBookRecord,
+  allBooks?: CmsBookRecord[]
+): Promise<{ deletedPages: number; deletedChapters: number; skippedSharedPaths: number }> {
   const path = `books/${book.id}`;
   try {
-    const [pages, chapters] = await Promise.all([
+    const [pages, chapters, catalog] = await Promise.all([
       listBookPages(book.id),
       listBookChapters(book.id),
+      allBooks ? Promise.resolve(allBooks) : listAllCatalogBooks().catch(() => [] as CmsBookRecord[]),
     ]);
 
-    // Clean Storage assets best-effort (skip empty / local paths)
-    const storagePaths: string[] = [];
-    if (book.coverStoragePath) storagePaths.push(book.coverStoragePath);
-    if (book.coverThumbStoragePath) storagePaths.push(book.coverThumbStoragePath);
-    if (book.pdfStoragePath) storagePaths.push(book.pdfStoragePath);
-    for (const p of pages) {
-      if (p.storagePath) storagePaths.push(p.storagePath);
-      if (p.thumbStoragePath) storagePaths.push(p.thumbStoragePath);
+    // Never delete a Storage object still referenced by another book in the catalog
+    const sharedPaths = new Set<string>();
+    for (const other of catalog) {
+      if (other.id === book.id) continue;
+      if (other.coverStoragePath) sharedPaths.add(other.coverStoragePath);
+      if (other.coverThumbStoragePath) sharedPaths.add(other.coverThumbStoragePath);
+      if (other.pdfStoragePath) sharedPaths.add(other.pdfStoragePath);
     }
-    await Promise.all(storagePaths.map((sp) => safeDeleteStoragePath(sp)));
 
-    // Delete Firestore subcollections in chunks
+    const candidatePaths = new Set<string>();
+    if (book.coverStoragePath) candidatePaths.add(book.coverStoragePath);
+    if (book.coverThumbStoragePath) candidatePaths.add(book.coverThumbStoragePath);
+    if (book.pdfStoragePath) candidatePaths.add(book.pdfStoragePath);
+    for (const p of pages) {
+      if (p.storagePath) candidatePaths.add(p.storagePath);
+      if (p.thumbStoragePath) candidatePaths.add(p.thumbStoragePath);
+    }
+
+    const safeToDelete: string[] = [];
+    let skippedSharedPaths = 0;
+    for (const sp of candidatePaths) {
+      if (sharedPaths.has(sp)) {
+        skippedSharedPaths += 1;
+      } else {
+        safeToDelete.push(sp);
+      }
+    }
+
+    // Delete Firestore subcollections and book document first so a failed DB write never orphans/wipes Storage assets
     for (const p of pages) {
       await deleteDoc(doc(db, 'books', book.id, 'pages', p.id));
     }
@@ -665,15 +1550,22 @@ export async function deleteCatalogBookAndFiles(
     }
 
     await deleteDoc(doc(db, 'books', book.id));
+
+    await Promise.all(safeToDelete.map((sp) => safeDeleteStoragePath(sp)));
     await writeAuditLog(
       actor,
       'book_deleted',
       'book',
       book.id,
       book.title,
-      `Deleted ${pages.length} pages, ${chapters.length} chapters, and ${storagePaths.length} storage files`
+      `Deleted ${pages.length} pages, ${chapters.length} chapters, ${safeToDelete.length} files (skipped ${skippedSharedPaths} shared)`,
+      { result: 'success', previousValue: book.status, nextValue: 'deleted' }
     );
-    return { deletedPages: pages.length, deletedChapters: chapters.length };
+    return {
+      deletedPages: pages.length,
+      deletedChapters: chapters.length,
+      skippedSharedPaths,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -796,9 +1688,9 @@ export async function deleteBookPage(
   const safeBookId = sanitizeBookId(bookId);
   const path = `books/${safeBookId}/pages/${page.id}`;
   try {
+    await deleteDoc(doc(db, 'books', safeBookId, 'pages', page.id));
     if (page.storagePath) await safeDeleteStoragePath(page.storagePath);
     if (page.thumbStoragePath) await safeDeleteStoragePath(page.thumbStoragePath);
-    await deleteDoc(doc(db, 'books', safeBookId, 'pages', page.id));
     await writeAuditLog(
       actor,
       'page_deleted',
@@ -958,11 +1850,51 @@ export async function listCategories(): Promise<CmsCategoryRecord[]> {
   }
 }
 
+export async function reassignBooksCategory(
+  actor: AdminActor,
+  fromName: string,
+  toName: string,
+  booksToUpdate?: CmsBookRecord[]
+): Promise<number> {
+  const cleanFrom = sanitizePlainText(fromName, 120);
+  const cleanTo = sanitizePlainText(toName, 120);
+  if (!cleanFrom || !cleanTo || cleanFrom === cleanTo) return 0;
+  try {
+    const all = booksToUpdate ?? (await listAllCatalogBooks());
+    const matched = all.filter((b) => b.category.trim() === cleanFrom);
+    if (matched.length === 0) return 0;
+    const chunkSize = 400;
+    for (let i = 0; i < matched.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      for (const b of matched.slice(i, i + chunkSize)) {
+        batch.update(doc(db, 'books', b.id), {
+          category: cleanTo,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+    await writeAuditLog(
+      actor,
+      'category_reassigned',
+      'category',
+      cleanFrom,
+      `${cleanFrom} → ${cleanTo}`,
+      `Reassigned ${matched.length} books`,
+      { result: 'success', previousValue: cleanFrom, nextValue: cleanTo }
+    );
+    return matched.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'books');
+  }
+}
+
 export async function saveCategory(
   actor: AdminActor,
   cat: { id: string; name: string; slug: string; description: string; orderIndex: number },
-  isNew: boolean
-): Promise<void> {
+  isNew: boolean,
+  options?: { previousName?: string; syncBooks?: boolean; books?: CmsBookRecord[] }
+): Promise<{ syncedBooks: number }> {
   const cleanName = sanitizePlainText(cat.name, 80);
   if (!cleanName) throw new Error('اسم التصنيف مطلوب.');
   const cleanSlug = sanitizeSlug(cat.slug || cat.id, `cat-${Date.now()}`);
@@ -982,7 +1914,29 @@ export async function saveCategory(
     } else {
       await updateDoc(docRef, payload);
     }
-    await writeAuditLog(actor, isNew ? 'category_created' : 'category_updated', 'category', safeId, cleanName);
+    let syncedBooks = 0;
+    if (
+      !isNew &&
+      options?.syncBooks &&
+      options.previousName &&
+      options.previousName.trim() !== cleanName
+    ) {
+      syncedBooks = await reassignBooksCategory(actor, options.previousName, cleanName, options.books);
+    }
+    await writeAuditLog(
+      actor,
+      isNew ? 'category_created' : 'category_updated',
+      'category',
+      safeId,
+      cleanName,
+      syncedBooks > 0 ? `Updated ${syncedBooks} linked books` : '',
+      {
+        result: 'success',
+        previousValue: options?.previousName || '',
+        nextValue: cleanName,
+      }
+    );
+    return { syncedBooks };
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
@@ -992,7 +1946,10 @@ export async function deleteCategory(actor: AdminActor, id: string, name: string
   const path = `categories/${id}`;
   try {
     await deleteDoc(doc(db, 'categories', id));
-    await writeAuditLog(actor, 'category_deleted', 'category', id, name);
+    await writeAuditLog(actor, 'category_deleted', 'category', id, name, '', {
+      result: 'success',
+      previousValue: name,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1020,11 +1977,51 @@ export async function listAuthors(): Promise<CmsAuthorRecord[]> {
   }
 }
 
+export async function renameAuthorOnBooks(
+  actor: AdminActor,
+  fromName: string,
+  toName: string,
+  booksToUpdate?: CmsBookRecord[]
+): Promise<number> {
+  const cleanFrom = sanitizePlainText(fromName, 140);
+  const cleanTo = sanitizePlainText(toName, 140);
+  if (!cleanFrom || !cleanTo || cleanFrom === cleanTo) return 0;
+  try {
+    const all = booksToUpdate ?? (await listAllCatalogBooks());
+    const matched = all.filter((b) => b.author.trim() === cleanFrom);
+    if (matched.length === 0) return 0;
+    const chunkSize = 400;
+    for (let i = 0; i < matched.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      for (const b of matched.slice(i, i + chunkSize)) {
+        batch.update(doc(db, 'books', b.id), {
+          author: cleanTo,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+    await writeAuditLog(
+      actor,
+      'author_renamed_books',
+      'author',
+      cleanFrom,
+      `${cleanFrom} → ${cleanTo}`,
+      `Updated author name on ${matched.length} books`,
+      { result: 'success', previousValue: cleanFrom, nextValue: cleanTo }
+    );
+    return matched.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'books');
+  }
+}
+
 export async function saveAuthor(
   actor: AdminActor,
   author: { id: string; name: string; bio: string; photoUrl: string },
-  isNew: boolean
-): Promise<void> {
+  isNew: boolean,
+  options?: { previousName?: string; syncBooks?: boolean; books?: CmsBookRecord[] }
+): Promise<{ syncedBooks: number }> {
   const cleanName = sanitizePlainText(author.name, 140);
   if (!cleanName) throw new Error('اسم المؤلف مطلوب.');
   const safeId = sanitizeSlug(author.id, `author-${Date.now()}`);
@@ -1042,7 +2039,29 @@ export async function saveAuthor(
     } else {
       await updateDoc(docRef, payload);
     }
-    await writeAuditLog(actor, isNew ? 'author_created' : 'author_updated', 'author', safeId, cleanName);
+    let syncedBooks = 0;
+    if (
+      !isNew &&
+      options?.syncBooks &&
+      options.previousName &&
+      options.previousName.trim() !== cleanName
+    ) {
+      syncedBooks = await renameAuthorOnBooks(actor, options.previousName, cleanName, options.books);
+    }
+    await writeAuditLog(
+      actor,
+      isNew ? 'author_created' : 'author_updated',
+      'author',
+      safeId,
+      cleanName,
+      syncedBooks > 0 ? `Updated ${syncedBooks} linked books` : '',
+      {
+        result: 'success',
+        previousValue: options?.previousName || '',
+        nextValue: cleanName,
+      }
+    );
+    return { syncedBooks };
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
@@ -1052,7 +2071,200 @@ export async function deleteAuthor(actor: AdminActor, id: string, name: string):
   const path = `authors/${id}`;
   try {
     await deleteDoc(doc(db, 'authors', id));
-    await writeAuditLog(actor, 'author_deleted', 'author', id, name);
+    await writeAuditLog(actor, 'author_deleted', 'author', id, name, '', {
+      result: 'success',
+      previousValue: name,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*                       In-App Release Alerts (CMS)                          */
+/* -------------------------------------------------------------------------- */
+
+function mapDocToReleaseAlert(id: string, data: Record<string, unknown>): ReleaseAlertRecord {
+  const rawStatus = data.status;
+  const status: ReleaseAlertStatus =
+    rawStatus === 'scheduled' ||
+    rawStatus === 'published' ||
+    rawStatus === 'expired' ||
+    rawStatus === 'archived'
+      ? rawStatus
+      : 'draft';
+  return {
+    id,
+    title: String(data.title || ''),
+    message: String(data.message || ''),
+    bookId: String(data.bookId || ''),
+    status,
+    publishAtMs: toMillis(data.publishAt),
+    expiresAtMs: toMillis(data.expiresAt),
+    createdBy: String(data.createdBy || ''),
+    createdAtMs: toMillis(data.createdAt),
+    updatedAtMs: toMillis(data.updatedAt),
+  };
+}
+
+export async function listAllReleaseAlerts(): Promise<ReleaseAlertRecord[]> {
+  const path = 'releaseAlerts';
+  try {
+    const snap = await getDocs(query(collection(db, 'releaseAlerts'), limit(150)));
+    return snap.docs
+      .map((d) => mapDocToReleaseAlert(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listActivePublicReleaseAlerts(): Promise<ReleaseAlertRecord[]> {
+  try {
+    const q = query(
+      collection(db, 'releaseAlerts'),
+      where('status', '==', 'published'),
+      limit(15)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return [];
+    const now = Date.now();
+    return snap.docs
+      .map((d) => mapDocToReleaseAlert(d.id, d.data() as Record<string, unknown>))
+      .filter((a) => a.publishAtMs <= now && now < a.expiresAtMs)
+      .sort((a, b) => b.publishAtMs - a.publishAtMs);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveReleaseAlert(
+  actor: AdminActor,
+  alert: {
+    id: string;
+    title: string;
+    message: string;
+    bookId: string;
+    status: ReleaseAlertStatus;
+    publishAtMs: number;
+    expiresAtMs: number;
+  },
+  isNew: boolean
+): Promise<ReleaseAlertRecord> {
+  const cleanTitle = sanitizePlainText(alert.title, 140);
+  const cleanMessage = sanitizePlainText(alert.message, 600);
+  if (!cleanTitle) throw new Error('عنوان التنبيه مطلوب.');
+  if (!cleanMessage) throw new Error('نص التنبيه مطلوب.');
+  const safeBookId = alert.bookId ? sanitizeBookId(alert.bookId) || '' : '';
+  const publishMs = Number.isFinite(alert.publishAtMs) && alert.publishAtMs > 0
+    ? alert.publishAtMs
+    : Date.now();
+  const expiresMs = Number.isFinite(alert.expiresAtMs) && alert.expiresAtMs > publishMs
+    ? alert.expiresAtMs
+    : 0;
+  if (expiresMs <= publishMs) {
+    throw new Error('يجب أن يكون تاريخ انتهاء التنبيه بعد تاريخ النشر.');
+  }
+  const safeId = sanitizeSlug(alert.id, `alert-${Date.now()}`);
+  const path = `releaseAlerts/${safeId}`;
+  const docRef = doc(db, 'releaseAlerts', safeId);
+
+  try {
+    const common = {
+      title: cleanTitle,
+      message: cleanMessage,
+      bookId: safeBookId,
+      status: alert.status,
+      publishAt: Timestamp.fromMillis(publishMs),
+      expiresAt: Timestamp.fromMillis(expiresMs),
+      updatedAt: serverTimestamp(),
+    };
+    let createdBy = actor.uid;
+    if (isNew) {
+      await setDoc(docRef, {
+        ...common,
+        createdBy: actor.uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      const existing = await getDoc(docRef);
+      if (!existing.exists()) {
+        await setDoc(docRef, {
+          ...common,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        createdBy = String(existing.data().createdBy || actor.uid);
+        await updateDoc(docRef, common);
+      }
+    }
+    await writeAuditLog(
+      actor,
+      isNew ? 'alert_created' : 'alert_updated',
+      'alert',
+      safeId,
+      cleanTitle,
+      `Status: ${alert.status}${safeBookId ? `, book: ${safeBookId}` : ''}`,
+      { result: 'success', nextValue: alert.status }
+    );
+    return {
+      id: safeId,
+      title: cleanTitle,
+      message: cleanMessage,
+      bookId: safeBookId,
+      status: alert.status,
+      publishAtMs: publishMs,
+      expiresAtMs: expiresMs,
+      createdBy,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function updateReleaseAlertStatus(
+  actor: AdminActor,
+  alert: ReleaseAlertRecord,
+  newStatus: ReleaseAlertStatus
+): Promise<void> {
+  const path = `releaseAlerts/${alert.id}`;
+  try {
+    await updateDoc(doc(db, 'releaseAlerts', alert.id), {
+      status: newStatus,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actor,
+      newStatus === 'published'
+        ? 'alert_published'
+        : newStatus === 'archived'
+        ? 'alert_archived'
+        : 'alert_updated',
+      'alert',
+      alert.id,
+      alert.title,
+      `Changed status from ${alert.status} to ${newStatus}`,
+      { result: 'success', previousValue: alert.status, nextValue: newStatus }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteReleaseAlert(
+  actor: AdminActor,
+  alert: ReleaseAlertRecord
+): Promise<void> {
+  const path = `releaseAlerts/${alert.id}`;
+  try {
+    await deleteDoc(doc(db, 'releaseAlerts', alert.id));
+    await writeAuditLog(actor, 'alert_deleted', 'alert', alert.id, alert.title, '', {
+      result: 'success',
+      previousValue: alert.status,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1096,9 +2308,46 @@ export async function adminDeleteReleaseSubscription(
       'subscription',
       sub.id,
       sub.email,
-      `Book: ${sub.bookId}`
+      `Book: ${sub.bookId}`,
+      { result: 'success' }
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*                         Privacy-Safe Analytics                             */
+/* -------------------------------------------------------------------------- */
+
+export async function listAnalyticsEvents(daysBack: number = 90): Promise<AnalyticsEventRecord[]> {
+  const path = 'analyticsEvents';
+  try {
+    const startKey = getDaysAgoDateKeyUTC(Math.max(1, Math.min(180, daysBack)) - 1);
+    const q = query(
+      collection(db, 'analyticsEvents'),
+      where('dateKey', '>=', startKey),
+      limit(1500)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        const rawType = data.eventType;
+        const eventType: AnalyticsEventType =
+          rawType === 'read_start' || rawType === 'page_view' ? rawType : 'book_view';
+        return {
+          id: d.id,
+          dateKey: String(data.dateKey || ''),
+          eventType,
+          bookId: String(data.bookId || ''),
+          pageNumber: typeof data.pageNumber === 'number' ? Math.floor(data.pageNumber) : 0,
+          visitorKey: String(data.visitorKey || ''),
+          createdAtMs: toMillis(data.createdAt),
+        };
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }

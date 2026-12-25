@@ -1,14 +1,16 @@
 import { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Bookmark } from 'lucide-react';
+import { X, Bookmark, FileText } from 'lucide-react';
 import { PAGE_ASPECT_RATIO } from '../data/bookData';
 import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { cn } from '../lib/cn';
+import type { LibraryBookEntry } from '../types';
 
 interface ThumbnailsModalProps {
   open: boolean;
   bookId?: string;
+  book?: LibraryBookEntry | null;
   currentPage: number;
   bookmarkedPages: Set<number>;
   onClose: () => void;
@@ -18,6 +20,7 @@ interface ThumbnailsModalProps {
 export function ThumbnailsModal({
   open,
   bookId = DEFAULT_BOOK_ID,
+  book: bookProp,
   currentPage,
   bookmarkedPages,
   onClose,
@@ -25,7 +28,7 @@ export function ThumbnailsModal({
 }: ThumbnailsModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
-  const book = getBookById(bookId) ?? getBookById(DEFAULT_BOOK_ID);
+  const book = bookProp ?? getBookById(bookId) ?? getBookById(DEFAULT_BOOK_ID);
   const totalPages = book?.totalPages ?? 0;
   const allPages = Array.from({ length: totalPages }, (_, i) => i + 1);
   const getThumb = (p: number) => book?.getPageThumbUrl?.(p) ?? '';
@@ -98,14 +101,21 @@ export function ThumbnailsModal({
                       className="relative w-full overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--canvas-mid)] shadow-xs transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-lg"
                       style={{ aspectRatio: String(PAGE_ASPECT_RATIO) }}
                     >
-                      <img
-                        src={getThumb(page)}
-                        alt={`معاينة صفحة ${page}`}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
+                      {getThumb(page) ? (
+                        <img
+                          src={getThumb(page)}
+                          alt={`معاينة صفحة ${page}`}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-[var(--ink-muted)]">
+                          <FileText className="h-5 w-5 opacity-60" />
+                          <span className="font-mono-num text-[10px]">ص {page}</span>
+                        </div>
+                      )}
                       {isMarked && (
                         <span
                           aria-label="صفحة محفوظة"

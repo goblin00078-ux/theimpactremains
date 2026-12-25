@@ -3,6 +3,10 @@ import { RefreshCw } from 'lucide-react';
 
 interface Props {
   children: ReactNode;
+  title?: string;
+  description?: string;
+  onBack?: () => void;
+  backLabel?: string;
 }
 
 interface State {
@@ -16,15 +20,15 @@ export class ErrorBoundary extends Component<Props, State> {
     message: '',
   };
 
-  public static getDerivedStateFromError(): State {
+  public static getDerivedStateFromError(error: Error): State {
     return {
       hasError: true,
-      message: 'حدث خطأ غير متوقع أثناء عرض الكتاب.',
+      message: error?.message || 'حدث خطأ غير متوقع أثناء العرض.',
     };
   }
 
-  public componentDidCatch(error: Error, _errorInfo: ErrorInfo): void {
-    console.error('Reader ErrorBoundary caught:', error.name);
+  public componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
+    console.error('ErrorBoundary caught:', error?.name, error?.message, errorInfo?.componentStack);
   }
 
   private handleRetry = (): void => {
@@ -37,15 +41,19 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public render(): ReactNode {
     if (this.state.hasError) {
+      const title = this.props.title || 'تعذّر عرض هذه الصفحة مؤقتاً';
+      const description =
+        this.props.description ||
+        'يمكنك إعادة المحاولة أو تحديث الصفحة للمتابعة.';
       return (
         <div
           dir="rtl"
-          className="flex h-full w-full items-center justify-center bg-[var(--canvas)] p-6 text-[var(--ink)]"
+          className="fixed inset-0 flex h-full w-full items-center justify-center overflow-y-auto bg-[var(--canvas)] p-6 text-[var(--ink)]"
         >
           <div className="max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--surface)] p-8 text-center">
-            <h2 className="font-display text-2xl font-bold">تعذّر عرض هذه الصفحة مؤقتاً</h2>
+            <h2 className="font-display text-2xl font-bold">{title}</h2>
             <p className="mt-3 text-sm leading-relaxed text-[var(--ink-muted)]">
-              يمكنك إعادة المحاولة أو تحديث الصفحة لمتابعة القراءة من مكانك المحفوظ.
+              {description}
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -63,6 +71,15 @@ export class ErrorBoundary extends Component<Props, State> {
               >
                 تحديث الصفحة
               </button>
+              {this.props.onBack && (
+                <button
+                  type="button"
+                  onClick={this.props.onBack}
+                  className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-hairline)] px-4 py-2.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
+                >
+                  {this.props.backLabel || 'العودة'}
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -9,6 +9,7 @@ import {
   signOutReader,
   ensureAndLoadReaderProfile,
   saveCloudProgress,
+  loadCloudBookProgress,
   saveCloudBookProgress,
   saveCloudPreferences,
   loadCloudBookmarks,
@@ -55,14 +56,25 @@ import {
   syncUrlToBook,
   syncUrlToLibrary,
 } from './lib/routing';
-import { fetchMyAdminRole, listPublicCatalogBooks } from './lib/cmsService';
+import {
+  fetchMyAdminRole,
+  listActivePublicReleaseAlerts,
+  listPublicCatalogBooks,
+} from './lib/cmsService';
+import { trackBookView, trackPageView, trackReadStart } from './lib/analyticsTracker';
 import { pageFlipAudio } from './lib/pageFlipAudio';
 import {
   getBookChapterForPage,
   getBookPrintedPageLabel,
   getBookTotalPages,
 } from './lib/bookPagination';
-import type { BookmarkItem, LibraryBookEntry, ReaderPreferences, ThemeMode } from './types';
+import type {
+  BookmarkItem,
+  LibraryBookEntry,
+  ReaderPreferences,
+  ReleaseAlertRecord,
+  ThemeMode,
+} from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopBar } from './components/TopBar';
 import { BottomControlBar } from './components/BottomControlBar';
@@ -127,6 +139,7 @@ function ReaderApp() {
   const initialBookIdRef = useRef<string | null>(getInitialBookIdFromUrl());
   const [adminView, setAdminView] = useState<boolean>(() => isAdminRoute());
   const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => LIBRARY_BOOKS);
+  const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
   const [activeBookId, setActiveBookId] = useState<string | null>(initialBookIdRef.current);
@@ -136,7 +149,7 @@ function ReaderApp() {
   );
   const [prefs, setPrefs] = useState<ReaderPreferences>(() => loadLocalPrefs());
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() =>
-    loadLocalBookmarks(DEFAULT_BOOK_ID)
+    loadLocalBookmarks(initialBookIdRef.current ?? DEFAULT_BOOK_ID)
   );
   const [zoom, setZoom] = useState<number>(1);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -165,7 +178,9 @@ function ReaderApp() {
 
   // Auth & Cloud Sync
   const [user, setUser] = useState<User | null>(null);
+  const [emailVerifiedStatus, setEmailVerifiedStatus] = useState<string>('لم يتم الفحص');
   const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [cloudReady, setCloudReady] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
 
@@ -173,8 +188,12 @@ function ReaderApp() {
   const saveDebounceRef = useRef<number | null>(null);
   const saveStatusTimerRef = useRef<number | null>(null);
   const authSessionSeqRef = useRef<number>(0);
+  const openBookSeqRef = useRef<number>(0);
+  const activeBookIdRef = useRef<string | null>(activeBookId);
+  activeBookIdRef.current = activeBookId;
   const initialPageRef = useRef<number>(currentPage);
   const lastSavedCloudPageRef = useRef<number>(currentPage);
+  const lastSavedCloudBookPagesRef = useRef<Map<string, number>>(new Map());
   const rootContainerRef = useRef<HTMLDivElement>(null);
 
   const { canSpread, isLandscape, isCompactHeight } = useViewportLayout();
@@ -224,6 +243,33 @@ function ReaderApp() {
   useEffect(() => {
     void refreshPublicCatalog();
   }, [refreshPublicCatalog]);
+
+  useEffect(() => {
+    let active = true;
+    void listActivePublicReleaseAlerts()
+      .then((list) => {
+        if (active) setReleaseAlerts(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Privacy-safe refresh-deduplicated analytics for readers (skipped for admin & draft previews)
+  useEffect(() => {
+    if (!activeBookId || adminView || previewBook) return;
+    trackBookView(activeBookId);
+    trackReadStart(activeBookId);
+  }, [activeBookId, adminView, previewBook]);
+
+  useEffect(() => {
+    if (!activeBookId || adminView || previewBook) return;
+    const timer = window.setTimeout(() => {
+      trackPageView(activeBookId, currentPage);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [activeBookId, currentPage, adminView, previewBook]);
 
   useEffect(() => {
     let active = true;
@@ -333,10 +379,12 @@ function ReaderApp() {
     (bookId: string) => {
       const target = getBookById(bookId, catalogBooks);
       if (!target || target.status !== 'available') return;
+      const openSeq = ++openBookSeqRef.current;
       registerPreviewBook(null);
       setPreviewBook(null);
       setAdminView(false);
-      const bookLocalPage = loadLocalPage(target.id, getBookTotalPages(target));
+      const maxPages = getBookTotalPages(target);
+      const bookLocalPage = loadLocalPage(target.id, maxPages);
       const bookLocalBookmarks = loadLocalBookmarks(target.id);
       setActiveBookId(target.id);
       setLastBookId(target.id);
@@ -352,8 +400,23 @@ function ReaderApp() {
       setShareOpen(false);
       setCertificateOpen(false);
       setResumeBannerOpen(false);
+
+      if (user && cloudReady) {
+        void loadCloudBookProgress(user, target.id)
+          .then((cloudProg) => {
+            if (!cloudProg || openSeq !== openBookSeqRef.current) return;
+            const safeCloudPage = Math.max(1, Math.min(maxPages, cloudProg.currentPage));
+            lastSavedCloudBookPagesRef.current.set(target.id, safeCloudPage);
+            if (bookLocalPage <= 1 && safeCloudPage > 1) {
+              setCurrentPage(safeCloudPage);
+              saveLocalPage(safeCloudPage, target.id, maxPages);
+              showToast(`تمت استعادة موقع قراءتك (صفحة ${safeCloudPage})`);
+            }
+          })
+          .catch(() => {});
+      }
     },
-    [catalogBooks]
+    [catalogBooks, user, cloudReady, showToast]
   );
 
   const handleBackToLibrary = useCallback(() => {
@@ -439,71 +502,123 @@ function ReaderApp() {
   // Firebase Auth listener & initial cloud hydration (with race-condition guard)
   useEffect(() => {
     let mounted = true;
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      const seq = ++authSessionSeqRef.current;
-      if (!mounted) return;
-      setUser(nextUser);
-      setAuthLoading(false);
-      if (!nextUser) {
-        setCloudReady(false);
-        return;
+    let settled = false;
+    const safetyTimer = window.setTimeout(() => {
+      if (mounted && !settled) {
+        setAuthLoading(false);
       }
-      if (!nextUser.emailVerified) {
-        setCloudReady(false);
-        showToast('يرجى توثيق بريد حساب Google لتفعيل المزامنة السحابية');
-        return;
-      }
-      try {
-        const localPage = loadLocalPage(DEFAULT_BOOK_ID);
-        const localPrefs = loadLocalPrefs();
-        const profile = await ensureAndLoadReaderProfile(nextUser, localPage, localPrefs);
-        if (!mounted || seq !== authSessionSeqRef.current) return;
+    }, 8000);
 
-        const cloudMarks = await loadCloudBookmarks(nextUser);
-        if (!mounted || seq !== authSessionSeqRef.current) return;
+    const unsub = onAuthStateChanged(
+      auth,
+      async (nextUser) => {
+        settled = true;
+        window.clearTimeout(safetyTimer);
+        const seq = ++authSessionSeqRef.current;
+        if (!mounted) return;
+        setUser(nextUser);
+        setEmailVerifiedStatus(
+  nextUser
+    ? `emailVerified = ${String(nextUser.emailVerified)}`
+    : 'لا يوجد مستخدم مسجل الدخول'
+);
+setAuthLoading(false);
+        if (nextUser) {
+          setAuthError(null);
+        }
+        if (!nextUser) {
+          setCloudReady(false);
+          return;
+        }
+        if (!nextUser.emailVerified) {
+          setCloudReady(false);
+          showToast('يرجى توثيق بريد حساب Google لتفعيل المزامنة السحابية');
+          return;
+        }
+        try {
+          const currentBookKey = activeBookIdRef.current ?? DEFAULT_BOOK_ID;
+          const localDefaultPage = loadLocalPage(DEFAULT_BOOK_ID);
+          const localPrefs = loadLocalPrefs();
+          const profile = await ensureAndLoadReaderProfile(nextUser, localDefaultPage, localPrefs);
+          if (!mounted || seq !== authSessionSeqRef.current) return;
 
-        const cloudWishlist = await loadCloudWishlist(nextUser).catch(() => []);
-        if (!mounted || seq !== authSessionSeqRef.current) return;
+          const cloudMarks = await loadCloudBookmarks(nextUser);
+          if (!mounted || seq !== authSessionSeqRef.current) return;
 
-        // Preserve local reading progress if cloud profile is still at cover (page 1)
-        const resolvedPage =
-          profile.currentPage === 1 && localPage > 1 ? localPage : profile.currentPage;
+          const cloudWishlist = await loadCloudWishlist(nextUser).catch(() => []);
+          if (!mounted || seq !== authSessionSeqRef.current) return;
 
-        lastSavedCloudPageRef.current = profile.currentPage;
-        setCurrentPage(resolvedPage);
-        saveLocalPage(resolvedPage, DEFAULT_BOOK_ID);
-        setPrefs((prev) => ({
-          ...profile.prefs,
-          watermarkEnabled: prev.watermarkEnabled,
-        }));
-        saveLocalPrefs({
-          ...profile.prefs,
-          watermarkEnabled: localPrefs.watermarkEnabled,
-        });
-        setBookmarks(cloudMarks);
-        saveLocalBookmarks(cloudMarks, DEFAULT_BOOK_ID);
-        if (cloudWishlist.length > 0) {
-          setWishlistIds((prev) => {
-            const merged = Array.from(new Set([...prev, ...cloudWishlist]));
-            saveLocalWishlist(merged);
-            return merged;
+          // Preserve local reading progress if cloud profile is still at cover (page 1)
+          const resolvedDefaultPage =
+            profile.currentPage === 1 && localDefaultPage > 1
+              ? localDefaultPage
+              : profile.currentPage;
+
+          lastSavedCloudPageRef.current = profile.currentPage;
+          lastSavedCloudBookPagesRef.current.set(DEFAULT_BOOK_ID, profile.currentPage);
+          saveLocalPage(resolvedDefaultPage, DEFAULT_BOOK_ID);
+          saveLocalBookmarks(cloudMarks, DEFAULT_BOOK_ID);
+
+          let toastPage = 1;
+          if (currentBookKey === DEFAULT_BOOK_ID) {
+            setCurrentPage(resolvedDefaultPage);
+            setBookmarks(cloudMarks);
+            toastPage = resolvedDefaultPage;
+          } else {
+            const bookCloudProg = await loadCloudBookProgress(nextUser, currentBookKey).catch(() => null);
+            if (!mounted || seq !== authSessionSeqRef.current) return;
+            const localBookPage = loadLocalPage(currentBookKey);
+            if (bookCloudProg) {
+              lastSavedCloudBookPagesRef.current.set(currentBookKey, bookCloudProg.currentPage);
+              if (localBookPage <= 1 && bookCloudProg.currentPage > 1) {
+                setCurrentPage(bookCloudProg.currentPage);
+                saveLocalPage(bookCloudProg.currentPage, currentBookKey);
+                toastPage = bookCloudProg.currentPage;
+              }
+            }
+          }
+
+          setPrefs((prev) => ({
+            ...profile.prefs,
+            watermarkEnabled: prev.watermarkEnabled,
+          }));
+          saveLocalPrefs({
+            ...profile.prefs,
+            watermarkEnabled: localPrefs.watermarkEnabled,
           });
-        }
-        setCloudReady(true);
+          if (cloudWishlist.length > 0) {
+            setWishlistIds((prev) => {
+              const merged = Array.from(new Set([...prev, ...cloudWishlist]));
+              saveLocalWishlist(merged);
+              return merged;
+            });
+          }
+          setCloudReady(true);
 
-        if (resolvedPage > 1) {
-          showToast(`تمت مزامنة موقع قراءتك (صفحة ${resolvedPage})`);
-        } else {
-          showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
+          if (toastPage > 1) {
+            showToast(`تمت مزامنة موقع قراءتك (صفحة ${toastPage})`);
+          } else {
+            showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
+          }
+        } catch {
+          if (!mounted || seq !== authSessionSeqRef.current) return;
+          setCloudReady(false);
+          showToast('تعذرت مزامنة البيانات السحابية مؤقتاً');
         }
-      } catch {
-        if (!mounted || seq !== authSessionSeqRef.current) return;
+      },
+      (error) => {
+        settled = true;
+        window.clearTimeout(safetyTimer);
+        if (!mounted) return;
+        console.error('Firebase Auth state error:', error);
+        setAuthLoading(false);
         setCloudReady(false);
-        showToast('تعذرت مزامنة البيانات السحابية مؤقتاً');
+        setAuthError('تعذر الاتصال بخدمة المصادقة. يرجى تحديث الصفحة والمحاولة مجدداً.');
       }
-    });
+    );
     return () => {
       mounted = false;
+      window.clearTimeout(safetyTimer);
       authSessionSeqRef.current += 1;
       unsub();
     };
@@ -512,10 +627,16 @@ function ReaderApp() {
   // Persist current page locally + debounced Firestore write (>= 1.2s)
   useEffect(() => {
     const bookKey = activeBookId ?? DEFAULT_BOOK_ID;
-    saveLocalPage(currentPage, bookKey);
+    if (!previewBook) {
+      saveLocalPage(currentPage, bookKey, activeTotalPages);
+    }
 
-    if (!user || !cloudReady) return;
-    if (currentPage === lastSavedCloudPageRef.current) return;
+    if (!user || !cloudReady || previewBook) return;
+    const prevSavedForBook = lastSavedCloudBookPagesRef.current.get(bookKey);
+    if (prevSavedForBook === currentPage) return;
+    if (bookKey === DEFAULT_BOOK_ID && prevSavedForBook === undefined && currentPage === lastSavedCloudPageRef.current) {
+      return;
+    }
 
     setSaveStatus('جارٍ الحفظ...');
     if (saveDebounceRef.current !== null) {
@@ -523,14 +644,17 @@ function ReaderApp() {
     }
     saveDebounceRef.current = window.setTimeout(async () => {
       try {
-        await saveCloudProgress(user, currentPage);
-        void saveCloudBookProgress(
+        if (bookKey === DEFAULT_BOOK_ID) {
+          await saveCloudProgress(user, currentPage);
+          lastSavedCloudPageRef.current = currentPage;
+        }
+        await saveCloudBookProgress(
           user,
           bookKey,
           currentPage,
           currentPage >= Math.max(1, activeTotalPages - 3)
-        ).catch(() => {});
-        lastSavedCloudPageRef.current = currentPage;
+        );
+        lastSavedCloudBookPagesRef.current.set(bookKey, currentPage);
         setSaveStatus('تم حفظ مكان القراءة');
         if (saveStatusTimerRef.current !== null) {
           window.clearTimeout(saveStatusTimerRef.current);
@@ -552,7 +676,7 @@ function ReaderApp() {
         window.clearTimeout(saveStatusTimerRef.current);
       }
     };
-  }, [currentPage, user, cloudReady, activeBookId, activeTotalPages]);
+  }, [currentPage, user, cloudReady, activeBookId, activeTotalPages, previewBook]);
 
   const updatePrefs = useCallback(
     (patch: Partial<ReaderPreferences>) => {
@@ -688,6 +812,7 @@ function ReaderApp() {
 
   const handleSaveBookmark = useCallback(
     async (pageNumber: number, label: string, note: string) => {
+      const bookKey = activeBookId ?? DEFAULT_BOOK_ID;
       const existing = bookmarks.find((b) => b.pageNumber === pageNumber);
       const optimistic: BookmarkItem = {
         id: `page-${String(pageNumber).padStart(2, '0')}`,
@@ -702,10 +827,12 @@ function ReaderApp() {
         : [...bookmarks, optimistic].sort((a, b) => a.pageNumber - b.pageNumber);
 
       setBookmarks(nextList);
-      saveLocalBookmarks(nextList);
+      if (!previewBook) {
+        saveLocalBookmarks(nextList, bookKey);
+      }
       showToast(existing ? 'تم تحديث الإشارة المرجعية' : `تم حفظ إشارة على صفحة ${pageNumber}`);
 
-      if (user && cloudReady) {
+      if (user && cloudReady && !previewBook && bookKey === DEFAULT_BOOK_ID) {
         try {
           const saved = await upsertCloudBookmark(
             user,
@@ -716,7 +843,7 @@ function ReaderApp() {
           );
           setBookmarks((prev) => {
             const synced = prev.map((b) => (b.pageNumber === saved.pageNumber ? saved : b));
-            saveLocalBookmarks(synced);
+            saveLocalBookmarks(synced, bookKey);
             return synced;
           });
         } catch {
@@ -724,17 +851,20 @@ function ReaderApp() {
         }
       }
     },
-    [bookmarks, user, cloudReady, showToast]
+    [bookmarks, user, cloudReady, showToast, activeBookId, activeBook, previewBook]
   );
 
   const handleDeleteBookmark = useCallback(
     async (pageNumber: number) => {
+      const bookKey = activeBookId ?? DEFAULT_BOOK_ID;
       const nextList = bookmarks.filter((b) => b.pageNumber !== pageNumber);
       setBookmarks(nextList);
-      saveLocalBookmarks(nextList);
+      if (!previewBook) {
+        saveLocalBookmarks(nextList, bookKey);
+      }
       showToast('تمت إزالة الإشارة المرجعية');
 
-      if (user && cloudReady) {
+      if (user && cloudReady && !previewBook && bookKey === DEFAULT_BOOK_ID) {
         try {
           await deleteCloudBookmark(user, pageNumber);
         } catch {
@@ -742,7 +872,7 @@ function ReaderApp() {
         }
       }
     },
-    [bookmarks, user, cloudReady, showToast]
+    [bookmarks, user, cloudReady, showToast, activeBookId, previewBook]
   );
 
   const handleQuickToggleBookmark = useCallback(() => {
@@ -821,6 +951,7 @@ function ReaderApp() {
     }
     clearAllLocalReaderData();
     lastSavedCloudPageRef.current = 1;
+    lastSavedCloudBookPagesRef.current.clear();
     setCurrentPage(1);
     setPrefs(DEFAULT_PREFS);
     setNightDim(0.82);
@@ -833,6 +964,7 @@ function ReaderApp() {
   }, [user, cloudReady, subscribedBookIds, showToast]);
 
   const handleSignIn = useCallback(async () => {
+    setAuthError(null);
     try {
       await signInWithGoogle();
     } catch (error) {
@@ -841,18 +973,37 @@ function ReaderApp() {
         return;
       }
       if (code === 'auth/popup-blocked') {
-        showToast('المتصفح منع نافذة تسجيل الدخول. يرجى السماح بالنوافذ المنبثقة.');
+        const msg = 'المتصفح منع نافذة تسجيل الدخول المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً.';
+        setAuthError(msg);
+        showToast(msg, 5000);
         return;
       }
       if (code === 'auth/network-request-failed') {
-        showToast('تعذر الاتصال بالإنترنت أثناء تسجيل الدخول.');
+        const msg = 'تعذر الاتصال بالإنترنت أثناء تسجيل الدخول.';
+        setAuthError(msg);
+        showToast(msg, 4000);
         return;
       }
       if (code === 'auth/unauthorized-domain') {
-        showToast('هذا النطاق غير مضاف بعد ضمن النطاقات المسموح بها لتسجيل الدخول.');
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        const msg = host
+          ? `هذا النطاق (${host}) غير مضاف بعد ضمن النطاقات المصرح بها (Authorized domains) في Firebase Authentication.`
+          : 'هذا النطاق غير مضاف بعد ضمن النطاقات المسموح بها لتسجيل الدخول.';
+        setAuthError(msg);
+        showToast(msg, 6000);
         return;
       }
-      showToast('تعذر إتمام تسجيل الدخول بحساب Google');
+      if (code === 'auth/operation-not-allowed') {
+        const msg = 'تسجيل الدخول عبر Google غير مفعّل في إعدادات Firebase Authentication.';
+        setAuthError(msg);
+        showToast(msg, 5000);
+        return;
+      }
+      const msg = code
+        ? `تعذر إتمام تسجيل الدخول بحساب Google (${code}).`
+        : 'تعذر إتمام تسجيل الدخول بحساب Google.';
+      setAuthError(msg);
+      showToast(msg, 5000);
     }
   }, [showToast]);
 
@@ -982,30 +1133,46 @@ function ReaderApp() {
   if (adminView) {
     return (
       <MotionConfig reducedMotion="user">
-        <Suspense
-          fallback={
-            <div
-              dir="rtl"
-              className="flex min-h-screen items-center justify-center bg-[var(--canvas)] text-sm text-[var(--ink-muted)]"
-            >
-              جارٍ تحميل لوحة الإدارة...
-            </div>
-          }
+        <ErrorBoundary
+          title="تعذّر تحميل لوحة الإدارة"
+          description="حدث خطأ أثناء تحميل ملفات لوحة الإدارة أو عرضها. جرّب إعادة المحاولة أو تحديث الصفحة."
+          onBack={handleExitAdmin}
+          backLabel="العودة إلى المكتبة العامة"
         >
-          <AdminDashboard
-            user={user}
-            authReady={!authLoading}
-            theme={prefs.theme}
-            onToggleTheme={handleToggleTheme}
-            onSignIn={handleSignIn}
-            onSignOut={handleSignOut}
-            onExitToLibrary={handleExitAdmin}
-            onPreviewBook={handlePreviewBookFromAdmin}
-            onCatalogChanged={() => {
-              void refreshPublicCatalog();
-            }}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div
+                dir="rtl"
+                className="fixed inset-0 flex items-center justify-center bg-[var(--canvas)] text-sm text-[var(--ink-muted)]"
+              >
+                جارٍ تحميل لوحة الإدارة...
+              </div>
+            }
+          >
+            <AdminDashboard
+              user={user}
+              authReady={!authLoading}
+              authError={authError}
+              theme={prefs.theme}
+              onToggleTheme={handleToggleTheme}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onExitToLibrary={handleExitAdmin}
+              onPreviewBook={handlePreviewBookFromAdmin}
+              onCatalogChanged={() => {
+                void refreshPublicCatalog();
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
+        <Toaster
+          position="bottom-center"
+          dir="rtl"
+          offset="24px"
+          toastOptions={{
+            className: 'luxury-toast',
+          }}
+        />
       </MotionConfig>
     );
   }
@@ -1015,6 +1182,7 @@ function ReaderApp() {
       <MotionConfig reducedMotion="user">
         <LibraryView
           books={catalogBooks}
+          releaseAlerts={releaseAlerts}
           user={user}
           authLoading={authLoading}
           isAdminUser={isAdminUser}
@@ -1369,6 +1537,7 @@ function ReaderApp() {
       <ThumbnailsModal
         open={thumbnailsOpen}
         bookId={activeBookId}
+        book={activeBook}
         currentPage={currentPage}
         bookmarkedPages={bookmarkedPages}
         onClose={() => setThumbnailsOpen(false)}

@@ -6,13 +6,21 @@
     <script>
       if (window.location.hostname.toLowerCase() === 'goblin00078-ux.github.io') {
         var search = window.location.search || '';
-        if (!/[?&]book=/.test(search)) {
+        var pathname = window.location.pathname || '/';
+        var hash = window.location.hash || '';
+        var isAdmin =
+          /(?:^|\/)admin(?:\/|$)/.test(pathname) ||
+          hash === '#/admin' ||
+          hash.indexOf('#/admin/') === 0;
+        var targetPath = isAdmin ? '/admin' : '/';
+        if (!isAdmin && !/[?&]book=/.test(search)) {
           search = search ? search + '&book=the-impact-remains' : '?book=the-impact-remains';
         }
         window.location.replace(
-          'https://theimpactremains.goblin00078.workers.dev/' +
+          'https://theimpactremains.goblin00078.workers.dev' +
+            targetPath +
             search +
-            window.location.hash
+            hash
         );
       }
     </script>
@@ -24,9 +32,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="يبقى الأثر" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <link rel="shortcut icon" href="./favicon.svg" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="shortcut icon" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="canonical" href="__SITE_URL__/" />
     <meta property="og:site_name" content="يبقى الأثر — خالد بن محمد البلاهدي" />
     <meta property="og:locale" content="ar_SA" />

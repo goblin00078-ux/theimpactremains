@@ -128,6 +128,8 @@ export function BookInfoModal({
                         whileTap={{ scale: 0.96 }}
                         href={book.pdfDownloadUrl}
                         download={book.pdfFilename || `${book.slug}.pdf`}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="btn-brass inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold sm:h-auto sm:w-auto sm:py-2.5"
                       >
                         <Download className="h-4 w-4 shrink-0" />

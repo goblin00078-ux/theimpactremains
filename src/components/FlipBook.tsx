@@ -19,6 +19,7 @@ import {
 } from '../lib/bookPagination';
 import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import type { LibraryBookEntry } from '../types';
+import { PdfPageRenderer } from './PdfPageRenderer';
 
 // Bounded in-memory decoded image cache keyed by `${bookId}:${page}` so books never collide
 const MAX_CACHED_IMAGES = 28;
@@ -325,6 +326,7 @@ const PageImage = memo(function PageImage({
   alt,
   resolveImageUrl,
   resolveThumbUrl,
+  pdfUrl,
   priority = false,
   className = '',
 }: {
@@ -333,6 +335,7 @@ const PageImage = memo(function PageImage({
   alt: string;
   resolveImageUrl: (page: number) => string;
   resolveThumbUrl: (page: number) => string;
+  pdfUrl?: string;
   priority?: boolean;
   className?: string;
 }) {
@@ -369,6 +372,9 @@ const PageImage = memo(function PageImage({
   }
 
   const baseUrl = resolveImageUrl(pageNumber);
+  if (!baseUrl && pdfUrl) {
+    return <PdfPageRenderer pdfUrl={pdfUrl} pageNumber={pageNumber} className={className} />;
+  }
   if (effectiveFailed || !baseUrl) {
     return (
       <div
@@ -507,6 +513,7 @@ function FoldedLeafOverlay({
   backPage,
   resolveImageUrl,
   resolveThumbUrl,
+  pdfUrl,
   geom,
   translucentSingleBack = false,
 }: {
@@ -518,6 +525,7 @@ function FoldedLeafOverlay({
   backPage: number | null;
   resolveImageUrl: (page: number) => string;
   resolveThumbUrl: (page: number) => string;
+  pdfUrl?: string;
   geom: PeelGeometry;
   translucentSingleBack?: boolean;
 }) {
@@ -546,6 +554,7 @@ function FoldedLeafOverlay({
           alt=""
           resolveImageUrl={resolveImageUrl}
           resolveThumbUrl={resolveThumbUrl}
+          pdfUrl={pdfUrl}
           priority
         />
 
@@ -1642,6 +1651,7 @@ export function FlipBook({
                   pageNumber={effectiveLeftBase}
                   resolveImageUrl={resolveImageUrl}
                   resolveThumbUrl={resolveThumbUrl}
+                  pdfUrl={activeBook?.pdfDownloadUrl}
                   alt={
                     effectiveLeftBase === 1
                       ? `غلاف كتاب ${activeBookTitle}`
@@ -1687,6 +1697,7 @@ export function FlipBook({
                   pageNumber={effectiveRightBase}
                   resolveImageUrl={resolveImageUrl}
                   resolveThumbUrl={resolveThumbUrl}
+                  pdfUrl={activeBook?.pdfDownloadUrl}
                   alt={
                     effectiveRightBase === totalPages
                       ? `الغلاف الخلفي لكتاب ${activeBookTitle}`
@@ -1730,6 +1741,7 @@ export function FlipBook({
               backPage={foldBack}
               resolveImageUrl={resolveImageUrl}
               resolveThumbUrl={resolveThumbUrl}
+              pdfUrl={activeBook?.pdfDownloadUrl}
               geom={foldGeom}
             />
           )}
@@ -1804,6 +1816,7 @@ export function FlipBook({
             pageNumber={underneathPage}
             resolveImageUrl={resolveImageUrl}
             resolveThumbUrl={resolveThumbUrl}
+            pdfUrl={activeBook?.pdfDownloadUrl}
             alt={`صفحة ${underneathPage} من كتاب ${activeBookTitle}`}
           />
           {bookmarkedPages.has(underneathPage) && !active && <BookmarkRibbon side="left" />}
@@ -1822,6 +1835,7 @@ export function FlipBook({
             backPage={null}
             resolveImageUrl={resolveImageUrl}
             resolveThumbUrl={resolveThumbUrl}
+            pdfUrl={activeBook?.pdfDownloadUrl}
             geom={foldGeom}
             translucentSingleBack={true}
           />

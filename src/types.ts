@@ -198,15 +198,65 @@ export interface CmsAuthorRecord {
   updatedAtMs: number;
 }
 
+export type AdminMemberStatus = 'active' | 'suspended';
+export type AdminInviteStatus = 'pending' | 'accepted' | 'revoked';
+export type OwnershipTransferStatus =
+  | 'pending_recipient'
+  | 'accepted_by_recipient'
+  | 'completed'
+  | 'cancelled';
+
+export interface OwnershipConfigRecord {
+  ownerUid: string;
+  ownerEmail: string;
+  transferVersion: number;
+  initializedBy: string;
+  initializedAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface OwnershipTransferRecord {
+  fromUid: string;
+  fromEmail: string;
+  toEmail: string;
+  toUid: string;
+  status: OwnershipTransferStatus;
+  recipientAcceptedAtMs: number;
+  completedAtMs: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface AdminInviteRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  role: Exclude<AdminRole, 'super_admin'>;
+  canPublish: boolean;
+  status: AdminInviteStatus;
+  invitedByUid: string;
+  invitedByEmail: string;
+  acceptedByUid: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  expiresAtMs: number;
+}
+
 export interface AdminRoleRecord {
   uid: string;
   email: string;
   displayName: string;
   role: AdminRole;
+  status: AdminMemberStatus;
+  canPublish: boolean;
+  acceptedFromInviteId?: string;
   assignedBy: string;
   createdAtMs: number;
   updatedAtMs: number;
 }
+
+export type AuditLogResult = 'success' | 'failed';
 
 export interface AuditLogRecord {
   id: string;
@@ -218,6 +268,9 @@ export interface AuditLogRecord {
   targetId: string;
   targetTitle: string;
   details: string;
+  result?: AuditLogResult;
+  previousValue?: string;
+  nextValue?: string;
   createdAtMs: number;
 }
 
@@ -226,5 +279,32 @@ export interface ReleaseSubscriptionRecord {
   ownerId: string;
   bookId: string;
   email: string;
+  createdAtMs: number;
+}
+
+export type ReleaseAlertStatus = 'draft' | 'scheduled' | 'published' | 'expired' | 'archived';
+
+export interface ReleaseAlertRecord {
+  id: string;
+  title: string;
+  message: string;
+  bookId: string;
+  status: ReleaseAlertStatus;
+  publishAtMs: number;
+  expiresAtMs: number;
+  createdBy: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type AnalyticsEventType = 'book_view' | 'read_start' | 'page_view';
+
+export interface AnalyticsEventRecord {
+  id: string;
+  dateKey: string;
+  eventType: AnalyticsEventType;
+  bookId: string;
+  pageNumber: number;
+  visitorKey: string;
   createdAtMs: number;
 }

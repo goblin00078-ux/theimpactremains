@@ -32,15 +32,17 @@ import {
   getBookPrintedPageLabel,
   getBookTotalPages,
 } from '../lib/bookPagination';
-import type { LibraryBookEntry, ThemeMode } from '../types';
+import type { LibraryBookEntry, ReleaseAlertRecord, ThemeMode } from '../types';
 import { applyBookThemePalette } from '../lib/applyBookTheme';
 import { PublisherCrest } from './PublisherCrest';
+import { ReleaseAlertBanner } from './ReleaseAlertBanner';
 import { cn } from '../lib/cn';
 
 import { sanitizeSearchQuery } from '../lib/sanitize';
 
 interface LibraryViewProps {
   books?: LibraryBookEntry[];
+  releaseAlerts?: ReleaseAlertRecord[];
   user: User | null;
   authLoading: boolean;
   isAdminUser?: boolean;
@@ -167,6 +169,7 @@ function UpcomingBookCover({
 
 export function LibraryView({
   books,
+  releaseAlerts = [],
   user,
   authLoading,
   isAdminUser = false,
@@ -520,6 +523,9 @@ export function LibraryView({
         id="library-top"
         className="mx-auto max-w-[1200px] px-[max(1rem,var(--safe-x))] pb-20 pt-8 sm:px-[max(1.5rem,var(--safe-x))] sm:pt-12 lg:px-[max(2rem,var(--safe-x))]"
       >
+        {releaseAlerts.length > 0 && (
+          <ReleaseAlertBanner alerts={releaseAlerts} onOpenBook={onOpenBook} />
+        )}
         {/* Featured / Continue Reading Hero Split */}
         <section className="grid items-center gap-10 border-b border-[var(--border-hairline)] pb-12 sm:pb-16 lg:grid-cols-12 lg:gap-12">
           <div className="order-2 flex flex-col items-start lg:order-1 lg:col-span-7">

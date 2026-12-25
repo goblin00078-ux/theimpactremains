@@ -2,6 +2,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  reauthenticateWithPopup,
   signInWithPopup,
   signOut as firebaseSignOut,
   type User,
@@ -59,11 +60,11 @@ if (typeof window !== 'undefined' && appCheckSiteKey) {
 
 function initDb(): Firestore {
   try {
-    return initializeFirestore(
-      app,
-      { experimentalAutoDetectLongPolling: true },
-      firebaseConfig.firestoreDatabaseId
-    );
+    // Force WebChannel long-polling in browser environments so proxies/iframes
+    // that buffer streaming responses don't trigger a 10s timeout into offline mode.
+    const settings =
+      typeof window !== 'undefined' ? { experimentalForceLongPolling: true } : {};
+    return initializeFirestore(app, settings, firebaseConfig.firestoreDatabaseId);
   } catch {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
@@ -73,6 +74,7 @@ export const db = initDb();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // In-memory cache of existing `users/{uid}/books/{bookId}` docs to avoid a redundant getDoc on every page turn
 const existingBookProgressDocs = new Set<string>();
@@ -153,6 +155,12 @@ export async function signInWithGoogle(): Promise<User> {
   return result.user;
 }
 
+export async function reauthenticateWithGoogle(user: User): Promise<User> {
+  const result = await reauthenticateWithPopup(user, googleProvider);
+  await result.user.getIdToken(true);
+  return result.user;
+}
+
 export async function signOutReader(): Promise<void> {
   existingBookProgressDocs.clear();
   await firebaseSignOut(auth);
@@ -194,6 +202,7 @@ export async function ensureAndLoadReaderProfile(
   assertValidUid(user.uid);
   const path = `users/${user.uid}`;
   const docRef = doc(db, 'users', user.uid);
+  let activeOp: OperationType = OperationType.GET;
   try {
     const snap = await getDoc(docRef);
     if (snap.exists()) {
@@ -209,6 +218,7 @@ export async function ensureAndLoadReaderProfile(
       const soundEnabled =
         typeof data.soundEnabled === 'boolean' ? data.soundEnabled : fallbackPrefs.soundEnabled;
       if (data.theme !== 'dark' && data.theme !== 'light') {
+        activeOp = OperationType.UPDATE;
         await updateDoc(docRef, {
           viewMode,
           theme,
@@ -228,6 +238,7 @@ export async function ensureAndLoadReaderProfile(
 
     const displayName = sanitizeText(user.displayName || 'قارئ', FIELD_LIMITS.displayName) || 'قارئ';
     const initialPage = clampPage(fallbackPage);
+    activeOp = OperationType.CREATE;
     await setDoc(docRef, {
       ownerId: user.uid,
       displayName,
@@ -244,7 +255,7 @@ export async function ensureAndLoadReaderProfile(
       displayName,
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, activeOp, path);
   }
 }
 
@@ -398,6 +409,38 @@ export async function deleteCloudBookmark(user: User, pageNumber: number): Promi
     await deleteDoc(doc(db, 'users', user.uid, 'bookmarks', docId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface CloudBookProgress {
+  currentPage: number;
+  completed: boolean;
+  updatedAtMs: number;
+}
+
+export async function loadCloudBookProgress(
+  user: User,
+  bookId: string
+): Promise<CloudBookProgress | null> {
+  assertValidUid(user.uid);
+  const safeBookId = sanitizeBookId(bookId);
+  if (!safeBookId) return null;
+  const cacheKey = `${user.uid}:${safeBookId}`;
+  const path = `users/${user.uid}/books/${safeBookId}`;
+  const docRef = doc(db, 'users', user.uid, 'books', safeBookId);
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return null;
+    existingBookProgressDocs.add(cacheKey);
+    const data = snap.data();
+    const updated = data.updatedAt as Timestamp | undefined;
+    return {
+      currentPage: clampPage(typeof data.currentPage === 'number' ? data.currentPage : 1),
+      completed: Boolean(data.completed),
+      updatedAtMs: updated && typeof updated.toMillis === 'function' ? updated.toMillis() : 0,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 

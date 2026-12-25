@@ -2,8 +2,18 @@ rules_version = '2';
 
 // Firebase Storage Security Rules for مكتبة الأثر
 // Deploy in Firebase Console -> Storage -> Rules
-// Note: Because this project uses a named Firestore database (not (default)),
-// Storage rules validate the verified owner email and optional Firebase Auth Custom Claims (`role`).
+//
+// IMPORTANT ARCHITECTURE NOTE:
+// This project uses a named Firestore database (`ai-studio-586a6bd3-c4c1-42f4-8fc3-97de37086931`).
+// Firebase Storage Security Rules CANNOT call `firestore.get()` on a named database.
+// Therefore Storage Rules validate verified Firebase Auth Custom Claims (`request.auth.token.role`),
+// synced from a trusted Admin SDK environment (Standard/Blaze project).
+//
+// If your project is on Starter Tier (without Admin SDK / Cloud Functions), you may temporarily
+// authorize ONLY your sole owner Firebase Auth UID below (never hardcode emails in client JS):
+//   || request.auth.uid == 'REPLACE_WITH_SOLE_OWNER_UID'
+// Update that single UID line if ownership is ever transferred.
+
 service firebase.storage {
   match /b/{bucket}/o {
 
@@ -16,57 +26,81 @@ service firebase.storage {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
-    function isEditorClaim() {
-      return isVerified() && (
-        (request.auth.token.email is string && request.auth.token.email.lower() == 'goblin00078@gmail.com')
-        || request.auth.token.role == 'super_admin'
-        || request.auth.token.role == 'admin'
-        || request.auth.token.role == 'editor'
-      );
+    function hasClaimRole(roles) {
+      return isVerified()
+        && request.auth.token.role is string
+        && request.auth.token.role in roles;
     }
 
-    function isValidImage() {
-      return request.resource.contentType.matches('image/(webp|jpeg|png)')
+    function isAdminClaim() {
+      return hasClaimRole(['super_admin', 'admin']);
+    }
+
+    function isEditorClaim() {
+      return hasClaimRole(['super_admin', 'admin', 'editor']);
+    }
+
+    function isSafePathId(val) {
+      return val is string && val.matches('^[a-zA-Z0-9_\\-]{1,64}$');
+    }
+
+    function isSafeFileName(fileName) {
+      return fileName is string
+        && fileName.size() >= 1
+        && fileName.size() <= 180
+        && fileName.matches('^[a-zA-Z0-9._\\-]+$')
+        && !fileName.matches('.*\\.(exe|dll|bat|cmd|sh|ps1|js|mjs|ts|html|htm|svg|php|py|rb|jar|msi|apk)$');
+    }
+
+    function isValidImage(fileName) {
+      return isSafeFileName(fileName)
+        && fileName.matches('.*\\.(webp|jpg|jpeg|png|WEBP|JPG|JPEG|PNG)$')
+        && request.resource.contentType is string
+        && request.resource.contentType.matches('image/(webp|jpeg|png)')
+        && request.resource.size > 0
         && request.resource.size <= 15 * 1024 * 1024;
     }
 
-    function isValidPdf() {
-      return request.resource.contentType == 'application/pdf'
+    function isValidPdf(fileName) {
+      return isSafeFileName(fileName)
+        && fileName.matches('.*\\.(pdf|PDF)$')
+        && request.resource.contentType == 'application/pdf'
+        && request.resource.size > 0
         && request.resource.size <= 150 * 1024 * 1024;
     }
 
-    // Book covers & thumbnails
+    // Book covers & thumbnails (delete restricted to Admin / Super Admin)
     match /books/{bookId}/cover/{fileName} {
-      allow read: if true;
-      allow create, update: if isEditorClaim() && isValidImage();
-      allow delete: if isEditorClaim();
+      allow read: if isSafePathId(bookId) && isSafeFileName(fileName);
+      allow create, update: if isSafePathId(bookId) && isEditorClaim() && isValidImage(fileName);
+      allow delete: if isSafePathId(bookId) && isAdminClaim();
     }
 
     match /books/{bookId}/thumbs/{fileName} {
-      allow read: if true;
-      allow create, update: if isEditorClaim() && isValidImage();
-      allow delete: if isEditorClaim();
+      allow read: if isSafePathId(bookId) && isSafeFileName(fileName);
+      allow create, update: if isSafePathId(bookId) && isEditorClaim() && isValidImage(fileName);
+      allow delete: if isSafePathId(bookId) && isAdminClaim();
     }
 
-    // Book pages (WebP / JPEG / PNG)
+    // Book pages (WebP / JPEG / PNG — delete restricted to Admin / Super Admin)
     match /books/{bookId}/pages/{fileName} {
-      allow read: if true;
-      allow create, update: if isEditorClaim() && isValidImage();
-      allow delete: if isEditorClaim();
+      allow read: if isSafePathId(bookId) && isSafeFileName(fileName);
+      allow create, update: if isSafePathId(bookId) && isEditorClaim() && isValidImage(fileName);
+      allow delete: if isSafePathId(bookId) && isAdminClaim();
     }
 
-    // Book PDF downloads
+    // Book PDF downloads (delete restricted to Admin / Super Admin)
     match /books/{bookId}/pdf/{fileName} {
-      allow read: if true;
-      allow create, update: if isEditorClaim() && isValidPdf();
-      allow delete: if isEditorClaim();
+      allow read: if isSafePathId(bookId) && isSafeFileName(fileName);
+      allow create, update: if isSafePathId(bookId) && isEditorClaim() && isValidPdf(fileName);
+      allow delete: if isSafePathId(bookId) && isAdminClaim();
     }
 
-    // Author photos
+    // Author photos (delete restricted to Admin / Super Admin)
     match /authors/{authorId}/{fileName} {
-      allow read: if true;
-      allow create, update: if isEditorClaim() && isValidImage();
-      allow delete: if isEditorClaim();
+      allow read: if isSafePathId(authorId) && isSafeFileName(fileName);
+      allow create, update: if isSafePathId(authorId) && isEditorClaim() && isValidImage(fileName);
+      allow delete: if isSafePathId(authorId) && isAdminClaim();
     }
   }
 }
