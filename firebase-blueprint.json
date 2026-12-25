@@ -27,7 +27,7 @@
         },
         "theme": {
           "type": "string",
-          "enum": ["light", "sepia", "dark"],
+          "enum": ["light", "dark"],
           "description": "Preferred reading room theme."
         },
         "soundEnabled": {

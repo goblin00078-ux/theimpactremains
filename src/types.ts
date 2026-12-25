@@ -1,5 +1,5 @@
 export type ViewMode = 'auto' | 'single' | 'spread';
-export type ThemeMode = 'light' | 'sepia' | 'dark';
+export type ThemeMode = 'light' | 'dark';
 
 export interface ChapterEntry {
   id: string;

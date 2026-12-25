@@ -47,7 +47,7 @@ export function loadLocalPrefs(): ReaderPreferences {
           ? parsed.viewMode
           : DEFAULT_PREFS.viewMode,
       theme:
-        parsed.theme === 'dark' || parsed.theme === 'sepia' || parsed.theme === 'light'
+        parsed.theme === 'dark' || parsed.theme === 'light'
           ? parsed.theme
           : DEFAULT_PREFS.theme,
       soundEnabled:

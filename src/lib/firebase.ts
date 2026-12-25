@@ -150,11 +150,19 @@ export async function ensureAndLoadReaderProfile(
           ? data.viewMode
           : fallbackPrefs.viewMode;
       const theme: ThemeMode =
-        data.theme === 'dark' || data.theme === 'sepia' || data.theme === 'light'
+        data.theme === 'dark' || data.theme === 'light'
           ? data.theme
           : fallbackPrefs.theme;
       const soundEnabled =
         typeof data.soundEnabled === 'boolean' ? data.soundEnabled : fallbackPrefs.soundEnabled;
+      if (data.theme !== 'dark' && data.theme !== 'light') {
+        await updateDoc(docRef, {
+          viewMode,
+          theme,
+          soundEnabled,
+          updatedAt: serverTimestamp(),
+        });
+      }
       return {
         currentPage: clampPage(typeof data.currentPage === 'number' ? data.currentPage : fallbackPage),
         prefs: { viewMode, theme, soundEnabled },

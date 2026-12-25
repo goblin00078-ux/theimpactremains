@@ -77,30 +77,33 @@ export function BookLogo({ orientation = 'horizontal' }: BookLogoProps) {
       </svg>
 
       {/* Authentic cover calligraphy — razor-sharp transparent wordmark */}
-      <img
-        src={assetUrl('/book-title-dark.png')}
-        alt={BOOK_METADATA.title}
-        referrerPolicy="no-referrer"
-        draggable={false}
+      <span
         className={cn(
-          'block w-auto shrink-0 select-none object-contain dark:hidden',
-          isStacked
-            ? 'hidden h-[19px] [@media(min-height:540px)]:block'
-            : 'h-[26px] min-[360px]:h-[29px] sm:h-[33px]'
+          'shrink-0 items-center',
+          isStacked ? 'hidden [@media(min-height:540px)]:inline-flex' : 'inline-flex'
         )}
-      />
-      <img
-        src={assetUrl('/book-title-light.png')}
-        alt={BOOK_METADATA.title}
-        referrerPolicy="no-referrer"
-        draggable={false}
-        className={cn(
-          'hidden w-auto shrink-0 select-none object-contain',
-          isStacked
-            ? 'h-[19px] [@media(min-height:540px)]:dark:block'
-            : 'h-[26px] min-[360px]:h-[29px] sm:h-[33px] dark:block'
-        )}
-      />
+      >
+        <img
+          src={assetUrl('/book-title-dark.png')}
+          alt={BOOK_METADATA.title}
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className={cn(
+            'block w-auto shrink-0 select-none object-contain dark:hidden',
+            isStacked ? 'h-[19px]' : 'h-[26px] min-[360px]:h-[29px] sm:h-[33px]'
+          )}
+        />
+        <img
+          src={assetUrl('/book-title-light.png')}
+          alt={BOOK_METADATA.title}
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className={cn(
+            'hidden w-auto shrink-0 select-none object-contain dark:block',
+            isStacked ? 'h-[19px]' : 'h-[26px] min-[360px]:h-[29px] sm:h-[33px]'
+          )}
+        />
+      </span>
     </span>
   );
 }

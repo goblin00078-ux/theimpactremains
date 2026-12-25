@@ -63,40 +63,8 @@
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 
-  .sepia {
-    /* Warm Archival Paper Reading Mode */
-    --canvas: #efe6d5;
-    --canvas-mid: #e6dac4;
-    --canvas-deep: #d9cbb0;
-    --surface: rgba(250, 243, 230, 0.88);
-    --surface-solid: #faf3e6;
-    --surface-elevated: #f5ebd8;
-    --border-hairline: rgba(68, 48, 24, 0.11);
-    --border-strong: rgba(68, 48, 24, 0.22);
-    --ink: #2c2116;
-    --ink-muted: #6c5a46;
-    --accent: #82531f;
-    --accent-bright: #a87132;
-    --accent-hover: #643e14;
-    --accent-soft: rgba(130, 83, 31, 0.11);
-    --brass-top: #d4a664;
-    --brass-mid: #9c6f33;
-    --brass-bottom: #734d1d;
-    --paper-edge: #efe4ce;
-    --paper-edge-line: #cbbca1;
-    --inner-highlight: inset 0 1px 0 rgba(255, 248, 232, 0.78);
-    --glass-shadow:
-      0 20px 50px -18px rgba(58, 40, 18, 0.2),
-      0 4px 12px -2px rgba(58, 40, 18, 0.07),
-      inset 0 1px 0 rgba(255, 248, 232, 0.82);
-  }
-
   .book-page-image {
     transition: filter 220ms ease;
-  }
-
-  .sepia .book-page-image {
-    filter: sepia(0.22) saturate(0.95) contrast(0.98) brightness(0.97);
   }
 
   .dark .book-page-image {

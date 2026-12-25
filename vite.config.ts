@@ -8,7 +8,7 @@ import {VitePWA} from 'vite-plugin-pwa';
 function resolveSiteUrl(): string {
   const explicit = (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim();
   if (explicit) return explicit.replace(/\/+$/, '');
-  const cnamePath = path.resolve(__dirname, 'public/CNAME');
+  const cnamePath = path.resolve(import.meta.dirname, 'public/CNAME');
   if (fs.existsSync(cnamePath)) {
     const raw = fs.readFileSync(cnamePath, 'utf8').trim().split(/\s+/)[0] || '';
     const cleaned = raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
@@ -16,12 +16,7 @@ function resolveSiteUrl(): string {
       return `https://${cleaned}`;
     }
   }
-  const ghRepo = (process.env.GITHUB_REPOSITORY || '').trim();
-  if (ghRepo.includes('/')) {
-    const [owner, repo] = ghRepo.split('/');
-    return `https://${owner.toLowerCase()}.github.io/${repo}`;
-  }
-  return 'https://goblin00078-ux.github.io/theimpactremains';
+  return 'https://theimpactremains.goblin00078.workers.dev';
 }
 
 export default defineConfig(() => {
@@ -152,8 +147,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -169,7 +164,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

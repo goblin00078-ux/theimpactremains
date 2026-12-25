@@ -219,50 +219,6 @@ export function BookInfoModal({ open, onClose, onOpenShare }: BookInfoModalProps
                   />
                 </div>
               </div>
-
-              <div className="mt-6 hidden border-t border-[var(--border-hairline)] pt-5 sm:block">
-                <h4 className="text-xs font-semibold text-[var(--ink-muted)]">
-                  اختصارات لوحة المفاتيح
-                </h4>
-                <div className="mt-3 grid grid-cols-3 gap-x-6 gap-y-2 text-xs text-[var(--ink)]/90">
-                  <div className="flex items-center justify-between gap-2">
-                    <span>الصفحة التالية</span>
-                    <kbd className="font-mono-num rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] shadow-2xs">
-                      ←
-                    </kbd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>الصفحة السابقة</span>
-                    <kbd className="font-mono-num rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] shadow-2xs">
-                      →
-                    </kbd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>ملء الشاشة</span>
-                    <kbd className="font-mono-num rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] shadow-2xs">
-                      F
-                    </kbd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>كتم / تشغيل الصوت</span>
-                    <kbd className="font-mono-num rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] shadow-2xs">
-                      M
-                    </kbd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>إشارة مرجعية</span>
-                    <kbd className="font-mono-num rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] shadow-2xs">
-                      B
-                    </kbd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>الغلاف / النهاية</span>
-                    <kbd className="font-mono-num rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] shadow-2xs">
-                      Home/End
-                    </kbd>
-                  </div>
-                </div>
-              </div>
             </div>
           </motion.div>
         </motion.div>

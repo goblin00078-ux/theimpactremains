@@ -169,11 +169,10 @@ function ReaderApp() {
     });
   }, []);
 
-  // Apply theme classes (.dark / .sepia) and night-mode page dimmer on <html>
+  // Apply theme class (.dark) and night-mode page dimmer on <html>
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', prefs.theme === 'dark');
-    root.classList.toggle('sepia', prefs.theme === 'sepia');
     root.style.setProperty('--night-page-dim', String(nightDim));
   }, [prefs.theme, nightDim]);
 
@@ -537,17 +536,9 @@ function ReaderApp() {
   }, [prefs.soundEnabled, updatePrefs, showToast]);
 
   const handleToggleTheme = useCallback(() => {
-    const next: ThemeMode =
-      prefs.theme === 'light' ? 'sepia' : prefs.theme === 'sepia' ? 'dark' : 'light';
+    const next: ThemeMode = prefs.theme === 'light' ? 'dark' : 'light';
     updatePrefs({ theme: next });
-    showToast(
-      next === 'sepia'
-        ? 'وضع الورق الدافئ (سيبيا)'
-        : next === 'dark'
-        ? 'الوضع الليلي'
-        : 'الوضع النهاري',
-      1800
-    );
+    showToast(next === 'dark' ? 'الوضع الليلي' : 'الوضع النهاري', 1800);
   }, [prefs.theme, updatePrefs, showToast]);
 
   // Global keyboard shortcuts (RTL-native arrows)

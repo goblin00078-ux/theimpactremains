@@ -16,7 +16,6 @@ import {
   VolumeX,
   Moon,
   Sun,
-  Sunset,
   ZoomIn,
   ZoomOut,
   ChevronRight,
@@ -446,25 +445,11 @@ export function LeftSpreadRail({
           type="button"
           whileTap={{ scale: 0.92 }}
           onClick={onToggleTheme}
-          aria-label={
-            theme === 'light'
-              ? 'وضع الورق الدافئ (سيبيا)'
-              : theme === 'sepia'
-              ? 'الوضع الليلي'
-              : 'الوضع النهاري'
-          }
-          title={
-            theme === 'light'
-              ? 'وضع الورق الدافئ (سيبيا)'
-              : theme === 'sepia'
-              ? 'الوضع الليلي'
-              : 'الوضع النهاري'
-          }
+          aria-label={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
+          title={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
           className={cn(railBtn, 'h-7 w-7 [@media(min-height:420px)]:h-8 [@media(min-height:420px)]:w-8 [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9')}
         >
           {theme === 'light' ? (
-            <Sunset className="h-[16px] w-[16px] [@media(min-height:420px)]:h-[17px] [@media(min-height:420px)]:w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
-          ) : theme === 'sepia' ? (
             <Moon className="h-[16px] w-[16px] [@media(min-height:420px)]:h-[17px] [@media(min-height:420px)]:w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
           ) : (
             <Sun className="h-[16px] w-[16px] [@media(min-height:420px)]:h-[17px] [@media(min-height:420px)]:w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />

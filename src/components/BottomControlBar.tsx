@@ -12,7 +12,6 @@ import {
   BookOpen,
   Smartphone,
   Sun,
-  Sunset,
   Moon,
   QrCode,
   Plus,
@@ -433,17 +432,11 @@ export function BottomControlBar({
                     className={mobileMenuItem}
                   >
                     {theme === 'light' ? (
-                      <Sunset className="h-4 w-4 text-[var(--accent)]" />
-                    ) : theme === 'sepia' ? (
                       <Moon className="h-4 w-4 text-[var(--accent)]" />
                     ) : (
                       <Sun className="h-4 w-4 text-[var(--accent)]" />
                     )}
-                    {theme === 'light'
-                      ? 'ورق دافئ (سيبيا)'
-                      : theme === 'sepia'
-                      ? 'الوضع الليلي'
-                      : 'الوضع النهاري'}
+                    {theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
                   </button>
 
                   <div className="my-1 border-t border-[var(--border-hairline)]" />
@@ -582,25 +575,11 @@ export function BottomControlBar({
               type="button"
               whileTap={{ scale: 0.92 }}
               onClick={onToggleTheme}
-              aria-label={
-                theme === 'light'
-                  ? 'وضع الورق الدافئ (سيبيا)'
-                  : theme === 'sepia'
-                  ? 'الوضع الليلي'
-                  : 'الوضع النهاري'
-              }
-              title={
-                theme === 'light'
-                  ? 'وضع الورق الدافئ (سيبيا)'
-                  : theme === 'sepia'
-                  ? 'الوضع الليلي'
-                  : 'الوضع النهاري'
-              }
+              aria-label={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
+              title={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
               className={iconBtn}
             >
               {theme === 'light' ? (
-                <Sunset className="h-4 w-4" strokeWidth={1.85} />
-              ) : theme === 'sepia' ? (
                 <Moon className="h-4 w-4" strokeWidth={1.85} />
               ) : (
                 <Sun className="h-4 w-4" strokeWidth={1.85} />
