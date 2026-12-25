@@ -521,7 +521,7 @@ export function LibraryView({
 
       <main
         id="library-top"
-        className="mx-auto max-w-[1200px] px-[max(1rem,var(--safe-x))] pb-7 pt-8 sm:px-[max(1.5rem,var(--safe-x))] sm:pt-12 lg:px-[max(2rem,var(--safe-x))]"
+        className="mx-auto max-w-[1200px] px-[max(1rem,var(--safe-x))] pb-20 pt-8 sm:px-[max(1.5rem,var(--safe-x))] sm:pt-12 lg:px-[max(2rem,var(--safe-x))]"
       >
         {releaseAlerts.length > 0 && (
           <ReleaseAlertBanner alerts={releaseAlerts} onOpenBook={onOpenBook} />
