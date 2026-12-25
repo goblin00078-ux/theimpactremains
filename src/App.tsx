@@ -679,6 +679,18 @@ function ReaderApp() {
     [showToast]
   );
 
+  const handleUnsubscribedFromRelease = useCallback(
+    (bookId: string) => {
+      setSubscribedBookIds((prev) => {
+        const next = prev.filter((id) => id !== bookId);
+        saveSubscribedBookIds(next);
+        return next;
+      });
+      showToast('تم إلغاء تنبيه الإصدار', 2000);
+    },
+    [showToast]
+  );
+
   const handleToggleWatermark = useCallback(() => {
     setPrefs((prev) => {
       const next = { ...prev, watermarkEnabled: !prev.watermarkEnabled };
@@ -693,7 +705,7 @@ function ReaderApp() {
 
   const handleDeleteAllData = useCallback(async () => {
     if (user && cloudReady) {
-      await deleteAllReaderCloudData(user);
+      await deleteAllReaderCloudData(user, subscribedBookIds);
       await signOutReader();
     }
     clearAllLocalReaderData();
@@ -707,7 +719,7 @@ function ReaderApp() {
     setSubscribedBookIds([]);
     setCloudReady(false);
     showToast('تم حذف جميع بياناتك بنجاح');
-  }, [user, cloudReady, showToast]);
+  }, [user, cloudReady, subscribedBookIds, showToast]);
 
   const handleSignIn = useCallback(async () => {
     try {
@@ -877,11 +889,14 @@ function ReaderApp() {
         />
         <ReleaseAlertModal
           book={alertBook}
+          user={user}
           defaultEmail={user?.email}
           isWishlisted={Boolean(alertBook && wishlistIds.includes(alertBook.id))}
           isSubscribed={Boolean(alertBook && subscribedBookIds.includes(alertBook.id))}
+          onSignIn={handleSignIn}
           onToggleWishlist={handleToggleWishlist}
           onSubscribed={handleSubscribedToRelease}
+          onUnsubscribed={handleUnsubscribedFromRelease}
           onClose={() => setAlertBook(null)}
         />
         <PrivacyModal
@@ -991,6 +1006,7 @@ function ReaderApp() {
               className="relative z-40 shrink-0"
             >
               <TopBar
+                bookId={activeBookId}
                 user={user}
                 authLoading={authLoading}
                 bookmarkCount={bookmarks.length}
@@ -1152,6 +1168,7 @@ function ReaderApp() {
 
       <TableOfContentsDrawer
         open={tocOpen}
+        bookId={activeBookId}
         currentPage={currentPage}
         theme={prefs.theme}
         nightDim={nightDim}
@@ -1162,6 +1179,7 @@ function ReaderApp() {
 
       <BookmarksDrawer
         open={bookmarksOpen}
+        bookId={activeBookId}
         currentPage={currentPage}
         isSpread={isSpread}
         bookmarks={bookmarks}
@@ -1175,6 +1193,7 @@ function ReaderApp() {
 
       <ThumbnailsModal
         open={thumbnailsOpen}
+        bookId={activeBookId}
         currentPage={currentPage}
         bookmarkedPages={bookmarkedPages}
         onClose={() => setThumbnailsOpen(false)}

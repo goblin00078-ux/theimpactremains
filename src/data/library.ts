@@ -1,5 +1,15 @@
 import type { BookThemePalette, LibraryBookEntry } from '../types';
-import { BOOK_METADATA, TOTAL_PAGES, getPageThumbUrl } from './bookData';
+import {
+  BOOK_METADATA,
+  PDF_DOWNLOAD_URL,
+  TABLE_OF_CONTENTS,
+  TOTAL_PAGES,
+  estimateRemainingReadingMinutes,
+  getChapterForPage,
+  getPageImageUrl,
+  getPageThumbUrl,
+  getPrintedPageLabel,
+} from './bookData';
 import { assetUrl } from '../lib/assetUrl';
 
 export const DEFAULT_BOOK_ID = 'the-impact-remains';
@@ -163,9 +173,15 @@ export const LIBRARY_BOOKS: LibraryBookEntry[] = [
     title: BOOK_METADATA.title,
     subtitle: BOOK_METADATA.subtitle,
     author: BOOK_METADATA.author,
+    authorShort: BOOK_METADATA.authorShort,
     edition: BOOK_METADATA.edition,
     city: BOOK_METADATA.city,
     year: BOOK_METADATA.year,
+    depositNumber: BOOK_METADATA.depositNumber,
+    isbn: BOOK_METADATA.isbn,
+    isbnBarcodeUrl: assetUrl('/isbn-barcode.png'),
+    pdfDownloadUrl: PDF_DOWNLOAD_URL,
+    pdfFilename: 'يبقى-الأثر-خالد-محمد-البلاهدي.pdf',
     category: 'سيرة ومذكرات صحفية',
     summary: BOOK_METADATA.summary,
     totalPages: TOTAL_PAGES,
@@ -173,6 +189,12 @@ export const LIBRARY_BOOKS: LibraryBookEntry[] = [
     coverThumbUrl: getPageThumbUrl(1),
     wordmarkDarkUrl: assetUrl('/book-title-dark.png'),
     wordmarkLightUrl: assetUrl('/book-title-light.png'),
+    tableOfContents: TABLE_OF_CONTENTS,
+    getPageImageUrl,
+    getPageThumbUrl,
+    getPrintedPageLabel,
+    getChapterForPage,
+    estimateRemainingReadingMinutes,
     palette: LIBRARY_HOME_PALETTE,
     coverVisual: {
       bgLight: '#f8f5ee',

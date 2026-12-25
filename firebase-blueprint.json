@@ -225,9 +225,15 @@
     },
     "ReleaseSubscription": {
       "title": "ReleaseSubscription",
-      "description": "Create-only email notification request for an upcoming book release. Never publicly readable.",
+      "description": "Verified-user email notification request for an upcoming book release using deterministic {bookId}_{uid} ID to prevent duplicates and spam.",
       "type": "object",
       "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the authenticated, email-verified subscriber."
+        },
         "bookId": {
           "type": "string",
           "maxLength": 64,
@@ -238,7 +244,7 @@
           "type": "string",
           "maxLength": 160,
           "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
-          "description": "Subscriber email address."
+          "description": "Verified subscriber email address matching auth token."
         },
         "createdAt": {
           "type": "string",
@@ -246,7 +252,7 @@
           "description": "Server timestamp when subscribed."
         }
       },
-      "required": ["bookId", "email", "createdAt"]
+      "required": ["ownerId", "bookId", "email", "createdAt"]
     }
   },
   "firestore": {
@@ -272,7 +278,7 @@
     },
     "/releaseSubscriptions/{subId}": {
       "schema": { "$ref": "#/entities/ReleaseSubscription" },
-      "description": "Write-only release alert email subscriptions; reads, lists, updates, and deletes are strictly denied."
+      "description": "Verified-user release alert subscriptions keyed by {bookId}_{uid}; list and update are denied, get/delete are strictly owner-only."
     }
   }
 }

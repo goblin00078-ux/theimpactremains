@@ -70,9 +70,15 @@ export interface LibraryBookEntry {
   title: string;
   subtitle: string;
   author: string;
+  authorShort?: string;
   edition: string;
   city: string;
   year: string;
+  depositNumber?: string;
+  isbn?: string;
+  isbnBarcodeUrl?: string;
+  pdfDownloadUrl?: string;
+  pdfFilename?: string;
   category: string;
   summary: string;
   totalPages?: number;
@@ -80,6 +86,12 @@ export interface LibraryBookEntry {
   coverThumbUrl?: string;
   wordmarkDarkUrl?: string;
   wordmarkLightUrl?: string;
+  tableOfContents?: ChapterEntry[];
+  getPageImageUrl?: (pdfPage: number) => string;
+  getPageThumbUrl?: (pdfPage: number) => string;
+  getPrintedPageLabel?: (pdfPage: number) => string;
+  getChapterForPage?: (pdfPage: number) => ChapterEntry;
+  estimateRemainingReadingMinutes?: (pdfPage: number) => number;
   palette: BookThemePalette;
   /** Preview-only backdrop tint for coming-soon typographic covers */
   coverVisual: {

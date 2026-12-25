@@ -3,11 +3,13 @@ import { AnimatePresence, motion } from 'framer-motion';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  ArrowUpDown,
   Bell,
   BookOpen,
   CheckCircle2,
   Clock,
   Heart,
+  LayoutGrid,
   LogOut,
   Moon,
   QrCode,
@@ -182,20 +184,28 @@ export function LibraryView({
   const [searchQuery, setSearchQuery] = useState('');
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
   const currentYear = new Date().getFullYear();
   const wishlistSet = useMemo(() => new Set(wishlistIds), [wishlistIds]);
 
-  // Dismiss account dropdown on outside click or Escape key
+  // Dismiss account and sort dropdowns on outside click or Escape key
   useEffect(() => {
-    if (!accountMenuOpen) return;
+    if (!accountMenuOpen && !sortMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false);
       }
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
+        setSortMenuOpen(false);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAccountMenuOpen(false);
+      if (e.key === 'Escape') {
+        setAccountMenuOpen(false);
+        setSortMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -203,7 +213,7 @@ export function LibraryView({
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [accountMenuOpen]);
+  }, [accountMenuOpen, sortMenuOpen]);
 
   // Avoid leaving filter stuck on hidden wishlist tab once emptied
   useEffect(() => {
@@ -624,77 +634,130 @@ export function LibraryView({
                 )}
               </div>
 
-              {/* Flexible sort control */}
-              <select
-                value={sortBy}
-                onChange={(e) =>
-                  setSortBy(
-                    e.target.value as 'default' | 'newest' | 'oldest' | 'progress' | 'continue'
-                  )
-                }
-                aria-label="ترتيب الرف"
-                className="h-9 cursor-pointer rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors focus:border-[var(--accent)] focus:outline-none"
-              >
-                <option value="default">الترتيب</option>
-                <option value="newest">الأحدث</option>
-                <option value="oldest">الأقدم</option>
-                <option value="progress">الأكثر قراءة</option>
-                <option value="continue">متابعة القراءة</option>
-              </select>
+              {/* Icon-only flexible sort control */}
+              <div ref={sortMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setSortMenuOpen((v) => !v)}
+                  aria-expanded={sortMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="ترتيب الرف"
+                  title="ترتيب الرف"
+                  className={cn(
+                    'inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors',
+                    sortBy !== 'default' || sortMenuOpen
+                      ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                  )}
+                >
+                  <ArrowUpDown className="h-4 w-4" />
+                </button>
+                <AnimatePresence>
+                  {sortMenuOpen && (
+                    <motion.div
+                      role="menu"
+                      aria-label="خيارات الترتيب"
+                      initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                      transition={{ duration: 0.14 }}
+                      className="luxury-panel absolute left-0 top-11 z-40 w-40 overflow-hidden rounded-xl p-1.5"
+                    >
+                      {[
+                        { id: 'default' as const, label: 'الافتراضي' },
+                        { id: 'newest' as const, label: 'الأحدث' },
+                        { id: 'oldest' as const, label: 'الأقدم' },
+                        { id: 'progress' as const, label: 'الأكثر قراءة' },
+                        { id: 'continue' as const, label: 'متابعة القراءة' },
+                      ].map((opt) => {
+                        const active = sortBy === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            onClick={() => {
+                              setSortBy(opt.id);
+                              setSortMenuOpen(false);
+                            }}
+                            className={cn(
+                              'flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-right text-xs font-medium transition-colors',
+                              active
+                                ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                                : 'text-[var(--ink)] hover:bg-[var(--accent-soft)]/50'
+                            )}
+                          >
+                            <span>{opt.label}</span>
+                            {active && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
 
-              {/* Interactive segmented filter */}
+              {/* Icon-only segmented filter */}
               <div
                 role="tablist"
                 aria-label="تصفية الإصدارات"
-                className="flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1"
+                className="flex h-9 items-center gap-0.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-0.5"
               >
                 {[
-                  { id: 'all' as const, label: 'الكل' },
-                  { id: 'available' as const, label: 'متاح الآن' },
-                  { id: 'coming-soon' as const, label: 'قريباً' },
+                  { id: 'all' as const, label: 'الكل', Icon: LayoutGrid },
+                  { id: 'available' as const, label: 'متاح الآن', Icon: BookOpen },
+                  { id: 'coming-soon' as const, label: 'قريباً', Icon: Clock },
                   ...(wishlistIds.length > 0
-                    ? [{ id: 'wishlist' as const, label: `قائمتي (${wishlistIds.length})` }]
+                    ? [
+                        {
+                          id: 'wishlist' as const,
+                          label: `قائمتي (${wishlistIds.length})`,
+                          Icon: Heart,
+                        },
+                      ]
                     : []),
-                ].map((tab) => {
-                  const active = filter === tab.id;
+                ].map(({ id, label, Icon }) => {
+                  const active = filter === id;
                   return (
                     <button
-                      key={tab.id}
+                      key={id}
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      onClick={() => setFilter(tab.id)}
+                      aria-label={label}
+                      title={label}
+                      onClick={() => setFilter(id)}
                       className={cn(
-                        'whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors sm:px-3',
+                        'relative inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
                         active
-                          ? 'bg-[var(--surface-solid)] text-[var(--ink)] shadow-xs'
+                          ? 'bg-[var(--surface-solid)] text-[var(--accent)] shadow-xs'
                           : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                       )}
                     >
-                      {tab.label}
+                      <Icon className={cn('h-4 w-4', id === 'wishlist' && active && 'fill-current')} />
+                      {id === 'wishlist' && (
+                        <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
+                      )}
                     </button>
                   );
                 })}
               </div>
 
-              {/* Light / Dark theme toggle in shelf toolbar */}
+              {/* Icon-only Light / Dark theme toggle */}
               <button
                 type="button"
                 onClick={onToggleTheme}
                 aria-label={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
                 title={theme === 'light' ? 'الوضع الليلي' : 'الوضع النهاري'}
-                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
                 {theme === 'light' ? (
-                  <>
-                    <Moon className="h-3.5 w-3.5" />
-                    <span>ليلي</span>
-                  </>
+                  <Moon className="h-4 w-4" />
                 ) : (
-                  <>
-                    <Sun className="h-3.5 w-3.5" />
-                    <span>نهاري</span>
-                  </>
+                  <Sun className="h-4 w-4" />
                 )}
               </button>
             </div>

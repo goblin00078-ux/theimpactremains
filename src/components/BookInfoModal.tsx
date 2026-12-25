@@ -1,9 +1,7 @@
 import { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Download, QrCode, WifiOff, CheckCircle2, Trash2, Award, ShieldCheck } from 'lucide-react';
-import { BOOK_METADATA, PDF_DOWNLOAD_URL, getPageThumbUrl } from '../data/bookData';
-import { DEFAULT_BOOK_ID } from '../data/library';
-import { assetUrl } from '../lib/assetUrl';
+import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useOfflinePack } from '../hooks/useOfflinePack';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -32,6 +30,9 @@ export function BookInfoModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
   const offline = useOfflinePack(bookId);
+  const book = getBookById(bookId);
+  if (!book) return null;
+  const coverUrl = book.coverThumbUrl ?? book.getPageThumbUrl?.(1) ?? '';
 
   return (
     <AnimatePresence>
@@ -75,52 +76,64 @@ export function BookInfoModal({
 
             <div className="quiet-scroll flex-1 overflow-y-auto p-4 sm:p-6">
               <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:items-start sm:gap-6 sm:text-right">
-                <div className="w-32 shrink-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] shadow-[0_18px_40px_-14px_rgba(0,0,0,0.3)] sm:w-44 sm:rounded-lg">
-                  <img
-                    src={getPageThumbUrl(1)}
-                    alt={`غلاف كتاب ${BOOK_METADATA.title}`}
-                    referrerPolicy="no-referrer"
-                    className="h-auto w-full object-cover"
-                  />
-                </div>
+                {coverUrl && (
+                  <div className="w-32 shrink-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] shadow-[0_18px_40px_-14px_rgba(0,0,0,0.3)] sm:w-44 sm:rounded-lg">
+                    <img
+                      src={coverUrl}
+                      alt={`غلاف كتاب ${book.title}`}
+                      referrerPolicy="no-referrer"
+                      className="h-auto w-full object-cover"
+                    />
+                  </div>
+                )}
 
                 <div className="w-full min-w-0 flex-1">
                   <div className="mb-1 flex justify-center sm:justify-start">
-                    <img
-                      src={assetUrl('/book-title-dark.png')}
-                      alt={BOOK_METADATA.title}
-                      referrerPolicy="no-referrer"
-                      draggable={false}
-                      className="block h-10 w-auto select-none object-contain dark:hidden sm:h-12"
-                    />
-                    <img
-                      src={assetUrl('/book-title-light.png')}
-                      alt={BOOK_METADATA.title}
-                      referrerPolicy="no-referrer"
-                      draggable={false}
-                      className="hidden h-10 w-auto select-none object-contain dark:block sm:h-12"
-                    />
+                    {book.wordmarkDarkUrl && book.wordmarkLightUrl ? (
+                      <>
+                        <img
+                          src={book.wordmarkDarkUrl}
+                          alt={book.title}
+                          referrerPolicy="no-referrer"
+                          draggable={false}
+                          className="block h-10 w-auto select-none object-contain dark:hidden sm:h-12"
+                        />
+                        <img
+                          src={book.wordmarkLightUrl}
+                          alt={book.title}
+                          referrerPolicy="no-referrer"
+                          draggable={false}
+                          className="hidden h-10 w-auto select-none object-contain dark:block sm:h-12"
+                        />
+                      </>
+                    ) : (
+                      <h3 className="font-display text-2xl font-bold text-[var(--ink)] sm:text-3xl">
+                        {book.title}
+                      </h3>
+                    )}
                   </div>
                   <p className="mt-1 text-sm font-semibold text-[var(--accent)] sm:text-base sm:font-medium">
-                    {BOOK_METADATA.subtitle}
+                    {book.subtitle}
                   </p>
                   <p className="mt-1 text-xs text-[var(--ink-muted)] sm:text-sm">
-                    المؤلف: {BOOK_METADATA.author}
+                    المؤلف: {book.author}
                   </p>
                   <p className="mt-3 text-[13px] leading-relaxed text-[var(--ink)]/90 sm:mt-4 sm:text-sm">
-                    {BOOK_METADATA.summary}
+                    {book.summary}
                   </p>
 
                   <div className="mt-4 flex flex-col gap-2.5 sm:mt-5 sm:flex-row sm:flex-wrap sm:items-center">
-                    <motion.a
-                      whileTap={{ scale: 0.96 }}
-                      href={PDF_DOWNLOAD_URL}
-                      download="يبقى-الأثر-خالد-محمد-البلاهدي.pdf"
-                      className="btn-brass inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold sm:h-auto sm:w-auto sm:py-2.5"
-                    >
-                      <Download className="h-4 w-4 shrink-0" />
-                      تحميل النسخة الكاملة (PDF)
-                    </motion.a>
+                    {book.pdfDownloadUrl && (
+                      <motion.a
+                        whileTap={{ scale: 0.96 }}
+                        href={book.pdfDownloadUrl}
+                        download={book.pdfFilename || `${book.slug}.pdf`}
+                        className="btn-brass inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold sm:h-auto sm:w-auto sm:py-2.5"
+                      >
+                        <Download className="h-4 w-4 shrink-0" />
+                        تحميل النسخة الكاملة (PDF)
+                      </motion.a>
+                    )}
                     <motion.button
                       type="button"
                       whileTap={{ scale: 0.95 }}
@@ -151,7 +164,7 @@ export function BookInfoModal({
                               ? `جارٍ حفظ الصفحات (${offline.downloaded}/${offline.total})`
                               : offline.status === 'error'
                               ? 'تعذر الحفظ — تأكد من الاتصال وحاول مجدداً'
-                              : 'حفظ الكتاب للقراءة دون إنترنت (~9 MB)'}
+                              : `حفظ الكتاب للقراءة دون إنترنت (~${offline.estimatedSizeMb} MB)`}
                           </span>
                         </div>
                         {offline.status === 'downloading' ? (
@@ -203,46 +216,60 @@ export function BookInfoModal({
                 <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-3 py-2.5 text-center sm:text-right">
                   <dt className="text-[11px] font-medium text-[var(--ink-muted)]">الطبعة</dt>
                   <dd className="mt-1 text-[13px] font-semibold text-[var(--ink)] sm:text-sm sm:font-medium">
-                    {BOOK_METADATA.edition}
+                    {book.edition}
                   </dd>
                 </div>
                 <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-3 py-2.5 text-center sm:text-right">
                   <dt className="text-[11px] font-medium text-[var(--ink-muted)]">مكان وسنة النشر</dt>
                   <dd className="mt-1 text-[13px] font-semibold text-[var(--ink)] sm:text-sm sm:font-medium">
-                    {BOOK_METADATA.city} · {BOOK_METADATA.year}
+                    {book.city} · {book.year}
                   </dd>
                 </div>
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-3 py-2.5 text-center sm:text-right">
-                  <dt className="text-[11px] font-medium text-[var(--ink-muted)]">عدد الصفحات</dt>
-                  <dd className="font-mono-num mt-1 text-[13px] font-semibold text-[var(--ink)] sm:text-sm sm:font-medium">
-                    {BOOK_METADATA.totalPdfPages} صفحة
-                    <span className="mt-0.5 block text-[10px] font-normal text-[var(--ink-muted)]">
-                      ({BOOK_METADATA.printedPagesCount} مرقّمة)
-                    </span>
-                  </dd>
-                </div>
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-3 py-2.5 text-center sm:text-right">
-                  <dt className="text-[11px] font-medium text-[var(--ink-muted)]">رقم الإيداع</dt>
-                  <dd className="font-mono-num mt-1 text-[13px] font-semibold text-[var(--ink)] sm:text-sm sm:font-medium">
-                    {BOOK_METADATA.depositNumber}
-                  </dd>
-                </div>
+                {book.totalPages && (
+                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-3 py-2.5 text-center sm:text-right">
+                    <dt className="text-[11px] font-medium text-[var(--ink-muted)]">عدد الصفحات</dt>
+                    <dd className="font-mono-num mt-1 text-[13px] font-semibold text-[var(--ink)] sm:text-sm sm:font-medium">
+                      {book.totalPages} صفحة
+                      {book.printedPagesCount ? (
+                        <span className="mt-0.5 block text-[10px] font-normal text-[var(--ink-muted)]">
+                          ({book.printedPagesCount} مرقّمة)
+                        </span>
+                      ) : null}
+                    </dd>
+                  </div>
+                )}
+                {book.depositNumber && (
+                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-3 py-2.5 text-center sm:text-right">
+                    <dt className="text-[11px] font-medium text-[var(--ink-muted)]">رقم الإيداع</dt>
+                    <dd className="font-mono-num mt-1 text-[13px] font-semibold text-[var(--ink)] sm:text-sm sm:font-medium">
+                      {book.depositNumber}
+                    </dd>
+                  </div>
+                )}
               </dl>
 
-              <div className="mt-3 flex flex-col items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-4 py-3 sm:mt-4 sm:flex-row">
-                <span className="text-xs font-medium text-[var(--ink-muted)]">
-                  الرقم المعياري الدولي (ISBN)
-                </span>
-                <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-white p-1.5 shadow-2xs">
-                  <img
-                    src={assetUrl('/isbn-barcode.png')}
-                    alt="ISBN 9786030696451"
-                    referrerPolicy="no-referrer"
-                    draggable={false}
-                    className="h-auto w-[132px] select-none object-contain sm:w-[126px]"
-                  />
+              {book.isbn && (
+                <div className="mt-3 flex flex-col items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/65 px-4 py-3 sm:mt-4 sm:flex-row">
+                  <span className="text-xs font-medium text-[var(--ink-muted)]">
+                    الرقم المعياري الدولي (ISBN)
+                  </span>
+                  {book.isbnBarcodeUrl ? (
+                    <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-white p-1.5 shadow-2xs">
+                      <img
+                        src={book.isbnBarcodeUrl}
+                        alt={`ISBN ${book.isbn}`}
+                        referrerPolicy="no-referrer"
+                        draggable={false}
+                        className="h-auto w-[132px] select-none object-contain sm:w-[126px]"
+                      />
+                    </div>
+                  ) : (
+                    <span className="font-mono-num text-xs font-semibold text-[var(--ink)]">
+                      {book.isbn}
+                    </span>
+                  )}
                 </div>
-              </div>
+              )}
 
               {/* Quick reader options: completion certificate, subtle watermark, privacy */}
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4">

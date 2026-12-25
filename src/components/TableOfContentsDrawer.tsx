@@ -1,21 +1,15 @@
 import { useState, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Search, Clock, ChevronRight, ChevronLeft, SunMedium } from 'lucide-react';
-import {
-  TABLE_OF_CONTENTS,
-  TOTAL_PAGES,
-  getChapterForPage,
-  getAdjacentChapters,
-  estimateRemainingReadingMinutes,
-  BOOK_METADATA,
-} from '../data/bookData';
-import type { ThemeMode } from '../types';
+import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
+import type { ChapterEntry, ThemeMode } from '../types';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { sanitizeSearchQuery } from '../lib/sanitize';
 import { cn } from '../lib/cn';
 
 interface TableOfContentsDrawerProps {
   open: boolean;
+  bookId?: string;
   currentPage: number;
   theme: ThemeMode;
   nightDim: number;
@@ -26,6 +20,7 @@ interface TableOfContentsDrawerProps {
 
 export function TableOfContentsDrawer({
   open,
+  bookId = DEFAULT_BOOK_ID,
   currentPage,
   theme,
   nightDim,
@@ -37,21 +32,37 @@ export function TableOfContentsDrawer({
   const drawerRef = useRef<HTMLElement>(null);
   useFocusTrap(drawerRef, open);
 
-  const activeChapter = getChapterForPage(currentPage);
-  const { prev: prevChapter, next: nextChapter } = getAdjacentChapters(currentPage);
-  const progressPercent = Math.round(((currentPage - 1) / Math.max(1, TOTAL_PAGES - 1)) * 100);
-  const remainingMinutes = estimateRemainingReadingMinutes(currentPage);
+  const book = getBookById(bookId) ?? getBookById(DEFAULT_BOOK_ID);
+  const tocEntries: ChapterEntry[] = book?.tableOfContents ?? [];
+  const totalPages = book?.totalPages ?? 1;
+  const activeChapter =
+    book?.getChapterForPage?.(currentPage) ??
+    tocEntries[0] ?? {
+      id: `page-${currentPage}`,
+      title: `صفحة ${currentPage}`,
+      pdfPage: currentPage,
+      printedPage: null,
+      section: 'chapter' as const,
+    };
+  const currentTocIdx = tocEntries.findIndex((c) => c.id === activeChapter.id);
+  const prevChapter = currentTocIdx > 0 ? tocEntries[currentTocIdx - 1] : null;
+  const nextChapter =
+    currentTocIdx >= 0 && currentTocIdx < tocEntries.length - 1
+      ? tocEntries[currentTocIdx + 1]
+      : null;
+  const progressPercent = Math.round(((currentPage - 1) / Math.max(1, totalPages - 1)) * 100);
+  const remainingMinutes = book?.estimateRemainingReadingMinutes?.(currentPage) ?? 0;
 
   const filtered = useMemo(() => {
     const q = sanitizeSearchQuery(query);
-    if (!q) return TABLE_OF_CONTENTS;
-    return TABLE_OF_CONTENTS.filter(
+    if (!q) return tocEntries;
+    return tocEntries.filter(
       (entry) =>
         entry.title.toLowerCase().includes(q) ||
         String(entry.pdfPage) === q ||
         (entry.printedPage !== null && String(entry.printedPage) === q)
     );
-  }, [query]);
+  }, [query, tocEntries]);
 
   return (
     <AnimatePresence>
@@ -83,7 +94,8 @@ export function TableOfContentsDrawer({
               <div>
                 <h2 className="font-display text-2xl font-bold leading-snug">الفهرس</h2>
                 <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                  {BOOK_METADATA.title} · {BOOK_METADATA.authorShort}
+                  {book?.title ?? ''}
+                  {book?.authorShort || book?.author ? ` · ${book?.authorShort || book?.author}` : ''}
                 </p>
               </div>
               <button

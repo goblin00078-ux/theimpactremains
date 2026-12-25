@@ -17,11 +17,12 @@ import {
 } from 'lucide-react';
 import { BookLogo } from './BookLogo';
 import { PWAInstallButton } from './PWAInstallButton';
-import { PDF_DOWNLOAD_URL, TOTAL_PAGES } from '../data/bookData';
+import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import { cn } from '../lib/cn';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface TopBarProps {
+  bookId?: string;
   user: User | null;
   authLoading: boolean;
   bookmarkCount: number;
@@ -40,6 +41,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
+  bookId = DEFAULT_BOOK_ID,
   user,
   authLoading,
   bookmarkCount,
@@ -56,6 +58,10 @@ export function TopBar({
   onGoHome,
   onBackToLibrary,
 }: TopBarProps) {
+  const book = getBookById(bookId) ?? getBookById(DEFAULT_BOOK_ID);
+  const totalPages = book?.totalPages ?? 90;
+  const pdfUrl = book?.pdfDownloadUrl;
+  const pdfFilename = book?.pdfFilename || `${book?.slug ?? 'book'}.pdf`;
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -354,7 +360,7 @@ export function TopBar({
                   className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-right text-sm font-medium transition-colors hover:bg-[var(--accent-soft)]"
                 >
                   <LayoutGrid className="h-4 w-4 text-[var(--accent)]" />
-                  معرض الصفحات ({TOTAL_PAGES} صفحة)
+                  معرض الصفحات ({totalPages} صفحة)
                 </button>
                 <button
                   type="button"
@@ -367,15 +373,17 @@ export function TopBar({
                   <Info className="h-4 w-4 text-[var(--accent)]" />
                   عن الكتاب والمؤلف
                 </button>
-                <a
-                  href={PDF_DOWNLOAD_URL}
-                  download="يبقى-الأثر-خالد-محمد-البلاهدي.pdf"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-right text-sm font-medium transition-colors hover:bg-[var(--accent-soft)]"
-                >
-                  <Download className="h-4 w-4 text-[var(--accent)]" />
-                  تحميل الكتاب (PDF)
-                </a>
+                {pdfUrl && (
+                  <a
+                    href={pdfUrl}
+                    download={pdfFilename}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-right text-sm font-medium transition-colors hover:bg-[var(--accent-soft)]"
+                  >
+                    <Download className="h-4 w-4 text-[var(--accent)]" />
+                    تحميل الكتاب (PDF)
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => {

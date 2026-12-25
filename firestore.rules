@@ -206,24 +206,43 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Validation Blueprint: ReleaseSubscription (create-only, PII isolated)
+    // Validation Blueprint: ReleaseSubscription (verified-user create-only, anti-spam & PII isolated)
     function isValidReleaseSubscription(data) {
-      return data.keys().hasAll(['bookId', 'email', 'createdAt'])
-        && data.keys().hasOnly(['bookId', 'email', 'createdAt'])
+      return data.keys().hasAll(['ownerId', 'bookId', 'email', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'bookId', 'email', 'createdAt'])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
         && isValidBookId(data.bookId)
         && data.email is string
         && data.email.size() >= 5
         && data.email.size() <= 160
         && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && request.auth.token.email is string
+        && data.email == request.auth.token.email.lower()
         && data.createdAt is timestamp;
     }
 
-    // Write-only release notification subscriptions (never readable from client SDKs)
+    // Verified-user release notification subscriptions (deterministic ID prevents duplicates; no list/update; PII isolated)
     match /releaseSubscriptions/{subId} {
-      allow get, list, update, delete: if false;
+      allow get: if isValidId(subId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if false;
+
       allow create: if isValidId(subId)
+        && isVerifiedUser()
         && isValidReleaseSubscription(incoming())
+        && subId == incoming().bookId + '_' + request.auth.uid
         && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isValidId(subId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
     }
 
     // Private reader profile and progress

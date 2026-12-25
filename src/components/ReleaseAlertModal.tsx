@@ -1,33 +1,39 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, CheckCircle2, Heart, Mail, X } from 'lucide-react';
+import { Bell, CheckCircle2, Heart, LogIn, Mail, Trash2, X } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import type { LibraryBookEntry } from '../types';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { isValidEmailAddress } from '../lib/sanitize';
-import { subscribeToReleaseAlert } from '../lib/firebase';
+import { subscribeToReleaseAlert, unsubscribeFromReleaseAlert } from '../lib/firebase';
 
 interface ReleaseAlertModalProps {
   book: LibraryBookEntry | null;
+  user: User | null;
   defaultEmail?: string | null;
   isWishlisted: boolean;
   isSubscribed: boolean;
+  onSignIn: () => void;
   onToggleWishlist: (bookId: string) => void;
   onSubscribed: (bookId: string) => void;
+  onUnsubscribed?: (bookId: string) => void;
   onClose: () => void;
 }
 
 export function ReleaseAlertModal({
   book,
+  user,
   defaultEmail,
   isWishlisted,
   isSubscribed,
+  onSignIn,
   onToggleWishlist,
   onSubscribed,
+  onUnsubscribed,
   onClose,
 }: ReleaseAlertModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, Boolean(book));
-  const [email, setEmail] = useState(defaultEmail || '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [browserPerm, setBrowserPerm] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -36,29 +42,43 @@ export function ReleaseAlertModal({
       : 'unsupported'
   );
 
+  const verifiedEmail =
+    user && user.emailVerified && user.email ? user.email.trim().toLowerCase() : (defaultEmail || '').trim().toLowerCase();
+  const canSubscribeWithEmail = Boolean(user && user.emailVerified && isValidEmailAddress(verifiedEmail));
+
   useEffect(() => {
     if (!book) return;
     setError(null);
-    if (defaultEmail) {
-      setEmail((prev) => prev || defaultEmail);
-    }
-  }, [book, defaultEmail]);
+  }, [book, user]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!book) return;
-    const trimmed = email.trim();
-    if (!isValidEmailAddress(trimmed)) {
-      setError('يرجى إدخال بريد إلكتروني صحيح.');
+    if (!user || !user.emailVerified || !user.email) {
+      setError('يرجى تسجيل الدخول بحساب Google موثّق لتفعيل تنبيه البريد.');
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
-      await subscribeToReleaseAlert(book.id, trimmed);
+      await subscribeToReleaseAlert(user, book.id);
       onSubscribed(book.id);
     } catch {
       setError('تعذر حفظ الاشتراك الآن. حاول مجدداً بعد لحظات.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUnsubscribe = async () => {
+    if (!book || !user || !user.emailVerified) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await unsubscribeFromReleaseAlert(user, book.id);
+      onUnsubscribed?.(book.id);
+    } catch {
+      setError('تعذر إلغاء الاشتراك الآن. حاول مجدداً بعد لحظات.');
     } finally {
       setSubmitting(false);
     }
@@ -131,36 +151,38 @@ export function ReleaseAlertModal({
                 {isWishlisted ? 'محفوظ في قائمة «أرغب بقراءته»' : 'إضافة إلى قائمة «أرغب بقراءته»'}
               </button>
 
-              {/* Email release subscription */}
+              {/* Verified-user email release subscription */}
               {isSubscribed ? (
-                <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>تم تسجيل تنبيهك بنجاح — سنخبرك فور صدور هذا الكتاب.</span>
+                <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
+                  <div className="flex items-center gap-2.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>تم تسجيل تنبيهك بنجاح — سنخبرك فور صدور هذا الكتاب.</span>
+                  </div>
+                  {canSubscribeWithEmail && onUnsubscribed && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleUnsubscribe()}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-muted)] transition-colors hover:text-red-600 disabled:opacity-50 dark:hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      إلغاء الاشتراك
+                    </button>
+                  )}
                 </div>
-              ) : (
+              ) : canSubscribeWithEmail ? (
                 <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2.5">
-                  <label
-                    htmlFor="release-alert-email"
-                    className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink)]"
-                  >
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink)]">
                     <Mail className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <span>نبّهني عبر البريد فور الصدور</span>
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id="release-alert-email"
-                      type="email"
-                      required
+                    <span>نبّهني عبر بريدي الموثّق فور الصدور</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div
                       dir="ltr"
-                      maxLength={160}
-                      value={email}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
-                        if (error) setError(null);
-                      }}
-                      placeholder="name@example.com"
-                      className="h-10 min-w-0 flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 text-left text-xs text-[var(--ink)] transition-colors focus:border-[var(--accent)] focus:outline-none"
-                    />
+                      className="flex h-10 min-w-0 flex-1 items-center truncate rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 text-left text-xs text-[var(--ink)]"
+                    >
+                      <span className="truncate">{verifiedEmail}</span>
+                    </div>
                     <button
                       type="submit"
                       disabled={submitting}
@@ -171,6 +193,20 @@ export function ReleaseAlertModal({
                   </div>
                   {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
                 </form>
+              ) : (
+                <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/75 p-3">
+                  <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+                    لحماية التنبيهات من الرسائل العشوائية، يتطلب الاشتراك بالبريد تسجيل الدخول بحساب Google الموثّق.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onSignIn}
+                    className="btn-brass flex h-10 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    تسجيل الدخول لتفعيل تنبيه البريد
+                  </button>
+                </div>
               )}
 
               {/* Optional browser notifications permission */}

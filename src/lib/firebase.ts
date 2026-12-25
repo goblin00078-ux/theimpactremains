@@ -508,16 +508,25 @@ export async function toggleCloudWishlist(
   }
 }
 
-export async function subscribeToReleaseAlert(bookId: string, email: string): Promise<void> {
-  const safeBookId = sanitizeBookId(bookId);
-  const cleanEmail = email.trim().toLowerCase().slice(0, 160);
-  if (!safeBookId || !isValidEmailAddress(cleanEmail)) {
-    throw new Error('يرجى إدخال بريد إلكتروني صحيح.');
+export function getReleaseSubscriptionDocId(bookId: string, uid: string): string {
+  return `${bookId}_${uid}`;
+}
+
+export async function subscribeToReleaseAlert(user: User, bookId: string): Promise<void> {
+  assertValidUid(user.uid);
+  if (!user.emailVerified || !user.email) {
+    throw new Error('يرجى تسجيل الدخول بحساب Google موثّق لتفعيل تنبيه البريد.');
   }
-  const subId = `sub-${safeBookId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const safeBookId = sanitizeBookId(bookId);
+  const cleanEmail = user.email.trim().toLowerCase().slice(0, 160);
+  if (!safeBookId || !isValidEmailAddress(cleanEmail)) {
+    throw new Error('تعذر التحقق من بيانات الاشتراك.');
+  }
+  const subId = getReleaseSubscriptionDocId(safeBookId, user.uid);
   const path = `releaseSubscriptions/${subId}`;
   try {
     await setDoc(doc(db, 'releaseSubscriptions', subId), {
+      ownerId: user.uid,
       bookId: safeBookId,
       email: cleanEmail,
       createdAt: serverTimestamp(),
@@ -527,10 +536,26 @@ export async function subscribeToReleaseAlert(bookId: string, email: string): Pr
   }
 }
 
+export async function unsubscribeFromReleaseAlert(user: User, bookId: string): Promise<void> {
+  assertValidUid(user.uid);
+  const safeBookId = sanitizeBookId(bookId);
+  if (!safeBookId) return;
+  const subId = getReleaseSubscriptionDocId(safeBookId, user.uid);
+  const path = `releaseSubscriptions/${subId}`;
+  try {
+    await deleteDoc(doc(db, 'releaseSubscriptions', subId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 /**
  * Deletes all user-owned Firestore documents (bookmarks, books/notes, wishlist, profile).
  */
-export async function deleteAllReaderCloudData(user: User): Promise<void> {
+export async function deleteAllReaderCloudData(
+  user: User,
+  subscribedBookIds: string[] = []
+): Promise<void> {
   assertValidUid(user.uid);
   const path = `users/${user.uid}`;
   try {
@@ -570,6 +595,18 @@ export async function deleteAllReaderCloudData(user: User): Promise<void> {
       );
       await Promise.all(notesSnap.docs.map((n) => deleteDoc(n.ref)));
       await deleteDoc(bookDoc.ref);
+    }
+
+    for (const rawBookId of subscribedBookIds) {
+      const safeBookId = sanitizeBookId(rawBookId);
+      if (!safeBookId) continue;
+      try {
+        await deleteDoc(
+          doc(db, 'releaseSubscriptions', getReleaseSubscriptionDocId(safeBookId, user.uid))
+        );
+      } catch {
+        // Ignore if subscription document does not exist
+      }
     }
 
     await deleteDoc(doc(db, 'users', user.uid));

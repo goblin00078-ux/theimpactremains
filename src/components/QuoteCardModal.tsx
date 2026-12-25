@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Download, Share2 } from 'lucide-react';
-import { BOOK_METADATA, getChapterForPage, getPrintedPageLabel } from '../data/bookData';
 import { DEFAULT_BOOK_ID, LIBRARY_HOME_PALETTE, getBookById } from '../data/library';
-import { assetUrl } from '../lib/assetUrl';
 import { sanitizePlainText } from '../lib/sanitize';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
@@ -87,7 +85,8 @@ function renderQuoteCard(
   brassBottom: string,
   bookTitle: string,
   bookSubtitle: string,
-  authorName: string
+  authorName: string,
+  printedInfo: string
 ) {
   const preset = ASPECT_OPTIONS.find((a) => a.id === ratio) ?? ASPECT_OPTIONS[0];
   const W = preset.width;
@@ -204,9 +203,6 @@ function renderQuoteCard(
   ctx.stroke();
   drawDiamond(W / 2, ruleY, 5);
 
-  const pageLabel = getPrintedPageLabel(pageNumber);
-  const printedInfo = pageNumber >= 6 && pageNumber <= 85 ? `صفحة ${pageLabel}` : pageLabel;
-
   ctx.fillStyle = '#241c13';
   ctx.font = `700 ${isWide ? 28 : 32}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
   ctx.fillText(chapterTitle, W / 2, ruleY + (isWide ? 56 : 70));
@@ -239,10 +235,13 @@ export function QuoteCardModal({
 
   const book = getBookById(bookId) ?? getBookById(DEFAULT_BOOK_ID);
   const palette = book?.palette ?? LIBRARY_HOME_PALETTE;
-  const bookTitle = book?.title ?? BOOK_METADATA.title;
-  const bookSubtitle = book?.subtitle ?? BOOK_METADATA.subtitle;
-  const authorName = book?.author ?? BOOK_METADATA.author;
-  const chapterTitle = getChapterForPage(pageNumber).title || initialLabel;
+  const bookTitle = book?.title ?? '';
+  const bookSubtitle = book?.subtitle ?? '';
+  const authorName = book?.author ?? '';
+  const wordmarkSrc = book?.wordmarkDarkUrl ?? '';
+  const pageLabel = book?.getPrintedPageLabel?.(pageNumber) ?? `صفحة ${pageNumber}`;
+  const printedInfo = /^\d+$/.test(pageLabel) ? `صفحة ${pageLabel}` : pageLabel;
+  const chapterTitle = book?.getChapterForPage?.(pageNumber).title || initialLabel || bookTitle;
 
   useEffect(() => {
     if (!open) return;
@@ -252,9 +251,11 @@ export function QuoteCardModal({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    const titleImg = new Image();
-    titleImg.crossOrigin = 'anonymous';
-    titleImg.src = assetUrl('/book-title-dark.png');
+    const titleImg = wordmarkSrc ? new Image() : null;
+    if (titleImg) {
+      titleImg.crossOrigin = 'anonymous';
+      titleImg.src = wordmarkSrc;
+    }
 
     const draw = () => {
       if (cancelled || !canvasRef.current) return;
@@ -263,26 +264,39 @@ export function QuoteCardModal({
         quoteText,
         chapterTitle,
         pageNumber,
-        titleImg.complete ? titleImg : null,
+        titleImg && titleImg.complete ? titleImg : null,
         ratio,
         palette.light.accent,
         palette.light.brassTop,
         palette.light.brassBottom,
         bookTitle,
         bookSubtitle,
-        authorName
+        authorName,
+        printedInfo
       );
     };
 
     const raf = requestAnimationFrame(draw);
-    titleImg.onload = draw;
+    if (titleImg) titleImg.onload = draw;
     document.fonts?.ready.then(draw).catch(() => {});
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf);
-      titleImg.onload = null;
+      if (titleImg) titleImg.onload = null;
     };
-  }, [open, quoteText, chapterTitle, pageNumber, ratio, palette, bookTitle, bookSubtitle, authorName]);
+  }, [
+    open,
+    quoteText,
+    chapterTitle,
+    pageNumber,
+    ratio,
+    palette,
+    bookTitle,
+    bookSubtitle,
+    authorName,
+    wordmarkSrc,
+    printedInfo,
+  ]);
 
   const handleDownload = () => {
     if (!canvasRef.current) return;
@@ -294,7 +308,6 @@ export function QuoteCardModal({
 
   const handleShare = async () => {
     if (!canvasRef.current) return;
-    const pageLabel = getPrintedPageLabel(pageNumber);
     try {
       const blob = await new Promise<Blob | null>((resolve) =>
         canvasRef.current?.toBlob((b) => resolve(b), 'image/png')

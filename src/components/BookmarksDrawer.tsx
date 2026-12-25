@@ -2,12 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Bookmark, Trash2, Cloud, Share2, Download } from 'lucide-react';
 import type { BookmarkItem } from '../types';
-import {
-  BOOK_METADATA,
-  TOTAL_PAGES,
-  getChapterForPage,
-  getPrintedPageLabel,
-} from '../data/bookData';
+import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import { FIELD_LIMITS } from '../lib/firebase';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { cn } from '../lib/cn';
@@ -15,6 +10,7 @@ import { QuoteCardModal } from './QuoteCardModal';
 
 interface BookmarksDrawerProps {
   open: boolean;
+  bookId?: string;
   currentPage: number;
   isSpread?: boolean;
   bookmarks: BookmarkItem[];
@@ -28,6 +24,7 @@ interface BookmarksDrawerProps {
 
 export function BookmarksDrawer({
   open,
+  bookId = DEFAULT_BOOK_ID,
   currentPage,
   isSpread = false,
   bookmarks,
@@ -41,7 +38,14 @@ export function BookmarksDrawer({
   const drawerRef = useRef<HTMLElement>(null);
   useFocusTrap(drawerRef, open);
 
-  const hasTwoVisiblePages = isSpread && currentPage >= 2 && currentPage < TOTAL_PAGES;
+  const book = getBookById(bookId) ?? getBookById(DEFAULT_BOOK_ID);
+  const totalPages = book?.totalPages ?? 90;
+  const bookTitle = book?.title ?? '';
+  const bookAuthor = book?.author ?? '';
+  const getPageLabel = (p: number) => book?.getPrintedPageLabel?.(p) ?? `صفحة ${p}`;
+  const getChapterTitle = (p: number) => book?.getChapterForPage?.(p).title ?? `صفحة ${p}`;
+
+  const hasTwoVisiblePages = isSpread && currentPage >= 2 && currentPage < totalPages;
   const rightSpreadPage = hasTwoVisiblePages
     ? currentPage % 2 === 0
       ? currentPage
@@ -63,7 +67,7 @@ export function BookmarksDrawer({
       : currentPage;
 
   const existingForTarget = bookmarks.find((b) => b.pageNumber === targetPage);
-  const defaultLabel = getChapterForPage(targetPage).title;
+  const defaultLabel = getChapterTitle(targetPage);
 
   const [label, setLabel] = useState(existingForTarget?.label ?? defaultLabel);
   const [note, setNote] = useState(existingForTarget?.note ?? '');
@@ -71,9 +75,9 @@ export function BookmarksDrawer({
   useEffect(() => {
     if (!open) return;
     const match = bookmarks.find((b) => b.pageNumber === targetPage);
-    setLabel(match?.label ?? getChapterForPage(targetPage).title);
+    setLabel(match?.label ?? (book?.getChapterForPage?.(targetPage).title ?? `صفحة ${targetPage}`));
     setNote(match?.note ?? '');
-  }, [open, targetPage, bookmarks]);
+  }, [open, targetPage, bookmarks, book]);
 
   const [quoteItem, setQuoteItem] = useState<{
     pageNumber: number;
@@ -88,14 +92,14 @@ export function BookmarksDrawer({
   const handleExportNotes = () => {
     if (bookmarks.length === 0) return;
     const lines: string[] = [
-      `ملاحظات وإشارات كتاب «${BOOK_METADATA.title}»`,
-      BOOK_METADATA.author,
+      `ملاحظات وإشارات كتاب «${bookTitle}»`,
+      bookAuthor,
       '─'.repeat(36),
       '',
     ];
     for (const bm of bookmarks) {
-      const pageLabel = getPrintedPageLabel(bm.pageNumber);
-      const chapter = getChapterForPage(bm.pageNumber).title;
+      const pageLabel = getPageLabel(bm.pageNumber);
+      const chapter = getChapterTitle(bm.pageNumber);
       lines.push(`• ${bm.label || chapter} (${pageLabel} - ملف ${bm.pageNumber})`);
       if (bm.note.trim()) {
         lines.push(`  ${bm.note.trim()}`);
@@ -106,7 +110,7 @@ export function BookmarksDrawer({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'ملاحظات-يبقى-الأثر.txt';
+    link.download = `ملاحظات-${(bookTitle || 'book').replace(/\s+/g, '-')}.txt`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -183,7 +187,7 @@ export function BookmarksDrawer({
                       >
                         <Bookmark className={cn('h-3 w-3', marked && 'fill-current')} />
                         <span>
-                          {sideLabel} · {getPrintedPageLabel(page)}
+                          {sideLabel} · {getPageLabel(page)}
                         </span>
                       </button>
                     );
@@ -192,7 +196,7 @@ export function BookmarksDrawer({
               )}
 
               <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
-                <span>الصفحة المحددة · {getPrintedPageLabel(targetPage)}</span>
+                <span>الصفحة المحددة · {getPageLabel(targetPage)}</span>
                 <span className="font-mono-num">ملف {targetPage}</span>
               </div>
               <input
@@ -277,7 +281,7 @@ export function BookmarksDrawer({
                             className="flex-1 text-right"
                           >
                             <div className="text-xs text-[var(--ink-muted)]">
-                              {getPrintedPageLabel(bm.pageNumber)} · ملف{' '}
+                              {getPageLabel(bm.pageNumber)} · ملف{' '}
                               <span className="font-mono-num">{bm.pageNumber}</span>
                             </div>
                             <p className="mt-1 text-sm font-semibold text-[var(--ink)]">
@@ -354,6 +358,7 @@ export function BookmarksDrawer({
 
       <QuoteCardModal
         open={quoteItem !== null}
+        bookId={bookId}
         pageNumber={quoteItem?.pageNumber ?? currentPage}
         initialLabel={quoteItem?.label ?? ''}
         initialNote={quoteItem?.note ?? ''}

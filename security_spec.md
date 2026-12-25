@@ -27,3 +27,10 @@
 10. **Value poisoning on update `/users/alice/bookmarks/page-05`**: `{ note: '<1500 chars>' }` -> Denied.
 11. **ID poisoning on `/users/alice/bookmarks/invalid$id!`**: invalid characters -> Denied.
 12. **Unverified email write to `/users/alice`**: `auth.token.email_verified = false` -> Denied.
+
+## 3. Release Subscriptions (`releaseSubscriptions/{subId}`) Invariants
+13. Anonymous or unverified writes to `/releaseSubscriptions/{subId}` -> Denied (`isVerifiedUser()` required).
+14. Spoofed `ownerId`, mismatched `email != request.auth.token.email.lower()`, or non-deterministic `subId != bookId + '_' + uid` -> Denied (prevents duplicate spam and subscribing other people's emails).
+15. Listing or updating `/releaseSubscriptions` -> Denied. `get` and `delete` are strictly owner-only (`existing().ownerId == request.auth.uid`).
+16. Allowing unauthenticated (signed-out) email subscriptions safely with rate-limiting and CAPTCHA requires a trusted backend (Cloud Function or Cloudflare Worker + Turnstile).
+

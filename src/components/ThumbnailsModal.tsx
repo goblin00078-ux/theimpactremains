@@ -1,27 +1,23 @@
 import { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Bookmark } from 'lucide-react';
-import {
-  TOTAL_PAGES,
-  getPageThumbUrl,
-  getPrintedPageLabel,
-  PAGE_ASPECT_RATIO,
-} from '../data/bookData';
+import { PAGE_ASPECT_RATIO } from '../data/bookData';
+import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { cn } from '../lib/cn';
 
 interface ThumbnailsModalProps {
   open: boolean;
+  bookId?: string;
   currentPage: number;
   bookmarkedPages: Set<number>;
   onClose: () => void;
   onSelectPage: (page: number) => void;
 }
 
-const ALL_PAGES = Array.from({ length: TOTAL_PAGES }, (_, i) => i + 1);
-
 export function ThumbnailsModal({
   open,
+  bookId = DEFAULT_BOOK_ID,
   currentPage,
   bookmarkedPages,
   onClose,
@@ -29,6 +25,11 @@ export function ThumbnailsModal({
 }: ThumbnailsModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
+  const book = getBookById(bookId) ?? getBookById(DEFAULT_BOOK_ID);
+  const totalPages = book?.totalPages ?? 0;
+  const allPages = Array.from({ length: totalPages }, (_, i) => i + 1);
+  const getThumb = (p: number) => book?.getPageThumbUrl?.(p) ?? '';
+  const getLabel = (p: number) => book?.getPrintedPageLabel?.(p) ?? String(p);
 
   return (
     <AnimatePresence>
@@ -60,7 +61,7 @@ export function ThumbnailsModal({
               <div>
                 <h2 className="font-display text-2xl font-bold leading-snug">معرض الصفحات</h2>
                 <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                  جميع صفحات الكتاب ({TOTAL_PAGES} صفحة) — اضغط على أي صفحة للانتقال المباشر
+                  جميع صفحات الكتاب ({totalPages} صفحة) — اضغط على أي صفحة للانتقال المباشر
                 </p>
               </div>
               <button
@@ -74,9 +75,10 @@ export function ThumbnailsModal({
             </div>
 
             <div className="quiet-scroll grid flex-1 grid-cols-3 gap-3 overflow-y-auto p-4 sm:grid-cols-4 sm:gap-4 md:grid-cols-6 lg:grid-cols-7">
-              {ALL_PAGES.map((page) => {
+              {allPages.map((page) => {
                 const isCurrent = page === currentPage;
                 const isMarked = bookmarkedPages.has(page);
+                const printedLabel = getLabel(page);
                 return (
                   <button
                     key={page}
@@ -97,7 +99,7 @@ export function ThumbnailsModal({
                       style={{ aspectRatio: String(PAGE_ASPECT_RATIO) }}
                     >
                       <img
-                        src={getPageThumbUrl(page)}
+                        src={getThumb(page)}
                         alt={`معاينة صفحة ${page}`}
                         loading="lazy"
                         decoding="async"
@@ -120,7 +122,7 @@ export function ThumbnailsModal({
                       )}
                     >
                       {page}
-                      {page >= 6 && page <= 85 ? ` · ص ${getPrintedPageLabel(page)}` : ''}
+                      {/^\d+$/.test(printedLabel) ? ` · ص ${printedLabel}` : ''}
                     </span>
                   </button>
                 );
