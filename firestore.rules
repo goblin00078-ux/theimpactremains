@@ -23,6 +23,13 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 160
+        && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -39,15 +46,31 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isRecentAuth() {
+      return isVerifiedUser()
+        && request.auth.token.auth_time is int
+        && (request.time.toMillis() - request.auth.token.auth_time * 1000) <= 600000;
+    }
+
     function isOwner(userId) {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
-    // Bootstrapped owner Super Admin + Firestore RBAC role lookup (never trusts client claims)
-    function isBootstrappedSuperAdmin() {
+    // Single authoritative owner stored in /systemConfig/ownership (never client-created, never email-matched)
+    function ownershipExists() {
+      return exists(/databases/$(database)/documents/systemConfig/ownership);
+    }
+
+    function currentOwnerUid() {
+      return ownershipExists()
+        ? get(/databases/$(database)/documents/systemConfig/ownership).data.ownerUid
+        : '';
+    }
+
+    function isSoleOwner() {
       return isVerifiedUser()
-        && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'goblin00078@gmail.com';
+        && ownershipExists()
+        && get(/databases/$(database)/documents/systemConfig/ownership).data.ownerUid == request.auth.uid;
     }
 
     function hasRoleDoc() {
@@ -55,24 +78,45 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/adminRoles/$(request.auth.uid));
     }
 
-    function callerRole() {
-      return get(/databases/$(database)/documents/adminRoles/$(request.auth.uid)).data.role;
+    function callerRoleDoc() {
+      return get(/databases/$(database)/documents/adminRoles/$(request.auth.uid)).data;
+    }
+
+    function isActiveRoleDoc() {
+      return hasRoleDoc()
+        && callerRoleDoc().get('status', 'active') == 'active';
     }
 
     function isSuperAdmin() {
-      return isBootstrappedSuperAdmin() || (hasRoleDoc() && callerRole() == 'super_admin');
+      return isSoleOwner();
     }
 
     function isAdmin() {
-      return isSuperAdmin() || (hasRoleDoc() && callerRole() == 'admin');
+      return isSoleOwner()
+        || (isActiveRoleDoc() && callerRoleDoc().role == 'admin');
     }
 
     function isEditor() {
-      return isAdmin() || (hasRoleDoc() && callerRole() == 'editor');
+      return isAdmin()
+        || (isActiveRoleDoc() && callerRoleDoc().role == 'editor');
     }
 
     function isViewer() {
-      return isEditor() || (hasRoleDoc() && callerRole() == 'viewer');
+      return isEditor()
+        || (isActiveRoleDoc() && callerRoleDoc().role == 'viewer');
+    }
+
+    function canPublishBooks() {
+      return isAdmin()
+        || (isActiveRoleDoc()
+            && callerRoleDoc().role == 'editor'
+            && callerRoleDoc().get('canPublish', false) == true);
+    }
+
+    function effectiveCallerRole() {
+      return isSoleOwner()
+        ? 'super_admin'
+        : (isActiveRoleDoc() ? callerRoleDoc().role : 'viewer');
     }
 
     function isSafeUrl(val) {
@@ -203,13 +247,91 @@ service cloud.firestore {
         && data.ownerId == request.auth.uid
         && isValidId(data.ownerId)
         && isValidBookId(data.bookId)
-        && data.email is string
-        && data.email.size() >= 5
-        && data.email.size() <= 160
-        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && isValidEmail(data.email)
         && request.auth.token.email is string
         && data.email == request.auth.token.email.lower()
         && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: OwnershipConfig (/systemConfig/ownership)
+    function isValidOwnershipConfig(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'ownerEmail', 'transferVersion', 'initializedBy', 'initializedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'ownerEmail', 'transferVersion', 'initializedBy', 'initializedAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidEmail(data.ownerEmail)
+        && data.transferVersion is int
+        && data.transferVersion >= 1
+        && data.initializedBy is string
+        && data.initializedBy.size() >= 1
+        && data.initializedBy.size() <= 128
+        && data.initializedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: OwnershipTransfer (/ownershipTransfers/active)
+    function isValidOwnershipTransfer(data) {
+      return data.keys().hasAll([
+          'fromUid', 'fromEmail', 'toEmail', 'toUid', 'status',
+          'recipientAcceptedAtMs', 'completedAtMs', 'createdAt', 'updatedAt', 'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUid', 'fromEmail', 'toEmail', 'toUid', 'status',
+          'recipientAcceptedAtMs', 'completedAtMs', 'createdAt', 'updatedAt', 'expiresAt'
+        ])
+        && isValidId(data.fromUid)
+        && isValidEmail(data.fromEmail)
+        && isValidEmail(data.toEmail)
+        && data.toUid is string
+        && data.toUid.size() <= 128
+        && (data.toUid == '' || isValidId(data.toUid))
+        && data.status is string
+        && (data.status == 'pending_recipient'
+            || data.status == 'accepted_by_recipient'
+            || data.status == 'completed'
+            || data.status == 'cancelled')
+        && data.recipientAcceptedAtMs is int
+        && data.recipientAcceptedAtMs >= 0
+        && data.completedAtMs is int
+        && data.completedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
+    // Validation Blueprint: AdminInvite (/adminInvites/{inviteId})
+    function isValidAdminInvite(data, inviteId) {
+      return data.keys().hasAll([
+          'id', 'email', 'displayName', 'role', 'canPublish', 'status',
+          'invitedByUid', 'invitedByEmail', 'acceptedByUid',
+          'createdAt', 'updatedAt', 'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'email', 'displayName', 'role', 'canPublish', 'status',
+          'invitedByUid', 'invitedByEmail', 'acceptedByUid',
+          'createdAt', 'updatedAt', 'expiresAt'
+        ])
+        && isValidId(data.id)
+        && data.id == inviteId
+        && isValidEmail(data.email)
+        && data.displayName is string
+        && data.displayName.size() <= 100
+        && data.role is string
+        && (data.role == 'admin' || data.role == 'editor' || data.role == 'viewer')
+        && data.canPublish is bool
+        && data.status is string
+        && (data.status == 'pending' || data.status == 'accepted' || data.status == 'revoked')
+        && isValidId(data.invitedByUid)
+        && isValidEmail(data.invitedByEmail)
+        && data.acceptedByUid is string
+        && data.acceptedByUid.size() <= 128
+        && (data.acceptedByUid == '' || isValidId(data.acceptedByUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.expiresAt is timestamp;
     }
 
     // Validation Blueprint: AdminRole
@@ -218,18 +340,19 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'role', 'assignedBy', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'email', 'displayName', 'role', 'assignedBy', 'createdAt', 'updatedAt'
+          'uid', 'email', 'displayName', 'role', 'status', 'canPublish',
+          'acceptedFromInviteId', 'assignedBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == uid
-        && data.email is string
-        && data.email.size() >= 5
-        && data.email.size() <= 160
-        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && isValidEmail(data.email)
         && data.displayName is string
         && data.displayName.size() <= 100
         && data.role is string
         && (data.role == 'super_admin' || data.role == 'admin' || data.role == 'editor' || data.role == 'viewer')
+        && (!('status' in data) || (data.status is string && (data.status == 'active' || data.status == 'suspended')))
+        && (!('canPublish' in data) || data.canPublish is bool)
+        && (!('acceptedFromInviteId' in data) || (data.acceptedFromInviteId is string && data.acceptedFromInviteId.size() <= 128))
         && data.assignedBy is string
         && data.assignedBy.size() <= 128
         && data.createdAt is timestamp
@@ -423,22 +546,25 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Validation Blueprint: AuditLog (append-only)
-    function isValidAuditLog(data) {
+    // Validation Blueprint: AuditLog (append-only, role verified server-side, optional result/diff)
+    function isValidAuditLog(data, expectedRole) {
       return data.keys().hasAll([
           'actorUid', 'actorEmail', 'actorRole', 'action',
           'targetType', 'targetId', 'targetTitle', 'details', 'createdAt'
         ])
         && data.keys().hasOnly([
           'actorUid', 'actorEmail', 'actorRole', 'action',
-          'targetType', 'targetId', 'targetTitle', 'details', 'createdAt'
+          'targetType', 'targetId', 'targetTitle', 'details',
+          'result', 'previousValue', 'nextValue', 'createdAt'
         ])
         && isValidId(data.actorUid)
         && data.actorUid == request.auth.uid
         && data.actorEmail is string
         && data.actorEmail.size() <= 160
+        && request.auth.token.email is string
+        && data.actorEmail.lower() == request.auth.token.email.lower()
         && data.actorRole is string
-        && (data.actorRole == 'super_admin' || data.actorRole == 'admin' || data.actorRole == 'editor' || data.actorRole == 'viewer')
+        && data.actorRole == expectedRole
         && data.action is string
         && data.action.size() >= 1
         && data.action.size() <= 80
@@ -451,29 +577,416 @@ service cloud.firestore {
         && data.targetTitle.size() <= 180
         && data.details is string
         && data.details.size() <= 500
+        && (!('result' in data) || (data.result in ['success', 'failed']))
+        && (!('previousValue' in data) || (data.previousValue is string && data.previousValue.size() <= 500))
+        && (!('nextValue' in data) || (data.nextValue is string && data.nextValue.size() <= 500))
         && data.createdAt is timestamp;
     }
 
-    // RBAC Admin Roles (Super Admin manages all; verified caller can read own role)
+    // Validation Blueprint: ReleaseAlert (in-app announcements)
+    function isValidReleaseAlert(data) {
+      return data.keys().hasAll([
+          'title', 'message', 'bookId', 'status',
+          'publishAt', 'expiresAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'message', 'bookId', 'status',
+          'publishAt', 'expiresAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.message is string
+        && data.message.size() >= 1
+        && data.message.size() <= 600
+        && data.bookId is string
+        && (data.bookId == '' || isValidBookId(data.bookId))
+        && data.status is string
+        && data.status in ['draft', 'scheduled', 'published', 'expired', 'archived']
+        && data.publishAt is timestamp
+        && data.expiresAt is timestamp
+        && data.expiresAt > data.publishAt
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AnalyticsEvent (PII-free, deterministic ID dedupes refreshes)
+    function isValidAnalyticsEvent(data, eventId) {
+      return data.keys().hasAll([
+          'dateKey', 'eventType', 'bookId', 'pageNumber', 'visitorKey', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'dateKey', 'eventType', 'bookId', 'pageNumber', 'visitorKey', 'createdAt'
+        ])
+        && data.dateKey is string
+        && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.eventType is string
+        && data.eventType in ['book_view', 'read_start', 'page_view']
+        && isValidBookId(data.bookId)
+        && data.pageNumber is int
+        && data.pageNumber >= 0
+        && data.pageNumber <= 2000
+        && data.visitorKey is string
+        && data.visitorKey.matches('^[a-f0-9]{16,32}$')
+        && data.createdAt == request.time
+        && (
+          (data.eventType == 'book_view' && data.pageNumber == 0
+            && eventId == data.dateKey + '_bv_' + data.bookId + '_' + data.visitorKey)
+          || (data.eventType == 'read_start' && data.pageNumber == 0
+            && eventId == data.dateKey + '_rs_' + data.bookId + '_' + data.visitorKey)
+          || (data.eventType == 'page_view' && data.pageNumber >= 1
+            && eventId == data.dateKey + '_pv_' + data.bookId + '_' + string(data.pageNumber) + '_' + data.visitorKey)
+        );
+    }
+
+    function isValidInviteAcceptanceAudit(data) {
+      let roleAfter = getAfter(/databases/$(database)/documents/adminRoles/$(request.auth.uid)).data;
+      return isVerifiedUser()
+        && data.action == 'invite_accepted'
+        && data.targetType == 'role'
+        && data.targetId == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/adminRoles/$(request.auth.uid))
+        && roleAfter.acceptedFromInviteId is string
+        && roleAfter.acceptedFromInviteId.size() >= 1
+        && roleAfter.role in ['admin', 'editor', 'viewer']
+        && roleAfter.get('status', 'active') == 'active'
+        && get(/databases/$(database)/documents/adminInvites/$(roleAfter.acceptedFromInviteId)).data.status == 'pending'
+        && getAfter(/databases/$(database)/documents/adminInvites/$(roleAfter.acceptedFromInviteId)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/adminInvites/$(roleAfter.acceptedFromInviteId)).data.acceptedByUid == request.auth.uid
+        && isValidAuditLog(data, roleAfter.role);
+    }
+
+    // Sole Ownership Record (/systemConfig/ownership)
+    // Clients can NEVER create or delete this document (prevents first-user auto-claim).
+    // Updates are ONLY permitted inside an atomic two-party Ownership Transfer batch.
+    match /systemConfig/{configId} {
+      allow get: if configId == 'ownership'
+        && isVerifiedUser()
+        && (
+          isSoleOwner()
+          || isAdmin()
+          || (
+            exists(/databases/$(database)/documents/ownershipTransfers/active)
+            && get(/databases/$(database)/documents/ownershipTransfers/active).data.toEmail == request.auth.token.email.lower()
+            && get(/databases/$(database)/documents/ownershipTransfers/active).data.status in ['pending_recipient', 'accepted_by_recipient']
+          )
+        );
+      allow list: if false;
+      allow create, delete: if false;
+
+      allow update: if configId == 'ownership'
+        && isSoleOwner()
+        && isRecentAuth()
+        && isValidOwnershipConfig(incoming())
+        && incoming().initializedBy == existing().initializedBy
+        && incoming().initializedAt == existing().initializedAt
+        && incoming().transferVersion == existing().transferVersion + 1
+        && incoming().ownerUid != existing().ownerUid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'ownerEmail', 'transferVersion', 'updatedAt'])
+        && exists(/databases/$(database)/documents/ownershipTransfers/active)
+        && get(/databases/$(database)/documents/ownershipTransfers/active).data.fromUid == request.auth.uid
+        && get(/databases/$(database)/documents/ownershipTransfers/active).data.status == 'accepted_by_recipient'
+        && get(/databases/$(database)/documents/ownershipTransfers/active).data.toUid == incoming().ownerUid
+        && get(/databases/$(database)/documents/ownershipTransfers/active).data.toEmail == incoming().ownerEmail
+        && request.time < get(/databases/$(database)/documents/ownershipTransfers/active).data.expiresAt
+        && getAfter(/databases/$(database)/documents/ownershipTransfers/active).data.status == 'completed'
+        && getAfter(/databases/$(database)/documents/adminRoles/$(incoming().ownerUid)).data.role == 'super_admin'
+        && getAfter(/databases/$(database)/documents/adminRoles/$(incoming().ownerUid)).data.status == 'active'
+        && !existsAfter(/databases/$(database)/documents/adminRoles/$(request.auth.uid));
+    }
+
+    // Two-party atomic Ownership Transfer workflow (/ownershipTransfers/active)
+    match /ownershipTransfers/{transferId} {
+      allow get: if transferId == 'active'
+        && isVerifiedUser()
+        && (
+          isSoleOwner()
+          || (resource != null && existing().fromUid == request.auth.uid)
+          || (resource != null && existing().toEmail == request.auth.token.email.lower())
+        );
+      allow list: if false;
+
+      allow create: if transferId == 'active'
+        && isSoleOwner()
+        && isRecentAuth()
+        && isValidOwnershipTransfer(incoming())
+        && incoming().fromUid == request.auth.uid
+        && request.auth.token.email is string
+        && incoming().fromEmail == request.auth.token.email.lower()
+        && incoming().toEmail != request.auth.token.email.lower()
+        && incoming().toUid == ''
+        && incoming().status == 'pending_recipient'
+        && incoming().recipientAcceptedAtMs == 0
+        && incoming().completedAtMs == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(25, 'h');
+
+      allow update: if transferId == 'active'
+        && isValidOwnershipTransfer(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          // Current owner cancels pending/accepted transfer
+          (
+            isSoleOwner()
+            && isRecentAuth()
+            && existing().status in ['pending_recipient', 'accepted_by_recipient']
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Current owner starts a fresh transfer after a completed/cancelled one
+          || (
+            isSoleOwner()
+            && isRecentAuth()
+            && existing().status in ['completed', 'cancelled']
+            && incoming().fromUid == request.auth.uid
+            && request.auth.token.email is string
+            && incoming().fromEmail == request.auth.token.email.lower()
+            && incoming().toEmail != request.auth.token.email.lower()
+            && incoming().toUid == ''
+            && incoming().status == 'pending_recipient'
+            && incoming().recipientAcceptedAtMs == 0
+            && incoming().completedAtMs == 0
+            && incoming().createdAt == request.time
+            && incoming().expiresAt > request.time
+            && incoming().expiresAt <= request.time + duration.value(25, 'h')
+          )
+          // Incoming recipient verifies their Google email and accepts ownership transfer
+          || (
+            isVerifiedUser()
+            && existing().status == 'pending_recipient'
+            && request.time < existing().expiresAt
+            && request.auth.token.email is string
+            && existing().toEmail == request.auth.token.email.lower()
+            && request.auth.uid != existing().fromUid
+            && incoming().status == 'accepted_by_recipient'
+            && incoming().toUid == request.auth.uid
+            && incoming().recipientAcceptedAtMs > 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'toUid', 'recipientAcceptedAtMs', 'updatedAt'])
+          )
+          // Incoming recipient declines
+          || (
+            isVerifiedUser()
+            && existing().status == 'pending_recipient'
+            && request.auth.token.email is string
+            && existing().toEmail == request.auth.token.email.lower()
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Current owner finalizes ownership transfer atomically after recipient accepted
+          || (
+            isSoleOwner()
+            && isRecentAuth()
+            && existing().fromUid == request.auth.uid
+            && existing().status == 'accepted_by_recipient'
+            && request.time < existing().expiresAt
+            && existing().toUid != ''
+            && existing().toUid != request.auth.uid
+            && incoming().status == 'completed'
+            && incoming().completedAtMs > 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAtMs', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/systemConfig/ownership).data.ownerUid == existing().toUid
+            && getAfter(/databases/$(database)/documents/systemConfig/ownership).data.ownerEmail == existing().toEmail
+            && getAfter(/databases/$(database)/documents/systemConfig/ownership).data.transferVersion == get(/databases/$(database)/documents/systemConfig/ownership).data.transferVersion + 1
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Verified email invitations bound to Firebase Auth UID upon Google sign-in
+    match /adminInvites/{inviteId} {
+      allow get: if isValidId(inviteId)
+        && isVerifiedUser()
+        && (
+          isAdmin()
+          || (
+            resource != null
+            && request.auth.token.email is string
+            && existing().email == request.auth.token.email.lower()
+          )
+        );
+      allow list: if isAdmin();
+
+      allow create: if isValidId(inviteId)
+        && isValidAdminInvite(incoming(), inviteId)
+        && incoming().status == 'pending'
+        && incoming().acceptedByUid == ''
+        && incoming().invitedByUid == request.auth.uid
+        && request.auth.token.email is string
+        && incoming().invitedByEmail == request.auth.token.email.lower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(15, 'd')
+        && (
+          isSoleOwner()
+          || (isAdmin() && incoming().role in ['editor', 'viewer'])
+        );
+
+      allow update: if isValidId(inviteId)
+        && isValidAdminInvite(incoming(), inviteId)
+        && incoming().updatedAt == request.time
+        && (
+          // Invited user accepts pending invite atomically and binds their real UID
+          (
+            isVerifiedUser()
+            && existing().status == 'pending'
+            && request.time < existing().expiresAt
+            && request.auth.token.email is string
+            && existing().email == request.auth.token.email.lower()
+            && incoming().status == 'accepted'
+            && incoming().acceptedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/adminRoles/$(request.auth.uid)).data.acceptedFromInviteId == inviteId
+            && getAfter(/databases/$(database)/documents/adminRoles/$(request.auth.uid)).data.role == existing().role
+            && getAfter(/databases/$(database)/documents/adminRoles/$(request.auth.uid)).data.status == 'active'
+          )
+          // Owner or permitted Admin revokes or refreshes a pending/revoked invite
+          || (
+            (isSoleOwner() || (isAdmin() && existing().role in ['editor', 'viewer'] && incoming().role in ['editor', 'viewer']))
+            && incoming().id == existing().id
+            && incoming().email == existing().email
+            && incoming().createdAt == existing().createdAt
+            && incoming().status in ['pending', 'revoked']
+            && incoming().acceptedByUid == ''
+            && incoming().expiresAt > request.time
+            && incoming().expiresAt <= request.time + duration.value(15, 'd')
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'canPublish', 'status', 'invitedByUid', 'invitedByEmail', 'acceptedByUid', 'updatedAt', 'expiresAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(inviteId)
+        && (
+          isSoleOwner()
+          || (isAdmin() && existing().role in ['editor', 'viewer'])
+        );
+    }
+
+    // RBAC Admin Roles (Owner record protected; hierarchy strictly enforced; self-escalation blocked)
     match /adminRoles/{uid} {
-      allow get: if isValidId(uid) && (isSuperAdmin() || isOwner(uid));
-      allow list: if isSuperAdmin();
+      allow get: if isValidId(uid) && (isSoleOwner() || isAdmin() || isOwner(uid));
+      allow list: if isSoleOwner() || isAdmin();
 
       allow create: if isValidId(uid)
-        && isSuperAdmin()
         && isValidAdminRole(incoming(), uid)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          // 1) Verified user accepting a valid pending invite (never super_admin)
+          (
+            isOwner(uid)
+            && incoming().acceptedFromInviteId is string
+            && incoming().acceptedFromInviteId.size() >= 1
+            && exists(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId))
+            && get(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId)).data.status == 'pending'
+            && request.auth.token.email is string
+            && get(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId)).data.email == request.auth.token.email.lower()
+            && request.time < get(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId)).data.expiresAt
+            && getAfter(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId)).data.status == 'accepted'
+            && getAfter(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId)).data.acceptedByUid == uid
+            && incoming().role == get(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId)).data.role
+            && incoming().role in ['admin', 'editor', 'viewer']
+            && incoming().get('status', 'active') == 'active'
+            && incoming().get('canPublish', false) == get(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId)).data.canPublish
+            && incoming().email == get(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId)).data.email
+            && incoming().assignedBy == get(/databases/$(database)/documents/adminInvites/$(incoming().acceptedFromInviteId)).data.invitedByUid
+          )
+          // 2) Sole owner assigning a known UID (never super_admin from normal form)
+          || (
+            isSoleOwner()
+            && uid != request.auth.uid
+            && incoming().role in ['admin', 'editor', 'viewer']
+            && incoming().assignedBy == request.auth.uid
+            && incoming().get('status', 'active') == 'active'
+          )
+          // 3) Admin assigning editor or viewer directly
+          || (
+            isAdmin()
+            && uid != request.auth.uid
+            && uid != currentOwnerUid()
+            && incoming().role in ['editor', 'viewer']
+            && incoming().assignedBy == request.auth.uid
+            && incoming().get('status', 'active') == 'active'
+          )
+          // 4) Atomic two-party Ownership Transfer promoting accepted recipient to super_admin
+          || (
+            isSoleOwner()
+            && isRecentAuth()
+            && uid != request.auth.uid
+            && incoming().role == 'super_admin'
+            && incoming().get('status', 'active') == 'active'
+            && incoming().get('canPublish', false) == true
+            && exists(/databases/$(database)/documents/ownershipTransfers/active)
+            && get(/databases/$(database)/documents/ownershipTransfers/active).data.status == 'accepted_by_recipient'
+            && get(/databases/$(database)/documents/ownershipTransfers/active).data.toUid == uid
+            && getAfter(/databases/$(database)/documents/systemConfig/ownership).data.ownerUid == uid
+          )
+        );
 
       allow update: if isValidId(uid)
-        && isSuperAdmin()
         && isValidAdminRole(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'assignedBy', 'updatedAt']);
+        && uid != request.auth.uid
+        && (
+          // 1) Sole owner managing non-owner team members (cannot modify owner record or create second super_admin)
+          (
+            isSoleOwner()
+            && uid != currentOwnerUid()
+            && incoming().role in ['admin', 'editor', 'viewer']
+            && incoming().assignedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'displayName', 'role', 'status', 'canPublish', 'assignedBy', 'updatedAt'
+            ])
+          )
+          // 2) Active Admin managing ONLY editors and viewers (cannot elevate to admin/super_admin or touch admins)
+          || (
+            isAdmin()
+            && uid != currentOwnerUid()
+            && existing().role in ['editor', 'viewer']
+            && incoming().role in ['editor', 'viewer']
+            && incoming().assignedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'status', 'canPublish', 'assignedBy', 'updatedAt'
+            ])
+          )
+          // 3) Atomic two-party Ownership Transfer promoting an existing team member to super_admin
+          || (
+            isSoleOwner()
+            && isRecentAuth()
+            && incoming().role == 'super_admin'
+            && incoming().get('status', 'active') == 'active'
+            && incoming().get('canPublish', false) == true
+            && exists(/databases/$(database)/documents/ownershipTransfers/active)
+            && get(/databases/$(database)/documents/ownershipTransfers/active).data.status == 'accepted_by_recipient'
+            && get(/databases/$(database)/documents/ownershipTransfers/active).data.toUid == uid
+            && getAfter(/databases/$(database)/documents/systemConfig/ownership).data.ownerUid == uid
+          )
+        );
 
-      allow delete: if isValidId(uid) && isSuperAdmin();
+      allow delete: if isValidId(uid)
+        && (
+          // Sole owner can revoke any non-owner role
+          (isSoleOwner() && uid != currentOwnerUid())
+          // Active Admin can revoke editors and viewers only
+          || (isAdmin() && uid != currentOwnerUid() && existing().role in ['editor', 'viewer'])
+          // Atomic two-party Ownership Transfer revoking the previous owner's adminRoles entry
+          || (
+            isSoleOwner()
+            && isRecentAuth()
+            && uid == request.auth.uid
+            && exists(/databases/$(database)/documents/ownershipTransfers/active)
+            && get(/databases/$(database)/documents/ownershipTransfers/active).data.status == 'accepted_by_recipient'
+            && getAfter(/databases/$(database)/documents/systemConfig/ownership).data.ownerUid != uid
+          )
+        );
     }
 
     // Unified Public/CMS Book Catalog
@@ -495,7 +1008,11 @@ service cloud.firestore {
         && isValidCatalogBook(incoming(), bookId)
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          canPublishBooks()
+          || incoming().status in ['draft', 'coming-soon']
+        );
 
       allow update: if isValidBookId(bookId)
         && isEditor()
@@ -509,6 +1026,11 @@ service cloud.firestore {
           || (
             incoming().status != 'archived'
             && existing().status != 'archived'
+            && (
+              canPublishBooks()
+              || incoming().status == existing().status
+              || (existing().status in ['draft', 'coming-soon'] && incoming().status in ['draft', 'coming-soon'])
+            )
           )
         );
 
@@ -537,7 +1059,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
 
-        allow delete: if isValidBookId(bookId) && isValidId(pageId) && isEditor();
+        allow delete: if isValidBookId(bookId) && isValidId(pageId) && isAdmin();
       }
 
       // Dynamic per-book table of contents subcollection
@@ -563,7 +1085,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
 
-        allow delete: if isValidBookId(bookId) && isValidId(chapterId) && isEditor();
+        allow delete: if isValidBookId(bookId) && isValidId(chapterId) && isAdmin();
       }
     }
 
@@ -607,15 +1129,17 @@ service cloud.firestore {
       allow delete: if isValidId(authorId) && isAdmin();
     }
 
-    // Immutable append-only administrative audit logs
+    // Immutable append-only administrative audit logs (cannot be edited or deleted even by owner)
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
 
       allow create: if isValidId(logId)
-        && isEditor()
-        && isValidAuditLog(incoming())
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          (isEditor() && isValidAuditLog(incoming(), effectiveCallerRole()))
+          || isValidInviteAcceptanceAudit(incoming())
+        );
 
       allow update, delete: if false;
     }
@@ -637,6 +1161,50 @@ service cloud.firestore {
 
       allow delete: if isValidId(subId)
         && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+    }
+
+    // In-app release announcements (draft/scheduled/archived hidden from public readers)
+    match /releaseAlerts/{alertId} {
+      allow get: if isValidId(alertId)
+        && (
+          (
+            existing().status == 'published'
+            && existing().publishAt <= request.time
+            && existing().expiresAt > request.time
+          )
+          || isViewer()
+        );
+
+      allow list: if resource.data.status == 'published' || isViewer();
+
+      allow create: if isValidId(alertId)
+        && isAdmin()
+        && isValidReleaseAlert(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(alertId)
+        && isAdmin()
+        && isValidReleaseAlert(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(alertId) && isAdmin();
+    }
+
+    // Privacy-safe append-only analytics events (admin-read only; refresh-deduplicated by deterministic doc ID)
+    // Note: Enable optional Firebase App Check (VITE_FIREBASE_APPCHECK_SITE_KEY) in production for extra abuse defense.
+    match /analyticsEvents/{eventId} {
+      allow get: if isValidId(eventId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if eventId.size() <= 128
+        && eventId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidAnalyticsEvent(incoming(), eventId);
+
+      allow update, delete: if false;
     }
 
     // Private reader profile and progress

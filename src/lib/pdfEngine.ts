@@ -1,0 +1,272 @@
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { hasPdfMagicHeader } from './pdfValidation';
+
+let pdfjsModulePromise: Promise<typeof import('pdfjs-dist')> | null = null;
+
+async function getPdfJs() {
+  if (!pdfjsModulePromise) {
+    pdfjsModulePromise = import('pdfjs-dist').then((mod) => {
+      if (mod.GlobalWorkerOptions.workerSrc !== pdfWorkerUrl) {
+        mod.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+      }
+      return mod;
+    });
+  }
+  return pdfjsModulePromise;
+}
+
+/**
+ * Reads the first 1024 bytes of a File and verifies the `%PDF-` signature.
+ */
+export async function verifyFileIsRealPdf(file: File): Promise<boolean> {
+  const slice = file.slice(0, 1024);
+  const buffer = await slice.arrayBuffer();
+  return hasPdfMagicHeader(new Uint8Array(buffer));
+}
+
+export interface InspectedPdfResult {
+  pageCount: number;
+  doc: PDFDocumentProxy;
+  title: string;
+  author: string;
+}
+
+/**
+ * Validates and opens a local PDF File in memory to inspect its page count and metadata.
+ * Caller should call `doc.destroy()` when finished if not keeping it open.
+ */
+const loadingTasks = new WeakMap<PDFDocumentProxy, PDFDocumentLoadingTask>();
+
+export async function destroyPdfDocument(doc: PDFDocumentProxy | null | undefined): Promise<void> {
+  if (!doc) return;
+  try {
+    doc.cleanup();
+  } catch {
+    // ignore cleanup errors
+  }
+  const task = loadingTasks.get(doc);
+  loadingTasks.delete(doc);
+  if (task) {
+    try {
+      await task.destroy();
+    } catch {
+      // ignore destroy errors
+    }
+  }
+}
+
+export async function inspectPdfFile(file: File): Promise<InspectedPdfResult> {
+  const isReal = await verifyFileIsRealPdf(file);
+  if (!isReal) {
+    throw new Error('محتوى الملف لا يبدأ بترويسة PDF صالحة (%PDF-). تأكد أن الملف PDF حقيقي وغير تالف.');
+  }
+  const pdfjs = await getPdfJs();
+  const data = new Uint8Array(await file.arrayBuffer());
+  const loadingTask = pdfjs.getDocument({
+    data,
+    useSystemFonts: true,
+  });
+  let doc: PDFDocumentProxy;
+  try {
+    doc = await loadingTask.promise;
+    loadingTasks.set(doc, loadingTask);
+  } catch (err) {
+    const name = String((err as { name?: string } | null)?.name || '');
+    if (name === 'PasswordException') {
+      throw new Error('ملف PDF محمي بكلمة مرور ولا يمكن معالجته أو عرضه تلقائياً. يرجى رفع نسخة غير محمية.');
+    }
+    throw new Error('تعذر قراءة ملف PDF. قد يكون الملف تالفاً أو غير قياسي.');
+  }
+
+  let title = '';
+  let author = '';
+  try {
+    const meta = await doc.getMetadata();
+    const info = meta.info as Record<string, unknown> | null;
+    if (info && typeof info.Title === 'string') title = info.Title.trim();
+    if (info && typeof info.Author === 'string') author = info.Author.trim();
+  } catch {
+    // Metadata extraction is optional
+  }
+
+  return {
+    pageCount: Math.max(0, doc.numPages),
+    doc,
+    title,
+    author,
+  };
+}
+
+// Bounded LRU cache of opened remote PDF documents for smooth reader flipping
+const MAX_CACHED_DOCS = 3;
+const docCache = new Map<string, PDFDocumentProxy>();
+const inFlightLoads = new Map<string, Promise<PDFDocumentProxy>>();
+
+export async function openPdfFromUrl(url: string): Promise<PDFDocumentProxy> {
+  const cleanUrl = (url || '').trim();
+  if (!cleanUrl) throw new Error('رابط ملف PDF فارغ.');
+
+  const cached = docCache.get(cleanUrl);
+  if (cached) {
+    docCache.delete(cleanUrl);
+    docCache.set(cleanUrl, cached);
+    return cached;
+  }
+
+  const pending = inFlightLoads.get(cleanUrl);
+  if (pending) return pending;
+
+  const loadPromise = (async () => {
+    const pdfjs = await getPdfJs();
+    const task = pdfjs.getDocument({
+      url: cleanUrl,
+      useSystemFonts: true,
+      disableAutoFetch: false,
+      disableStream: false,
+    });
+    const doc = await task.promise;
+    loadingTasks.set(doc, task);
+    if (docCache.size >= MAX_CACHED_DOCS) {
+      const oldestKey = docCache.keys().next().value;
+      if (oldestKey) {
+        const oldestDoc = docCache.get(oldestKey);
+        docCache.delete(oldestKey);
+        void destroyPdfDocument(oldestDoc);
+      }
+    }
+    docCache.set(cleanUrl, doc);
+    return doc;
+  })();
+
+  inFlightLoads.set(cleanUrl, loadPromise);
+  try {
+    return await loadPromise;
+  } finally {
+    inFlightLoads.delete(cleanUrl);
+  }
+}
+
+/**
+ * Renders a single PDF page to a WebP (or JPEG fallback) Blob in the browser.
+ * Frees canvas memory immediately after encoding.
+ */
+export async function renderPdfPageToBlob(
+  doc: PDFDocumentProxy,
+  pageNumber: number,
+  options: { maxWidth?: number; quality?: number } = {}
+): Promise<{ blob: Blob; contentType: string; ext: 'webp' | 'jpg'; width: number; height: number }> {
+  const safePage = Math.max(1, Math.min(doc.numPages, Math.floor(pageNumber)));
+  const page = await doc.getPage(safePage);
+  const maxWidth = options.maxWidth ?? 1280;
+  const quality = options.quality ?? 0.84;
+
+  const baseViewport = page.getViewport({ scale: 1 });
+  const scale = Math.max(0.2, Math.min(2.5, maxWidth / Math.max(1, baseViewport.width)));
+  const viewport = page.getViewport({ scale });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) {
+    page.cleanup();
+    throw new Error('تعذر تهيئة سياق الرسم لتحويل صفحة PDF.');
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  try {
+    await page.render({ canvasContext: ctx, canvas, viewport }).promise;
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => {
+          if (b) resolve(b);
+          else {
+            canvas.toBlob(
+              (fb) => (fb ? resolve(fb) : reject(new Error('تعذر تحويل الصفحة إلى صورة.'))),
+              'image/jpeg',
+              quality
+            );
+          }
+        },
+        'image/webp',
+        quality
+      );
+    });
+    const isWebp = blob.type === 'image/webp';
+    return {
+      blob,
+      contentType: isWebp ? 'image/webp' : 'image/jpeg',
+      ext: isWebp ? 'webp' : 'jpg',
+      width: canvas.width,
+      height: canvas.height,
+    };
+  } finally {
+    page.cleanup();
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/**
+ * Renders a single PDF page onto an existing HTML canvas with cancellation support.
+ */
+export function renderPdfPageToCanvas(
+  doc: PDFDocumentProxy,
+  pageNumber: number,
+  canvas: HTMLCanvasElement,
+  targetWidth: number = 1000
+): { promise: Promise<void>; cancel: () => void } {
+  let cancelled = false;
+  let activeTask: RenderTask | null = null;
+
+  const promise = (async () => {
+    const safePage = Math.max(1, Math.min(doc.numPages, Math.floor(pageNumber)));
+    const page = await doc.getPage(safePage);
+    if (cancelled) {
+      page.cleanup();
+      return;
+    }
+
+    const baseViewport = page.getViewport({ scale: 1 });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const scale = Math.max(0.25, Math.min(3, (targetWidth * dpr) / Math.max(1, baseViewport.width)));
+    const viewport = page.getViewport({ scale });
+
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) {
+      page.cleanup();
+      throw new Error('Canvas context unavailable');
+    }
+    ctx.fillStyle = '#fbfaf7';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    activeTask = page.render({ canvasContext: ctx, canvas, viewport });
+    try {
+      await activeTask.promise;
+    } catch (err) {
+      const name = String((err as { name?: string } | null)?.name || '');
+      if (name === 'RenderingCancelledException' || cancelled) {
+        return;
+      }
+      throw err;
+    } finally {
+      page.cleanup();
+    }
+  })();
+
+  return {
+    promise,
+    cancel: () => {
+      cancelled = true;
+      try {
+        activeTask?.cancel();
+      } catch {
+        // ignore cancellation errors
+      }
+    },
+  };
+}

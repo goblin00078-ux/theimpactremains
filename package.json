@@ -23,6 +23,7 @@
     "firebase": "^13.5.1",
     "framer-motion": "^15.0.3",
     "lucide-react": "^0.546.0",
+    "pdfjs-dist": "^6.5.438",
     "qrcode": "^1.5.4",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",

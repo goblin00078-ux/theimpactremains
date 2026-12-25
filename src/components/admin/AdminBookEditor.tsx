@@ -7,16 +7,21 @@ import {
   ArrowUp,
   BookOpen,
   CheckCircle2,
+  ExternalLink,
   Eye,
   FileText,
   Image as ImageIcon,
   Layers,
   List,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Trash2,
   Upload,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type {
@@ -30,7 +35,11 @@ import type {
   LibraryBookEntry,
 } from '../../types';
 import {
+  canEditContent,
   canManageAdminActions,
+  canPublishContent,
+  cleanupReplacedCoverPath,
+  cleanupReplacedPdfPath,
   deleteBookChapter,
   deleteBookPage,
   generateWebpThumbnail,
@@ -50,6 +59,19 @@ import {
 import { convertCmsBookToLibraryEntry, THEME_PALETTES } from '../../data/library';
 import { extractPageNumberHint, naturalCompareFilenames } from '../../lib/bookPagination';
 import { buildBookShareUrl } from '../../lib/routing';
+import {
+  buildSafePdfStoragePath,
+  formatBytesAr,
+  mapStorageUploadErrorAr,
+  sanitizePdfDownloadFilename,
+  validatePdfMetadata,
+} from '../../lib/pdfValidation';
+import {
+  destroyPdfDocument,
+  inspectPdfFile,
+  openPdfFromUrl,
+  renderPdfPageToBlob,
+} from '../../lib/pdfEngine';
 
 type EditorTab = 'metadata' | 'assets' | 'pages' | 'chapters';
 
@@ -155,7 +177,26 @@ export function AdminBookEditor({
 
   const [coverUploadPct, setCoverUploadPct] = useState<number | null>(null);
   const [pdfUploadPct, setPdfUploadPct] = useState<number | null>(null);
+  const [pdfUploadState, setPdfUploadState] = useState<
+    'idle' | 'validating' | 'uploading' | 'paused' | 'saving' | 'success' | 'error' | 'canceled'
+  >('idle');
+  const [pdfBytesTransferred, setPdfBytesTransferred] = useState(0);
+  const [pdfTotalBytes, setPdfTotalBytes] = useState(0);
+  const [pdfErrorMsg, setPdfErrorMsg] = useState<string | null>(null);
+  const [pdfDetectedPages, setPdfDetectedPages] = useState<number | null>(null);
+  const [pdfDragActive, setPdfDragActive] = useState(false);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [convertingPdf, setConvertingPdf] = useState(false);
+  const [convertProgress, setConvertProgress] = useState<{ done: number; total: number } | null>(
+    null
+  );
+  const cancelConvertRef = useRef(false);
+  const lastPdfFileRef = useRef<File | null>(null);
   const activePdfUploadRef = useRef<ActiveUploadHandle | null>(null);
+  const pdfUploadStateRef = useRef(pdfUploadState);
+  pdfUploadStateRef.current = pdfUploadState;
 
   const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
   const [batchUploading, setBatchUploading] = useState(false);
@@ -173,6 +214,8 @@ export function AdminBookEditor({
   const [chapterSection, setChapterSection] = useState<'front' | 'chapter' | 'back'>('chapter');
   const [savingChapter, setSavingChapter] = useState(false);
 
+  const canEdit = canEditContent(actor.role);
+  const canPublish = canPublishContent(actor.role, Boolean(actor.canPublish));
   const canArchiveOrDelete = canManageAdminActions(actor.role);
 
   const loadSubcollections = useCallback(async (bookId: string) => {
@@ -200,6 +243,32 @@ export function AdminBookEditor({
       void loadSubcollections(initialBook.id);
     }
   }, [initialBook?.id, loadSubcollections]);
+
+  useEffect(() => {
+    const handleOffline = () => {
+      setIsOffline(true);
+      if (pdfUploadStateRef.current === 'uploading' && activePdfUploadRef.current) {
+        const paused = activePdfUploadRef.current.pause();
+        if (paused) {
+          setPdfUploadState('paused');
+          setPdfErrorMsg('انقطع الاتصال بالإنترنت. تم إيقاف الرفع مؤقتاً ويمكنك الاستئناف فور عودة الاتصال.');
+        }
+      }
+    };
+    const handleOnline = () => {
+      setIsOffline(false);
+      if (pdfUploadStateRef.current === 'paused') {
+        setPdfErrorMsg(null);
+        onToast('عاد الاتصال بالإنترنت. يمكنك الضغط على «استئناف الرفع» لإكمال رفع PDF.', 'info');
+      }
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [onToast]);
 
   const missingPages = useMemo(() => {
     if (pages.length === 0) return [];
@@ -244,6 +313,10 @@ export function AdminBookEditor({
     }
 
     const nextStatus = overrideStatus ?? form.status;
+    if (!canPublish && nextStatus === 'published' && form.status !== 'published') {
+      onToast('لا تملك صلاحية النشر. احفظ الكتاب كمسودة ليراجعه المدير أو المالك.', 'error');
+      return null;
+    }
     if (nextStatus === 'published' && pages.length === 0 && safeId !== 'the-impact-remains') {
       const ok = window.confirm(
         'هذا الكتاب لا يحتوي صفحات مرفوعة بعد. هل تريد نشره ككتاب متاح رغم ذلك؟'
@@ -295,8 +368,16 @@ export function AdminBookEditor({
 
   const handleCoverUpload = async (file: File | undefined) => {
     if (!file) return;
+    if (coverUploadPct !== null) {
+      onToast('يوجد غلاف قيد الرفع حالياً، انتظر حتى يكتمل.', 'info');
+      return;
+    }
     if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
       onToast('يُسمح فقط بصور JPG أو PNG أو WebP للغلاف.', 'error');
+      return;
+    }
+    if (file.size <= 0) {
+      onToast('ملف صورة الغلاف فارغ أو تالف.', 'error');
       return;
     }
     if (file.size > 15 * 1024 * 1024) {
@@ -306,6 +387,8 @@ export function AdminBookEditor({
     const saved = await ensureBookSavedBeforeUpload();
     if (!saved) return;
 
+    const previousCoverPath = saved.coverStoragePath || '';
+    const previousThumbPath = saved.coverThumbStoragePath || '';
     const stamp = Date.now();
     const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
     const coverPath = `books/${saved.id}/cover/cover-${stamp}.${ext}`;
@@ -337,12 +420,19 @@ export function AdminBookEditor({
         coverThumbUrl: thumbUrl,
         coverThumbStoragePath: thumbPath,
       };
-      setForm(updated);
       const persisted = await saveCatalogBook(actor, updated, false);
+      setForm(persisted);
       onSaved(persisted);
+      if (previousCoverPath && previousCoverPath !== coverRes.storagePath) {
+        await cleanupReplacedCoverPath(actor, previousCoverPath, coverRes.storagePath);
+      }
+      if (previousThumbPath && previousThumbPath !== thumbPath) {
+        await cleanupReplacedCoverPath(actor, previousThumbPath, thumbPath);
+      }
       onToast('تم رفع الغلاف وتوليد الصورة المصغرة بنجاح.', 'success');
-    } catch {
-      onToast('تعذر رفع الغلاف إلى Storage. تأكد من صلاحيات Storage Rules وCustom Claims.', 'error');
+    } catch (err) {
+      const mapped = mapStorageUploadErrorAr(err, 'صورة الغلاف');
+      onToast(mapped.message, mapped.canceled ? 'info' : 'error');
     } finally {
       setCoverUploadPct(null);
     }
@@ -350,46 +440,341 @@ export function AdminBookEditor({
 
   const handlePdfUpload = async (file: File | undefined) => {
     if (!file) return;
-    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      onToast('يرجى اختيار ملف بصيغة PDF فقط.', 'error');
+    if (pdfUploadState === 'uploading' || pdfUploadState === 'validating' || pdfUploadState === 'saving') {
+      onToast('يوجد ملف PDF قيد الرفع حالياً. انتظر اكتماله أو قم بإلغائه أولاً.', 'info');
       return;
     }
-    if (file.size > 150 * 1024 * 1024) {
-      onToast('حجم ملف PDF يجب أن لا يتجاوز 150 ميجابايت.', 'error');
+
+    setPdfErrorMsg(null);
+    const metaCheck = validatePdfMetadata({ name: file.name, type: file.type, size: file.size });
+    if (!metaCheck.ok) {
+      setPdfUploadState('error');
+      setPdfErrorMsg(metaCheck.error || 'ملف PDF غير صالح.');
+      onToast(metaCheck.error || 'ملف PDF غير صالح.', 'error');
+      return;
+    }
+
+    lastPdfFileRef.current = file;
+    setPdfTotalBytes(file.size);
+    setPdfBytesTransferred(0);
+    setPdfUploadState('validating');
+
+    let detectedPages: number | null = null;
+    try {
+      const inspected = await inspectPdfFile(file);
+      detectedPages = inspected.pageCount > 0 ? inspected.pageCount : null;
+      setPdfDetectedPages(detectedPages);
+      await destroyPdfDocument(inspected.doc);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر التحقق من بنية ملف PDF.';
+      setPdfUploadState('error');
+      setPdfErrorMsg(msg);
+      onToast(msg, 'error');
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      setPdfUploadState('error');
+      setPdfErrorMsg('لا يوجد اتصال بالإنترنت حالياً. عند عودة الاتصال اضغط «إعادة المحاولة».');
+      onToast('لا يوجد اتصال بالإنترنت لرفع ملف PDF.', 'error');
+      return;
+    }
+
+    const saved = await ensureBookSavedBeforeUpload();
+    if (!saved) {
+      setPdfUploadState('idle');
+      return;
+    }
+
+    const previousPdfPath = saved.pdfStoragePath || '';
+    const stamp = Date.now();
+    const pdfPath = buildSafePdfStoragePath(saved.id, stamp);
+    const cleanFilename = sanitizePdfDownloadFilename(file.name, saved.slug || saved.id);
+
+    setPdfUploadPct(0);
+    setPdfUploadState('uploading');
+
+    const handle = uploadFileToStorage(pdfPath, file, 'application/pdf', (pct, info) => {
+      setPdfUploadPct(pct);
+      if (info) {
+        setPdfBytesTransferred(info.bytesTransferred);
+        setPdfTotalBytes(info.totalBytes || file.size);
+        if (info.state === 'paused') {
+          setPdfUploadState('paused');
+        } else if (info.state === 'running') {
+          setPdfUploadState('uploading');
+        }
+      }
+    });
+    activePdfUploadRef.current = handle;
+
+    try {
+      const res = await handle.promise;
+      setPdfUploadState('saving');
+
+      const nextTotalPages =
+        pages.length > 0 ? pages.length : detectedPages ?? saved.totalPages;
+      const nextPrintedCount =
+        saved.printedPagesCount > 0
+          ? saved.printedPagesCount
+          : detectedPages ?? nextTotalPages;
+
+      const updated: CmsBookRecord = {
+        ...saved,
+        pdfUrl: res.downloadUrl,
+        pdfStoragePath: res.storagePath,
+        pdfFilename: cleanFilename,
+        totalPages: nextTotalPages,
+        printedPagesCount: nextPrintedCount,
+      };
+      const persisted = await saveCatalogBook(actor, updated, false);
+      setForm(persisted);
+      onSaved(persisted);
+      if (detectedPages && detectedPages > 0) {
+        setExpectedPageCount((prev) => Math.max(prev, detectedPages));
+      }
+      await writeAuditLog(
+        actor,
+        'pdf_uploaded',
+        'book',
+        saved.id,
+        saved.title,
+        `File: ${cleanFilename}, Size: ${formatBytesAr(file.size)}${detectedPages ? `, Pages: ${detectedPages}` : ''}`
+      );
+      if (previousPdfPath && previousPdfPath !== res.storagePath) {
+        await cleanupReplacedPdfPath(actor, previousPdfPath, res.storagePath);
+      }
+      setPdfUploadPct(100);
+      setPdfUploadState('success');
+      setPdfErrorMsg(null);
+      onToast(
+        detectedPages
+          ? `تم رفع ملف PDF (${detectedPages} صفحة) وربطه بالكتاب بنجاح.`
+          : 'تم رفع ملف PDF وربطه بالكتاب بنجاح.',
+        'success'
+      );
+    } catch (err) {
+      const mapped = mapStorageUploadErrorAr(err);
+      if (mapped.canceled) {
+        setPdfUploadState('canceled');
+        setPdfErrorMsg(null);
+        setPdfUploadPct(null);
+        onToast(mapped.message, 'info');
+      } else {
+        setPdfUploadState('error');
+        setPdfErrorMsg(mapped.message);
+        onToast(mapped.message, 'error');
+      }
+    } finally {
+      activePdfUploadRef.current = null;
+    }
+  };
+
+  const handlePausePdfUpload = () => {
+    if (!activePdfUploadRef.current) return;
+    if (activePdfUploadRef.current.pause()) {
+      setPdfUploadState('paused');
+    }
+  };
+
+  const handleResumePdfUpload = () => {
+    if (!activePdfUploadRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      onToast('لا يزال الاتصال بالإنترنت مقطوعاً.', 'error');
+      return;
+    }
+    setPdfErrorMsg(null);
+    if (activePdfUploadRef.current.resume()) {
+      setPdfUploadState('uploading');
+    }
+  };
+
+  const handleRemovePdfLink = async () => {
+    if (!form.pdfUrl && !form.pdfStoragePath) return;
+    const ok = window.confirm(
+      'هل تريد فصل ملف PDF عن هذا الكتاب؟ لن يتم حذف أي صفحات صور مرفوعة مسبقاً.'
+    );
+    if (!ok) return;
+    const saved = await ensureBookSavedBeforeUpload();
+    if (!saved) return;
+    const oldPath = saved.pdfStoragePath;
+    const updated: CmsBookRecord = {
+      ...saved,
+      pdfUrl: '',
+      pdfStoragePath: '',
+      pdfFilename: '',
+    };
+    try {
+      const persisted = await saveCatalogBook(actor, updated, false);
+      setForm(persisted);
+      onSaved(persisted);
+      if (oldPath) {
+        await cleanupReplacedPdfPath(actor, oldPath, '');
+      }
+      setPdfUploadState('idle');
+      setPdfUploadPct(null);
+      setPdfDetectedPages(null);
+      setPdfErrorMsg(null);
+      onToast('تمت إزالة ربط ملف PDF من الكتاب.', 'success');
+    } catch {
+      onToast('تعذر تحديث بيانات الكتاب لإزالة رابط PDF.', 'error');
+    }
+  };
+
+  const handleConvertPdfToPages = async () => {
+    const localFile = lastPdfFileRef.current;
+    const remoteUrl = form.pdfUrl.trim();
+    if (!localFile && !remoteUrl) {
+      onToast('ارفع ملف PDF أو أدخل رابطه أولاً قبل استخراج الصفحات.', 'error');
       return;
     }
     const saved = await ensureBookSavedBeforeUpload();
     if (!saved) return;
 
-    const stamp = Date.now();
-    const pdfPath = `books/${saved.id}/pdf/book-${stamp}.pdf`;
-    setPdfUploadPct(0);
-    const handle = uploadFileToStorage(pdfPath, file, 'application/pdf', (pct) => {
-      setPdfUploadPct(pct);
-    });
-    activePdfUploadRef.current = handle;
+    if (pages.length > 0) {
+      const ok = window.confirm(
+        `يحتوي هذا الكتاب حالياً على ${pages.length} صفحة مرفوعة. هل تريد استخراج صفحات PDF وحفظها/استبدالها بالترتيب نفسه؟`
+      );
+      if (!ok) return;
+    }
+
+    setConvertingPdf(true);
+    cancelConvertRef.current = false;
+    setConvertProgress({ done: 0, total: 0 });
+
+    let localDocToDestroy: Awaited<ReturnType<typeof inspectPdfFile>>['doc'] | null = null;
     try {
-      const res = await handle.promise;
-      const updated: CmsBookRecord = {
-        ...saved,
-        pdfUrl: res.downloadUrl,
-        pdfStoragePath: res.storagePath,
-        pdfFilename: file.name.slice(0, 180),
-      };
-      setForm(updated);
-      const persisted = await saveCatalogBook(actor, updated, false);
-      onSaved(persisted);
-      onToast('تم رفع ملف PDF وربطه بالكتاب بنجاح.', 'success');
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if (code === 'storage/canceled') {
-        onToast('تم إلغاء رفع ملف PDF.', 'info');
+      let pdfDoc;
+      if (localFile) {
+        const inspected = await inspectPdfFile(localFile);
+        pdfDoc = inspected.doc;
+        localDocToDestroy = inspected.doc;
       } else {
-        onToast('تعذر رفع ملف PDF إلى Storage.', 'error');
+        pdfDoc = await openPdfFromUrl(remoteUrl);
       }
+
+      const total = pdfDoc.numPages;
+      if (total <= 0) {
+        throw new Error('ملف PDF لا يحتوي أي صفحات.');
+      }
+      setExpectedPageCount(total);
+      setPdfDetectedPages(total);
+      setConvertProgress({ done: 0, total });
+
+      const stamp = Date.now();
+      const nextPages: CmsBookPageRecord[] = [...pages];
+      let successCount = 0;
+
+      for (let pageNum = 1; pageNum <= total; pageNum++) {
+        if (cancelConvertRef.current) break;
+
+        const mainImg = await renderPdfPageToBlob(pdfDoc, pageNum, {
+          maxWidth: 1280,
+          quality: 0.84,
+        });
+        const pageDocId = `p-${String(pageNum).padStart(4, '0')}`;
+        const storagePath = `books/${saved.id}/pages/page-${String(pageNum).padStart(4, '0')}-${stamp}.${mainImg.ext}`;
+        const mainRes = await uploadFileToStorage(
+          storagePath,
+          mainImg.blob,
+          mainImg.contentType
+        ).promise;
+
+        let thumbUrl = mainRes.downloadUrl;
+        let thumbStoragePath = '';
+        if (autoGenerateThumbs) {
+          try {
+            const thumbImg = await renderPdfPageToBlob(pdfDoc, pageNum, {
+              maxWidth: 360,
+              quality: 0.78,
+            });
+            thumbStoragePath = `books/${saved.id}/thumbs/thumb-${String(pageNum).padStart(4, '0')}-${stamp}.${thumbImg.ext}`;
+            const thumbRes = await uploadFileToStorage(
+              thumbStoragePath,
+              thumbImg.blob,
+              thumbImg.contentType
+            ).promise;
+            thumbUrl = thumbRes.downloadUrl;
+          } catch {
+            // Keep full page URL as thumb fallback
+          }
+        }
+
+        const record: Omit<CmsBookPageRecord, 'createdAtMs' | 'updatedAtMs'> = {
+          id: pageDocId,
+          bookId: saved.id,
+          pageNumber: pageNum,
+          imageUrl: mainRes.downloadUrl,
+          thumbUrl,
+          storagePath: mainRes.storagePath,
+          thumbStoragePath,
+          fileName: `pdf-page-${String(pageNum).padStart(4, '0')}.${mainImg.ext}`,
+          sizeBytes: mainImg.blob.size,
+        };
+        await upsertBookPage(actor, record);
+
+        const fullRec: CmsBookPageRecord = {
+          ...record,
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+        };
+        const idx = nextPages.findIndex((p) => p.id === pageDocId);
+        if (idx >= 0) nextPages[idx] = fullRec;
+        else nextPages.push(fullRec);
+
+        successCount += 1;
+        setConvertProgress({ done: pageNum, total });
+      }
+
+      nextPages.sort((a, b) => a.pageNumber - b.pageNumber);
+      setPages(nextPages);
+
+      if (successCount > 0) {
+        const updatedBook = await saveCatalogBook(
+          actor,
+          {
+            ...form,
+            ...saved,
+            totalPages: nextPages.length,
+            printedPagesCount:
+              saved.printedPagesCount > 0 ? saved.printedPagesCount : nextPages.length,
+            coverUrl: form.coverUrl || saved.coverUrl || nextPages[0]?.imageUrl || '',
+            coverThumbUrl:
+              form.coverThumbUrl || saved.coverThumbUrl || nextPages[0]?.thumbUrl || '',
+          },
+          false
+        );
+        setForm(updatedBook);
+        onSaved(updatedBook);
+        await writeAuditLog(
+          actor,
+          'pdf_pages_converted',
+          'book',
+          saved.id,
+          saved.title,
+          `Converted ${successCount}/${total} PDF pages to WebP images`
+        );
+        onToast(
+          cancelConvertRef.current
+            ? `تم إيقاف التحويل بعد حفظ ${successCount} من أصل ${total} صفحة.`
+            : `تم تحويل ورفع ${successCount} صفحة بنجاح لتعمل بسرعة داخل القارئ.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      const mapped = mapStorageUploadErrorAr(err);
+      const msg =
+        mapped.code && mapped.code.startsWith('storage/')
+          ? mapped.message
+          : err instanceof Error
+          ? err.message
+          : 'تعذر استخراج صفحات PDF.';
+      onToast(msg, 'error');
     } finally {
-      activePdfUploadRef.current = null;
-      setPdfUploadPct(null);
+      await destroyPdfDocument(localDocToDestroy);
+      setConvertingPdf(false);
     }
   };
 
@@ -719,35 +1104,38 @@ export function AdminBookEditor({
               معاينة القارئ
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => void handleSaveBook()}
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent)] transition hover:opacity-90 disabled:opacity-60"
-          >
-            <Save className="h-3.5 w-3.5" />
-            {saving ? 'جارٍ الحفظ...' : 'حفظ التغييرات'}
-          </button>
-          {form.status !== 'published' ? (
+          {canEdit && (
             <button
               type="button"
-              onClick={() => void handleSaveBook('published')}
+              onClick={() => void handleSaveBook()}
               disabled={saving}
-              className="btn-brass inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent)] transition hover:opacity-90 disabled:opacity-60"
             >
-              <BookOpen className="h-3.5 w-3.5" />
-              نشر في المكتبة
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void handleSaveBook('draft')}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] px-3.5 py-2 text-xs font-medium text-[var(--ink-muted)] transition hover:text-[var(--ink)]"
-            >
-              إرجاع لمسودة
+              <Save className="h-3.5 w-3.5" />
+              {saving ? 'جارٍ الحفظ...' : 'حفظ التغييرات'}
             </button>
           )}
+          {canPublish &&
+            (form.status !== 'published' ? (
+              <button
+                type="button"
+                onClick={() => void handleSaveBook('published')}
+                disabled={saving}
+                className="btn-brass inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                نشر في المكتبة
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleSaveBook('draft')}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] px-3.5 py-2 text-xs font-medium text-[var(--ink-muted)] transition hover:text-[var(--ink)]"
+              >
+                إرجاع لمسودة
+              </button>
+            ))}
           {!isNew && canArchiveOrDelete && (
             <>
               {form.status !== 'archived' && (
@@ -998,13 +1386,18 @@ export function AdminBookEditor({
                 </label>
                 <select
                   value={form.status}
+                  disabled={!canEdit}
                   onChange={(e) => setForm({ ...form, status: e.target.value as CmsBookStatus })}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
                 >
                   <option value="draft">مسودة (مخفي عن الزوار)</option>
                   <option value="coming-soon">قريباً (يظهر للتشويق والتنبيه)</option>
-                  <option value="published">منشور (متاح للقراءة فوراً)</option>
-                  {canArchiveOrDelete && <option value="archived">مؤرشف</option>}
+                  {(canPublish || form.status === 'published') && (
+                    <option value="published">منشور (متاح للقراءة فوراً)</option>
+                  )}
+                  {(canArchiveOrDelete || form.status === 'archived') && (
+                    <option value="archived">مؤرشف</option>
+                  )}
                 </select>
               </div>
 
@@ -1132,14 +1525,23 @@ export function AdminBookEditor({
                 )}
               </div>
               <div className="flex-1 space-y-3">
-                <label className="btn-brass inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold">
+                <label
+                  className={`btn-brass inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
+                    coverUploadPct !== null ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                  }`}
+                >
                   <Upload className="h-3.5 w-3.5" />
-                  رفع صورة غلاف (JPG / PNG / WebP)
+                  {coverUploadPct !== null ? 'جارٍ رفع الغلاف...' : 'رفع صورة غلاف (JPG / PNG / WebP)'}
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
+                    disabled={coverUploadPct !== null}
                     className="hidden"
-                    onChange={(e) => void handleCoverUpload(e.target.files?.[0])}
+                    onChange={(e) => {
+                      const chosen = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleCoverUpload(chosen);
+                    }}
                   />
                 </label>
                 {coverUploadPct !== null && (
@@ -1195,49 +1597,270 @@ export function AdminBookEditor({
             </div>
           </div>
 
-          <div className="luxury-panel space-y-4 rounded-2xl p-5">
-            <h3 className="text-sm font-bold text-[var(--ink)]">ملف PDF للتحميل</h3>
-            <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
-              ارفع نسخة PDF إلى Firebase Storage (حتى 150 ميجابايت) أو أدخل رابطاً مباشراً من Cloudflare R2 / CDN.
-            </p>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <label className="btn-brass inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold">
-                <Upload className="h-3.5 w-3.5" />
-                رفع ملف PDF
-                <input
-                  type="file"
-                  accept="application/pdf"
-                  className="hidden"
-                  onChange={(e) => void handlePdfUpload(e.target.files?.[0])}
-                />
-              </label>
-              {pdfUploadPct !== null && (
-                <button
-                  type="button"
-                  onClick={() => activePdfUploadRef.current?.cancel()}
-                  className="rounded-xl border border-red-600/30 px-3 py-2 text-xs text-red-700 dark:text-red-400"
-                >
-                  إلغاء الرفع
-                </button>
+          <div
+            className={`luxury-panel space-y-4 rounded-2xl p-5 transition ${
+              pdfDragActive ? 'ring-2 ring-[var(--accent)] bg-[var(--accent-soft)]/30' : ''
+            }`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setPdfDragActive(true);
+            }}
+            onDragLeave={() => setPdfDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setPdfDragActive(false);
+              const dropped = e.dataTransfer.files?.[0];
+              if (dropped) void handlePdfUpload(dropped);
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[var(--ink)]">رفع ملف PDF للكتاب</h3>
+              {isOffline && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-amber-600/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  <WifiOff className="h-3 w-3" />
+                  غير متصل
+                </span>
               )}
             </div>
-            {pdfUploadPct !== null && (
-              <div className="space-y-1">
+            <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+              اسحب وأفلت ملف PDF هنا أو اختره من جهازك (حتى 150 ميجابايت). يدعم الإيقاف المؤقت والاستئناف وتحويل الصفحات تلقائياً للقارئ.
+            </p>
+
+            {/* Drop zone & primary action */}
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-elevated)]/70 px-4 py-5 text-center">
+              <FileText className="h-7 w-7 text-[var(--accent)] opacity-85" />
+              <div className="text-xs text-[var(--ink-muted)]">
+                {lastPdfFileRef.current
+                  ? `${lastPdfFileRef.current.name} (${formatBytesAr(lastPdfFileRef.current.size)})`
+                  : 'يتم فحص نوع الملف وحجمه وبنيته (%PDF-) تلقائياً قبل الرفع'}
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <label
+                  className={`btn-brass inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
+                    pdfUploadState === 'uploading' ||
+                    pdfUploadState === 'validating' ||
+                    pdfUploadState === 'saving' ||
+                    convertingPdf
+                      ? 'pointer-events-none opacity-60'
+                      : ''
+                  }`}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {form.pdfUrl ? 'استبدال ملف PDF' : 'اختيار ورفع ملف PDF'}
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="hidden"
+                    onChange={(e) => {
+                      const selected = e.target.files?.[0];
+                      e.target.value = '';
+                      void handlePdfUpload(selected);
+                    }}
+                  />
+                </label>
+
+                {(pdfUploadState === 'uploading' || pdfUploadState === 'paused') && (
+                  <>
+                    {pdfUploadState === 'uploading' ? (
+                      <button
+                        type="button"
+                        onClick={handlePausePdfUpload}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-medium text-[var(--ink)]"
+                      >
+                        <Pause className="h-3.5 w-3.5" />
+                        إيقاف مؤقت
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleResumePdfUpload}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent)]"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        استئناف
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => activePdfUploadRef.current?.cancel()}
+                      className="rounded-xl border border-red-600/30 px-3 py-2 text-xs text-red-700 dark:text-red-400"
+                    >
+                      إلغاء
+                    </button>
+                  </>
+                )}
+
+                {(pdfUploadState === 'error' || pdfUploadState === 'canceled') &&
+                  lastPdfFileRef.current && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePdfUpload(lastPdfFileRef.current ?? undefined)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent)]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      إعادة المحاولة
+                    </button>
+                  )}
+              </div>
+            </div>
+
+            {/* Live PDF upload progress */}
+            {(pdfUploadState === 'validating' ||
+              pdfUploadState === 'uploading' ||
+              pdfUploadState === 'paused' ||
+              pdfUploadState === 'saving') && (
+              <div className="space-y-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3">
+                <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ink)]">
+                  <span>
+                    {pdfUploadState === 'validating' && 'جارٍ فحص ملف PDF وعدد الصفحات...'}
+                    {pdfUploadState === 'uploading' &&
+                      `جارٍ الرفع إلى Firebase Storage (${pdfUploadPct ?? 0}%)`}
+                    {pdfUploadState === 'paused' &&
+                      `الرفع متوقف مؤقتاً (${pdfUploadPct ?? 0}%)`}
+                    {pdfUploadState === 'saving' && 'جارٍ حفظ رابط PDF وبياناته في Firestore...'}
+                  </span>
+                  {pdfTotalBytes > 0 && (
+                    <span className="font-mono-num text-[var(--ink-muted)]" dir="ltr">
+                      {formatBytesAr(pdfBytesTransferred)} / {formatBytesAr(pdfTotalBytes)}
+                    </span>
+                  )}
+                </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
                   <div
-                    className="h-full bg-[var(--accent)] transition-all"
-                    style={{ width: `${pdfUploadPct}%` }}
+                    className={`h-full transition-all duration-150 ${
+                      pdfUploadState === 'paused' ? 'bg-amber-500' : 'bg-[var(--accent)]'
+                    }`}
+                    style={{
+                      width: `${
+                        pdfUploadState === 'validating'
+                          ? 12
+                          : pdfUploadState === 'saving'
+                          ? 100
+                          : pdfUploadPct ?? 0
+                      }%`,
+                    }}
                   />
-                </div>
-                <div className="text-[11px] text-[var(--ink-muted)]">
-                  تقدم رفع PDF: {pdfUploadPct}%
                 </div>
               </div>
             )}
+
+            {/* Success / Error status banners */}
+            {pdfUploadState === 'success' && !pdfErrorMsg && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-600/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-300">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>
+                  تم رفع ملف PDF وحفظه وربطه بالكتاب بنجاح
+                  {pdfDetectedPages ? ` (${pdfDetectedPages} صفحة)` : ''}.
+                </span>
+              </div>
+            )}
+
+            {pdfErrorMsg && (
+              <div className="flex items-start gap-2 rounded-xl border border-red-600/30 bg-red-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-red-800 dark:text-red-300">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{pdfErrorMsg}</span>
+              </div>
+            )}
+
+            {/* Attached PDF summary & optional conversion to fast WebP FlipBook pages */}
+            {(form.pdfUrl || lastPdfFileRef.current) && (
+              <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-[var(--ink)]">
+                      {form.pdfFilename || lastPdfFileRef.current?.name || 'ملف PDF مرفق'}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                      {pdfDetectedPages || form.totalPages > 0
+                        ? `عدد الصفحات: ${pdfDetectedPages || form.totalPages}`
+                        : 'عدد الصفحات غير محدد بعد'}
+                      {form.pdfStoragePath ? ' • محفوظ في Firebase Storage' : form.pdfUrl ? ' • رابط خارجي' : ''}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {form.pdfUrl &&
+                      (form.pdfUrl.trim().startsWith('https://') ||
+                        form.pdfUrl.trim().startsWith('/') ||
+                        form.pdfUrl.trim().startsWith('./')) && (
+                      <a
+                        href={form.pdfUrl.trim()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        فتح PDF
+                      </a>
+                    )}
+                    {canArchiveOrDelete && (form.pdfUrl || form.pdfStoragePath) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRemovePdfLink()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-600/25 px-2.5 py-1.5 text-[11px] text-red-700 hover:bg-red-500/10 dark:text-red-400"
+                        title="فصل رابط PDF"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        فصل
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5">
+                  <span className="text-[11px] text-[var(--ink-muted)]">
+                    يعرض القارئ ملف PDF تلقائياً، أو يمكنك تحويل صفحاته لصور WebP لأسرع تصفح وقراءة أوفلاين.
+                  </span>
+                  {convertingPdf ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelConvertRef.current = true;
+                      }}
+                      className="rounded-lg border border-red-600/30 px-3 py-1.5 text-[11px] font-semibold text-red-700 dark:text-red-400"
+                    >
+                      إيقاف التحويل
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleConvertPdfToPages()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90"
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      تحويل صفحات PDF إلى صور للقارئ
+                    </button>
+                  )}
+                </div>
+
+                {convertingPdf && convertProgress && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                      <span>جارٍ استخراج ورفع الصفحات...</span>
+                      <span className="font-mono-num">
+                        {convertProgress.done} / {convertProgress.total || '...'}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
+                      <div
+                        className="h-full bg-[var(--accent)] transition-all duration-150"
+                        style={{
+                          width: `${
+                            convertProgress.total > 0
+                              ? Math.round((convertProgress.done / convertProgress.total) * 100)
+                              : 5
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
-                  رابط تحميل PDF
+                  رابط تحميل PDF (مباشر — اختياري)
                 </label>
                 <input
                   dir="ltr"
@@ -1445,14 +2068,16 @@ export function AdminBookEditor({
                           }}
                         />
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteSinglePage(page)}
-                        className="rounded p-1 text-[var(--ink-muted)] hover:text-red-600"
-                        title="حذف الصفحة"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {canArchiveOrDelete && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSinglePage(page)}
+                          className="rounded p-1 text-[var(--ink-muted)] hover:text-red-600"
+                          title="حذف الصفحة"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1605,13 +2230,15 @@ export function AdminBookEditor({
                       >
                         تعديل
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteChapter(ch)}
-                        className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:text-red-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {canArchiveOrDelete && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteChapter(ch)}
+                          className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

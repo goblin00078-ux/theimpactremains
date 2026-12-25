@@ -46,12 +46,42 @@ function applySecurityHeaders(headers: Headers): void {
   headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
 }
 
+const STATIC_FILE_EXT_RE = /\.[a-z0-9]{1,8}$/i;
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const assetRes = await env.ASSETS.fetch(request);
+    let assetRes = await env.ASSETS.fetch(request);
+    let servedSpaFallback = false;
+
+    const isNavigationMethod = request.method === 'GET' || request.method === 'HEAD';
+    const isAdminPath =
+      url.pathname === '/admin' ||
+      url.pathname === '/admin/' ||
+      url.pathname.startsWith('/admin/');
+    const looksLikeRoute = !STATIC_FILE_EXT_RE.test(url.pathname);
+    const acceptsHtml = (request.headers.get('accept') || '').includes('text/html');
+
+    if (
+      isNavigationMethod &&
+      looksLikeRoute &&
+      (assetRes.status === 404 || (isAdminPath && !assetRes.ok)) &&
+      (acceptsHtml || isAdminPath)
+    ) {
+      const indexReq = new Request(new URL('/index.html', url.origin).toString(), {
+        method: request.method,
+        headers: request.headers,
+      });
+      assetRes = await env.ASSETS.fetch(indexReq);
+      servedSpaFallback = true;
+    }
+
     const headers = new Headers(assetRes.headers);
     applySecurityHeaders(headers);
+
+    if (isAdminPath) {
+      headers.set('X-Robots-Tag', 'noindex, nofollow');
+    }
 
     if (
       url.pathname.startsWith('/book-pages/') ||
@@ -111,8 +141,8 @@ export default {
 
     headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
     return new Response(html, {
-      status: assetRes.status,
-      statusText: assetRes.statusText,
+      status: servedSpaFallback ? 200 : assetRes.status,
+      statusText: servedSpaFallback ? 'OK' : assetRes.statusText,
       headers,
     });
   },

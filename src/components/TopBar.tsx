@@ -377,6 +377,8 @@ export function TopBar({
                   <a
                     href={pdfUrl}
                     download={pdfFilename}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     onClick={() => setMobileMenuOpen(false)}
                     className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-right text-sm font-medium transition-colors hover:bg-[var(--accent-soft)]"
                   >

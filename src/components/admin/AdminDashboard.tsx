@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  Archive,
   ArrowRight,
+  BarChart3,
   Bell,
   BookOpen,
-  Download,
+  Check,
+  Copy,
   Edit3,
   Eye,
   FolderOpen,
@@ -16,6 +19,8 @@ import {
   Menu,
   Moon,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Search,
   Shield,
   Sun,
@@ -24,29 +29,36 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  AdminRole,
+  AdminInviteRecord,
   AdminRoleRecord,
+  AnalyticsEventRecord,
   AuditLogRecord,
   CmsAuthorRecord,
   CmsBookRecord,
   CmsBookStatus,
   CmsCategoryRecord,
   LibraryBookEntry,
+  OwnershipConfigRecord,
+  OwnershipTransferRecord,
+  ReleaseAlertRecord,
   ReleaseSubscriptionRecord,
   ThemeMode,
 } from '../../types';
+import { aggregateAnalytics, AUDIT_ACTION_LABELS_AR } from '../../lib/adminAnalytics';
 import {
-  adminDeleteReleaseSubscription,
+  acceptAdminInvite,
+  acceptOwnershipTransfer,
+  cancelOwnershipTransfer,
   canEditContent,
   canManageAdminActions,
-  canManageRoles,
-  deleteAdminRole,
-  deleteAuthor,
+  canManageUsersSection,
   deleteCatalogBookAndFiles,
-  deleteCategory,
-  fetchMyAdminRole,
+  fetchMyAdminAccess,
+  listAdminInvites,
   listAdminRoles,
   listAllCatalogBooks,
+  listAllReleaseAlerts,
+  listAnalyticsEvents,
   listAuditLogs,
   listAuthors,
   listBookChapters,
@@ -54,16 +66,20 @@ import {
   listCategories,
   listReleaseSubscriptions,
   ROLE_LABELS_AR,
-  saveAdminRole,
-  saveAuthor,
-  saveCategory,
   STATUS_LABELS_AR,
   updateCatalogBookStatus,
   type AdminActor,
+  type ResolvedAdminAccess,
 } from '../../lib/cmsService';
 import { convertCmsBookToLibraryEntry, LIBRARY_BRAND, LIBRARY_BOOKS } from '../../data/library';
 import { AdminBookEditor } from './AdminBookEditor';
 import { AdminDeleteBookModal } from './AdminDeleteBookModal';
+import { AdminUsersPanel } from './AdminUsersPanel';
+import { AdminCategoriesPanel } from './AdminCategoriesPanel';
+import { AdminAuthorsPanel } from './AdminAuthorsPanel';
+import { AdminReleaseAlertsPanel } from './AdminReleaseAlertsPanel';
+import { AdminAuditLogsPanel } from './AdminAuditLogsPanel';
+import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 
 type AdminSection =
   | 'overview'
@@ -72,11 +88,13 @@ type AdminSection =
   | 'authors'
   | 'roles'
   | 'subscribers'
+  | 'analytics'
   | 'logs';
 
 interface AdminDashboardProps {
   user: User | null;
   authReady: boolean;
+  authError?: string | null;
   theme: ThemeMode;
   onToggleTheme: () => void;
   onSignIn: () => Promise<void>;
@@ -94,6 +112,7 @@ interface ToastState {
 export function AdminDashboard({
   user,
   authReady,
+  authError = null,
   theme,
   onToggleTheme,
   onSignIn,
@@ -102,8 +121,11 @@ export function AdminDashboard({
   onPreviewBook,
   onCatalogChanged,
 }: AdminDashboardProps) {
-  const [role, setRole] = useState<AdminRole | null>(null);
+  const [access, setAccess] = useState<ResolvedAdminAccess | null>(null);
   const [roleChecked, setRoleChecked] = useState(false);
+  const [accessRefreshKey, setAccessRefreshKey] = useState(0);
+  const [acceptingFlow, setAcceptingFlow] = useState(false);
+  const [copiedOwnUid, setCopiedOwnUid] = useState(false);
   const [section, setSection] = useState<AdminSection>('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -111,9 +133,16 @@ export function AdminDashboard({
   const [categories, setCategories] = useState<CmsCategoryRecord[]>([]);
   const [authors, setAuthors] = useState<CmsAuthorRecord[]>([]);
   const [roles, setRoles] = useState<AdminRoleRecord[]>([]);
+  const [invites, setInvites] = useState<AdminInviteRecord[]>([]);
+  const [ownership, setOwnership] = useState<OwnershipConfigRecord | null>(null);
+  const [pendingTransfer, setPendingTransfer] = useState<OwnershipTransferRecord | null>(null);
+  const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
   const [subscribers, setSubscribers] = useState<ReleaseSubscriptionRecord[]>([]);
+  const [analyticsEvents, setAnalyticsEvents] = useState<AnalyticsEventRecord[]>([]);
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [overviewDays, setOverviewDays] = useState<7 | 30 | 90>(30);
+  const [sectionErrors, setSectionErrors] = useState<Partial<Record<string, string>>>({});
 
   const [editingBook, setEditingBook] = useState<CmsBookRecord | null | 'new'>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -131,19 +160,6 @@ export function AdminDashboard({
 
   const [toast, setToast] = useState<ToastState | null>(null);
 
-  // Simple CRUD form states
-  const [catName, setCatName] = useState('');
-  const [catSlug, setCatSlug] = useState('');
-  const [catDesc, setCatDesc] = useState('');
-
-  const [authorName, setAuthorName] = useState('');
-  const [authorBio, setAuthorBio] = useState('');
-
-  const [roleUid, setRoleUid] = useState('');
-  const [roleEmail, setRoleEmail] = useState('');
-  const [roleDisplayName, setRoleDisplayName] = useState('');
-  const [roleValue, setRoleValue] = useState<AdminRole>('editor');
-
   const showToast = useCallback(
     (message: string, kind: 'success' | 'error' | 'info' = 'info') => {
       setToast({ message, kind });
@@ -154,65 +170,137 @@ export function AdminDashboard({
     []
   );
 
+  const role = access?.role ?? null;
+
   const actor: AdminActor | null = useMemo(() => {
-    if (!user || !role) return null;
+    if (!user || !access || !access.role) return null;
     return {
       uid: user.uid,
       email: user.email || '',
-      role,
+      role: access.role,
+      canPublish: access.canPublish,
+      isSoleOwner: access.isSoleOwner,
     };
-  }, [user, role]);
+  }, [user, access]);
 
   useEffect(() => {
     let active = true;
     if (!authReady) return;
     if (!user) {
-      setRole(null);
+      setAccess(null);
+      setOwnership(null);
+      setPendingTransfer(null);
       setRoleChecked(true);
       return;
     }
     setRoleChecked(false);
-    void fetchMyAdminRole(user).then((r) => {
+    void fetchMyAdminAccess(user).then((res) => {
       if (!active) return;
-      setRole(r);
+      setAccess(res);
+      setOwnership(res.ownership);
+      setPendingTransfer(res.pendingTransfer);
       setRoleChecked(true);
     });
     return () => {
       active = false;
     };
-  }, [authReady, user]);
+  }, [authReady, user, accessRefreshKey]);
 
   const loadDashboardData = useCallback(async () => {
-    if (!actor) return;
+    if (!actor || !user) return;
     setLoading(true);
+    const nextErrors: Partial<Record<string, string>> = {};
+    const formatErr = (label: string, err: unknown): string => {
+      const detail = err instanceof Error ? err.message : '';
+      if (detail.includes('permission') || detail.includes('Missing or insufficient')) {
+        return `تعذر تحميل ${label}: تحقق من الصلاحيات أو نشر أحدث قواعد Firestore.`;
+      }
+      return `تعذر تحميل ${label}. تحقق من الاتصال بالإنترنت وحاول مجددًا.`;
+    };
+
     try {
-      const [booksData, catsData, authorsData] = await Promise.all([
+      const [booksRes, catsRes, authorsRes, alertsRes] = await Promise.allSettled([
         listAllCatalogBooks(),
         listCategories(),
         listAuthors(),
+        listAllReleaseAlerts(),
       ]);
-      setBooks(booksData);
-      setCategories(catsData);
-      setAuthors(authorsData);
+
+      if (booksRes.status === 'fulfilled') {
+        setBooks(booksRes.value);
+      } else {
+        nextErrors.books = formatErr('قائمة الكتب', booksRes.reason);
+      }
+      if (catsRes.status === 'fulfilled') {
+        setCategories(catsRes.value);
+      } else {
+        nextErrors.categories = formatErr('التصنيفات', catsRes.reason);
+      }
+      if (authorsRes.status === 'fulfilled') {
+        setAuthors(authorsRes.value);
+      } else {
+        nextErrors.authors = formatErr('المؤلفين', authorsRes.reason);
+      }
+      if (alertsRes.status === 'fulfilled') {
+        setReleaseAlerts(alertsRes.value);
+      } else {
+        nextErrors.alerts = formatErr('تنبيهات الإصدار', alertsRes.reason);
+      }
 
       if (canManageAdminActions(actor.role)) {
-        const [subsData, logsData] = await Promise.all([
-          listReleaseSubscriptions().catch(() => []),
-          listAuditLogs(80).catch(() => []),
+        const [subsRes, logsRes, analyticsRes] = await Promise.allSettled([
+          listReleaseSubscriptions(),
+          listAuditLogs(150),
+          listAnalyticsEvents(90),
         ]);
-        setSubscribers(subsData);
-        setLogs(logsData);
+        if (subsRes.status === 'fulfilled') {
+          setSubscribers(subsRes.value);
+        } else {
+          nextErrors.subscribers = formatErr('قائمة المشتركين', subsRes.reason);
+        }
+        if (logsRes.status === 'fulfilled') {
+          setLogs(logsRes.value);
+        } else {
+          nextErrors.logs = formatErr('سجل العمليات', logsRes.reason);
+        }
+        if (analyticsRes.status === 'fulfilled') {
+          setAnalyticsEvents(analyticsRes.value);
+        } else {
+          nextErrors.analytics = formatErr('سجل المشاهدات', analyticsRes.reason);
+        }
       }
-      if (canManageRoles(actor.role)) {
-        const rolesData = await listAdminRoles().catch(() => []);
-        setRoles(rolesData);
+
+      if (canManageUsersSection(actor.role)) {
+        const [rolesRes, invitesRes, freshAccessRes] = await Promise.allSettled([
+          listAdminRoles(),
+          listAdminInvites(),
+          fetchMyAdminAccess(user),
+        ]);
+        if (rolesRes.status === 'fulfilled') {
+          setRoles(rolesRes.value);
+        } else {
+          nextErrors.roles = formatErr('الأدوار الإدارية', rolesRes.reason);
+        }
+        if (invitesRes.status === 'fulfilled') {
+          setInvites(invitesRes.value);
+        } else {
+          nextErrors.invites = formatErr('الدعوات', invitesRes.reason);
+        }
+        if (freshAccessRes.status === 'fulfilled' && freshAccessRes.value) {
+          setOwnership(freshAccessRes.value.ownership);
+          setPendingTransfer(freshAccessRes.value.pendingTransfer);
+        }
       }
-    } catch {
-      showToast('تعذر تحميل بيانات لوحة التحكم. تحقق من الاتصال أو الصلاحيات.', 'error');
+
+      setSectionErrors(nextErrors);
+      const errCount = Object.keys(nextErrors).length;
+      if (errCount > 0) {
+        showToast('تعذر تحميل بعض أقسام لوحة التحكم. راجع التنبيه في أعلى الصفحة.', 'error');
+      }
     } finally {
       setLoading(false);
     }
-  }, [actor, showToast]);
+  }, [actor, user, showToast]);
 
   useEffect(() => {
     if (actor) {
@@ -248,6 +336,9 @@ export function AdminDashboard({
     const comingSoon = books.filter((b) => b.status === 'coming-soon').length;
     const archived = books.filter((b) => b.status === 'archived').length;
     const totalPages = books.reduce((sum, b) => sum + (b.totalPages || 0), 0);
+    const uniqueSubscribers = new Set(
+      subscribers.map((s) => s.ownerId || s.email.toLowerCase()).filter(Boolean)
+    ).size;
     return {
       total: books.length,
       published,
@@ -255,8 +346,22 @@ export function AdminDashboard({
       comingSoon,
       archived,
       totalPages,
+      uniqueSubscribers,
     };
-  }, [books]);
+  }, [books, subscribers]);
+
+  const overviewAnalytics = useMemo(
+    () => aggregateAnalytics(analyticsEvents, overviewDays),
+    [analyticsEvents, overviewDays]
+  );
+
+  const overviewMaxBar = useMemo(() => {
+    const maxVal = overviewAnalytics.dailySeries.reduce(
+      (acc, p) => Math.max(acc, p.bookViews + p.readStarts),
+      0
+    );
+    return Math.max(1, maxVal);
+  }, [overviewAnalytics.dailySeries]);
 
   const handleSeedDefaultBook = async () => {
     if (!actor || !canEditContent(actor.role)) return;
@@ -317,16 +422,41 @@ export function AdminDashboard({
     if (!actor || !deleteTarget) return;
     setDeleting(true);
     try {
-      await deleteCatalogBookAndFiles(actor, deleteTarget.book);
+      const result = await deleteCatalogBookAndFiles(actor, deleteTarget.book, books);
       setBooks((prev) => prev.filter((b) => b.id !== deleteTarget.book.id));
       setDeleteTarget(null);
       setEditingBook(null);
       onCatalogChanged();
-      showToast('تم حذف الكتاب وملفات Storage المرتبطة بنجاح.', 'success');
+      showToast(
+        result.skippedSharedPaths > 0
+          ? `تم حذف الكتاب بنجاح مع الحفاظ على ${result.skippedSharedPaths} ملف مشترك مع كتب أخرى.`
+          : 'تم حذف الكتاب وملفات Storage المرتبطة بنجاح.',
+        'success'
+      );
     } catch {
       showToast('تعذر حذف الكتاب. تحقق من صلاحيات المدير.', 'error');
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleQuickToggleArchive = async (book: CmsBookRecord) => {
+    if (!actor || !canEditContent(actor.role)) return;
+    const nextStatus: CmsBookStatus = book.status === 'archived' ? 'draft' : 'archived';
+    try {
+      await updateCatalogBookStatus(actor, book, nextStatus);
+      setBooks((prev) =>
+        prev.map((b) => (b.id === book.id ? { ...b, status: nextStatus } : b))
+      );
+      onCatalogChanged();
+      showToast(
+        nextStatus === 'archived'
+          ? `تمت أرشفة «${book.title}».`
+          : `تمت استعادة «${book.title}» كمسودة.`,
+        'success'
+      );
+    } catch {
+      showToast('تعذر تغيير حالة الكتاب. تحقق من الصلاحيات.', 'error');
     }
   };
 
@@ -362,31 +492,12 @@ export function AdminDashboard({
     }
   };
 
-  const handleExportSubscribersCsv = () => {
-    const header = 'email,bookId,ownerId,createdAt\n';
-    const rows = subscribers
-      .map(
-        (s) =>
-          `"${s.email.replace(/"/g, '""')}","${s.bookId}","${s.ownerId}","${new Date(
-            s.createdAtMs
-          ).toISOString()}"`
-      )
-      .join('\n');
-    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `athar-release-subscribers-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   /* --------------------------- Gatekeeper States -------------------------- */
   if (!authReady || (user && !roleChecked)) {
     return (
       <div
         dir="rtl"
-        className="flex min-h-screen items-center justify-center bg-[var(--canvas)] text-sm text-[var(--ink-muted)]"
+        className="fixed inset-0 flex items-center justify-center bg-[var(--canvas)] text-sm text-[var(--ink-muted)]"
       >
         جارٍ التحقق من الصلاحيات...
       </div>
@@ -397,7 +508,7 @@ export function AdminDashboard({
     return (
       <div
         dir="rtl"
-        className="flex min-h-screen items-center justify-center bg-[var(--canvas)] p-5"
+        className="fixed inset-0 flex items-center justify-center overflow-y-auto quiet-scroll bg-[var(--canvas)] p-5"
       >
         <div className="luxury-panel brass-hairline-top w-full max-w-md rounded-2xl p-8 text-center">
           <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -407,6 +518,14 @@ export function AdminDashboard({
           <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
             هذه المساحة مخصصة لصاحب المكتبة والمديرين المصرح لهم فقط. سجّل الدخول بحساب Google الموثّق للمتابعة.
           </p>
+          {authError && (
+            <div
+              role="alert"
+              className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-right text-xs leading-relaxed text-red-700 dark:text-red-300"
+            >
+              {authError}
+            </div>
+          )}
           <div className="mt-6 flex flex-col gap-2.5">
             <button
               type="button"
@@ -429,24 +548,229 @@ export function AdminDashboard({
   }
 
   if (!role || !actor) {
+    // Pending ownership transfer acceptance flow for the invited recipient
+    if (access?.pendingTransfer && access.pendingTransfer.toEmail.toLowerCase() === (user.email || '').toLowerCase()) {
+      const transfer = access.pendingTransfer;
+      return (
+        <div
+          dir="rtl"
+          className="fixed inset-0 flex items-center justify-center overflow-y-auto quiet-scroll bg-[var(--canvas)] p-5"
+        >
+          <div className="luxury-panel brass-hairline-top w-full max-w-md rounded-2xl p-8 text-center">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-600">
+              <Shield className="h-6 w-6" />
+            </div>
+            <h1 className="text-lg font-bold text-[var(--ink)]">طلب نقل ملكية {LIBRARY_BRAND.title}</h1>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
+              {transfer.status === 'pending_recipient'
+                ? `وجّه المالك الحالي (${transfer.fromEmail}) طلباً لنقل الملكية الكاملة إلى حسابك الموثّق (${user.email}). عند القبول سيبقى التأكيد النهائي بيد المالك الحالي.`
+                : 'تم تسجيل موافقتك وربط معرّف حسابك (UID). بانتظار التأكيد النهائي من المالك الحالي.'}
+            </p>
+            <div className="mt-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-[11px] text-[var(--ink-muted)]" dir="ltr">
+              UID: {user.uid}
+            </div>
+            <div className="mt-6 flex flex-col gap-2.5">
+              {transfer.status === 'pending_recipient' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={acceptingFlow}
+                    onClick={async () => {
+                      setAcceptingFlow(true);
+                      try {
+                        await acceptOwnershipTransfer(user);
+                        showToast('تم قبول طلب استلام الملكية بنجاح.', 'success');
+                        setAccessRefreshKey((k) => k + 1);
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'تعذر قبول الطلب.', 'error');
+                      } finally {
+                        setAcceptingFlow(false);
+                      }
+                    }}
+                    className="btn-brass w-full rounded-xl py-2.5 text-sm font-semibold disabled:opacity-50"
+                  >
+                    {acceptingFlow ? 'جارٍ التأكيد...' : 'أوافق على استلام الملكية'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={acceptingFlow}
+                    onClick={async () => {
+                      setAcceptingFlow(true);
+                      try {
+                        await cancelOwnershipTransfer();
+                        showToast('تم رفض طلب نقل الملكية.', 'info');
+                        setAccessRefreshKey((k) => k + 1);
+                      } catch {
+                        showToast('تعذر رفض الطلب.', 'error');
+                      } finally {
+                        setAcceptingFlow(false);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-red-500/30 bg-red-500/10 py-2.5 text-xs font-semibold text-red-700 dark:text-red-300"
+                  >
+                    رفض الطلب
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={onExitToLibrary}
+                className="w-full rounded-xl border border-[var(--border-hairline)] py-2.5 text-xs text-[var(--ink-muted)]"
+              >
+                العودة إلى المكتبة العامة
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // Pending team invitation acceptance flow (binds role to real verified UID)
+    if (access?.pendingInvite) {
+      const invite = access.pendingInvite;
+      return (
+        <div
+          dir="rtl"
+          className="fixed inset-0 flex items-center justify-center overflow-y-auto quiet-scroll bg-[var(--canvas)] p-5"
+        >
+          <div className="luxury-panel brass-hairline-top w-full max-w-md rounded-2xl p-8 text-center">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Shield className="h-6 w-6" />
+            </div>
+            <h1 className="text-lg font-bold text-[var(--ink)]">دعوة للانضمام إلى فريق الإدارة</h1>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
+              تمت دعوتك بحسابك الموثّق (<span dir="ltr">{user.email}</span>) بدور{' '}
+              <strong className="text-[var(--accent)]">{ROLE_LABELS_AR[invite.role]}</strong> في منصة {LIBRARY_BRAND.title}.
+            </p>
+            <div className="mt-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 font-mono text-[11px] text-[var(--ink-muted)]" dir="ltr">
+              UID: {user.uid}
+            </div>
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                disabled={acceptingFlow}
+                onClick={async () => {
+                  setAcceptingFlow(true);
+                  try {
+                    await acceptAdminInvite(user, invite);
+                    showToast('تم تفعيل صلاحيتك وربط حسابك بنجاح.', 'success');
+                    setAccessRefreshKey((k) => k + 1);
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : 'تعذر قبول الدعوة.', 'error');
+                  } finally {
+                    setAcceptingFlow(false);
+                  }
+                }}
+                className="btn-brass w-full rounded-xl py-2.5 text-sm font-semibold disabled:opacity-50"
+              >
+                {acceptingFlow ? 'جارٍ التفعيل...' : 'تفعيل الصلاحية وربط الحساب (UID)'}
+              </button>
+              <button
+                type="button"
+                onClick={onExitToLibrary}
+                className="w-full rounded-xl border border-[var(--border-hairline)] py-2.5 text-xs text-[var(--ink-muted)]"
+              >
+                العودة إلى المكتبة العامة
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const isUnverified = access?.status === 'unverified' || !user.emailVerified;
+    const isSuspended = access?.status === 'suspended';
+    const isNetworkError = access?.diagnosticCode === 'network_error';
+    const isRoleWithoutOwnership = access?.diagnosticCode === 'role_without_ownership';
+
     return (
       <div
         dir="rtl"
-        className="flex min-h-screen items-center justify-center bg-[var(--canvas)] p-5"
+        className="fixed inset-0 flex items-center justify-center overflow-y-auto quiet-scroll bg-[var(--canvas)] p-5"
       >
         <div className="luxury-panel brass-hairline-top w-full max-w-md rounded-2xl p-8 text-center">
           <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/12 text-red-700 dark:text-red-400">
             <Shield className="h-6 w-6" />
           </div>
-          <h1 className="text-lg font-bold text-[var(--ink)]">غير مصرح لك بالوصول</h1>
+          <h1 className="text-lg font-bold text-[var(--ink)]">
+            {isUnverified
+              ? 'البريد الإلكتروني غير موثّق'
+              : isSuspended
+              ? 'الحساب الإداري موقوف'
+              : isNetworkError
+              ? 'تعذر التحقق من الصلاحيات'
+              : 'غير مصرح لك بالوصول'}
+          </h1>
           <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
-            الحساب الحالي ({user.email}) لا يملك صلاحية إدارية في هذه المكتبة.
+            {isUnverified
+              ? `الحساب (${user.email || 'غير معروف'}) غير موثّق في Firebase Authentication. يرجى استخدام حساب Google موثّق.`
+              : isSuspended
+              ? `تم إيقاف صلاحيات الحساب (${user.email || 'غير معروف'}) من قبل إدارة المكتبة. تواصل مع المالك لإعادة التفعيل.`
+              : isNetworkError
+              ? 'تعذر الاتصال بقاعدة البيانات للتحقق من الصلاحيات. تحقق من اتصال الإنترنت ثم أعد المحاولة.'
+              : isRoleWithoutOwnership
+              ? 'يوجد سجل Super Admin في adminRoles لكن وثيقة الملكية المعتمدة (/systemConfig/ownership) مفقودة أو غير متطابقة في قاعدة البيانات المسماة. لا يمنح النظام صلاحية المالك بدونها.'
+              : `الحساب الحالي (${user.email || 'غير معروف'}) لا يملك صلاحية إدارية في هذه المكتبة.`}
           </p>
+
+          {!isUnverified && !isSuspended && (
+            <div className="mt-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3 text-right">
+              <div className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                معرّف حسابك (Firebase Auth UID) — للاستخدام في الإعداد الأولي أو الدعوات المباشرة:
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-solid)] px-2.5 py-2">
+                <code dir="ltr" className="truncate font-mono text-[11px] text-[var(--ink)]">
+                  {user.uid}
+                </code>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(user.uid);
+                      setCopiedOwnUid(true);
+                      window.setTimeout(() => setCopiedOwnUid(false), 2000);
+                    } catch {
+                      showToast('تعذر نسخ المعرّف تلقائياً.', 'error');
+                    }
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[10px] font-semibold text-[var(--accent)]"
+                >
+                  {copiedOwnUid ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  {copiedOwnUid ? 'تم النسخ' : 'نسخ'}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="mt-6 flex flex-col gap-2.5">
             <button
               type="button"
-              onClick={onExitToLibrary}
+              onClick={async () => {
+                try {
+                  await user.getIdToken(true);
+                } catch {
+                  // proceed to re-check Firestore access regardless
+                }
+                setAccessRefreshKey((k) => k + 1);
+              }}
               className="btn-brass w-full rounded-xl py-2.5 text-sm font-semibold"
+            >
+              إعادة التحقق من الصلاحيات
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await onSignOut();
+                await onSignIn();
+              }}
+              className="w-full rounded-xl border border-[var(--border-hairline)] py-2.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+            >
+              تبديل حساب Google
+            </button>
+            <button
+              type="button"
+              onClick={onExitToLibrary}
+              className="w-full rounded-xl border border-[var(--border-hairline)] py-2.5 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
             >
               العودة إلى المكتبة
             </button>
@@ -468,15 +792,16 @@ export function AdminDashboard({
     { id: 'books', label: 'إدارة الكتب', icon: BookOpen, show: true },
     { id: 'categories', label: 'التصنيفات', icon: FolderOpen, show: true },
     { id: 'authors', label: 'المؤلفون', icon: Users, show: true },
-    { id: 'subscribers', label: 'تنبيهات الإصدارات', icon: Bell, show: canManageAdminActions(role) },
-    { id: 'roles', label: 'المستخدمون والصلاحيات', icon: Shield, show: canManageRoles(role) },
+    { id: 'subscribers', label: 'تنبيهات الإصدارات', icon: Bell, show: true },
+    { id: 'analytics', label: 'سجل المشاهدات', icon: BarChart3, show: canManageAdminActions(role) },
+    { id: 'roles', label: 'إدارة المستخدمين والصلاحيات', icon: Shield, show: canManageUsersSection(role) },
     { id: 'logs', label: 'سجل العمليات', icon: History, show: canManageAdminActions(role) },
   ];
 
   const isEditing = editingBook !== null;
 
   return (
-    <div dir="rtl" className="flex min-h-screen bg-[var(--canvas)] text-[var(--ink)]">
+    <div dir="rtl" className="fixed inset-0 flex overflow-hidden bg-[var(--canvas)] text-[var(--ink)]">
       {/* Mobile overlay */}
       {sidebarOpen && (
         <div
@@ -505,7 +830,7 @@ export function AdminDashboard({
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
+        <nav className="flex-1 space-y-1 overflow-y-auto quiet-scroll p-3">
           {navItems
             .filter((i) => i.show)
             .map((item) => {
@@ -560,7 +885,7 @@ export function AdminDashboard({
       </aside>
 
       {/* Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto quiet-scroll">
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--surface)] px-4 backdrop-blur-md sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -578,6 +903,18 @@ export function AdminDashboard({
             </h1>
           </div>
           <div className="flex items-center gap-2">
+            {!isEditing && (
+              <button
+                type="button"
+                onClick={() => void loadDashboardData()}
+                disabled={loading}
+                className="icon-btn h-9 w-9 rounded-xl disabled:opacity-50"
+                aria-label="تحديث البيانات"
+                title="تحديث البيانات"
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleTheme}
@@ -620,6 +957,18 @@ export function AdminDashboard({
             />
           ) : section === 'overview' ? (
             <div className="space-y-6">
+              {Object.keys(sectionErrors).length > 0 && (
+                <div
+                  role="alert"
+                  className="space-y-1 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-300"
+                >
+                  {Object.values(sectionErrors).map((msg, idx) => (
+                    <div key={idx}>{msg}</div>
+                  ))}
+                </div>
+              )}
+
+              {/* Content KPIs */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 {[
                   { label: 'إجمالي الكتب (CMS)', value: stats.total },
@@ -631,10 +980,160 @@ export function AdminDashboard({
                 ].map((kpi) => (
                   <div key={kpi.label} className="luxury-panel rounded-2xl p-4">
                     <div className="text-xs text-[var(--ink-muted)]">{kpi.label}</div>
-                    <div className="mt-1.5 text-2xl font-bold text-[var(--ink)]">{kpi.value}</div>
+                    <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
+                      {kpi.value}
+                    </div>
                   </div>
                 ))}
               </div>
+
+              {/* Ecosystem & Audience KPIs */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                <button
+                  type="button"
+                  onClick={() => setSection('categories')}
+                  className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                >
+                  <div className="text-xs text-[var(--ink-muted)]">التصنيفات</div>
+                  <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
+                    {categories.length}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSection('authors')}
+                  className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                >
+                  <div className="text-xs text-[var(--ink-muted)]">المؤلفون</div>
+                  <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
+                    {authors.length}
+                  </div>
+                </button>
+                {canManageUsersSection(role) && (
+                  <button
+                    type="button"
+                    onClick={() => setSection('roles')}
+                    className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                  >
+                    <div className="text-xs text-[var(--ink-muted)]">أعضاء الفريق الإداري</div>
+                    <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
+                      {roles.length}
+                    </div>
+                  </button>
+                )}
+                {canManageAdminActions(role) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSection('subscribers')}
+                      className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                    >
+                      <div className="text-xs text-[var(--ink-muted)]">المشتركون بالتنبيهات</div>
+                      <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
+                        {stats.uniqueSubscribers}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSection('analytics')}
+                      className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                    >
+                      <div className="text-xs text-[var(--ink-muted)]">
+                        إجمالي المشاهدات ({overviewDays}ي)
+                      </div>
+                      <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--accent)]">
+                        {overviewAnalytics.totalBookViews}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[var(--ink-muted)]">
+                        زوار فريدون: {overviewAnalytics.uniqueVisitors}
+                      </div>
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {canManageAdminActions(role) && (
+                <div className="luxury-panel rounded-2xl p-5">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-[var(--ink)]">
+                        نشاط القراءة والمشاهدات اليومية
+                      </h3>
+                      <p className="text-[11px] text-[var(--ink-muted)]">
+                        قائمة حسابات القراء الشخصية محمية بسياسة الخصوصية ولا تُعرض جماعيًا؛ تظهر هنا إحصاءات مجهولة الهوية فقط.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {([7, 30, 90] as const).map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() => setOverviewDays(days)}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                            overviewDays === days
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'border-[var(--border-hairline)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          {days}ي
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setSection('analytics')}
+                        className="mr-2 text-xs font-medium text-[var(--accent)]"
+                      >
+                        التفاصيل
+                      </button>
+                    </div>
+                  </div>
+                  {analyticsEvents.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-[var(--ink-muted)]">
+                      لا توجد مشاهدات مسجلة في الفترة المختارة بعد.
+                    </div>
+                  ) : (
+                    <div className="w-full overflow-x-auto">
+                      <svg viewBox="0 0 720 150" className="h-36 w-full min-w-[440px]">
+                        {overviewAnalytics.dailySeries.map((point, idx) => {
+                          const count = overviewAnalytics.dailySeries.length;
+                          const step = 696 / Math.max(1, count);
+                          const barW = Math.max(3, Math.min(26, step * 0.68));
+                          const x = 12 + idx * step + (step - barW) / 2;
+                          const total = point.bookViews + point.readStarts;
+                          const h = (total / overviewMaxBar) * 112;
+                          const stride = overviewDays === 7 ? 1 : overviewDays === 30 ? 5 : 15;
+                          const showLabel = idx % stride === 0 || idx === count - 1;
+                          return (
+                            <g key={point.dateKey}>
+                              <title>{`${point.dateKey}: ${point.bookViews} مشاهدة، ${point.readStarts} بدء قراءة`}</title>
+                              {h > 0 && (
+                                <rect
+                                  x={x}
+                                  y={124 - h}
+                                  width={barW}
+                                  height={Math.max(2, h)}
+                                  rx="3"
+                                  fill="var(--accent)"
+                                />
+                              )}
+                              {showLabel && (
+                                <text
+                                  x={x + barW / 2}
+                                  y="142"
+                                  textAnchor="middle"
+                                  className="fill-[var(--ink-muted)] text-[10px]"
+                                >
+                                  {point.label}
+                                </text>
+                              )}
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {books.length === 0 && !loading && (
                 <div className="luxury-panel brass-hairline-top flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
@@ -698,13 +1197,15 @@ export function AdminDashboard({
                               {STATUS_LABELS_AR[b.status]} • {b.totalPages} صفحة
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setEditingBook(b)}
-                            className="rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
-                          >
-                            تحرير
-                          </button>
+                          {canEditContent(role) && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingBook(b)}
+                              className="rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                            >
+                              تحرير
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -735,10 +1236,10 @@ export function AdminDashboard({
                             className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
                           >
                             <div className="font-semibold text-[var(--ink)]">
-                              {log.targetTitle || log.targetId} — {log.action}
+                              {AUDIT_ACTION_LABELS_AR[log.action] || log.action} — {log.targetTitle || log.targetId}
                             </div>
                             <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                              {log.actorEmail} • {new Date(log.createdAtMs).toLocaleString('ar-SA')}
+                              <span dir="ltr">{log.actorEmail}</span> • {new Date(log.createdAtMs).toLocaleString('ar-SA')}
                             </div>
                           </div>
                         ))}
@@ -867,19 +1368,36 @@ export function AdminDashboard({
                           معاينة
                         </button>
                         <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setEditingBook(book)}
-                            className="inline-flex items-center gap-1 font-medium text-[var(--accent)]"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                            تعديل
-                          </button>
+                          {canEditContent(role) && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingBook(book)}
+                              className="inline-flex items-center gap-1 font-medium text-[var(--accent)]"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              تعديل
+                            </button>
+                          )}
+                          {canEditContent(role) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleQuickToggleArchive(book)}
+                              className="text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                              title={book.status === 'archived' ? 'استعادة كمسودة' : 'أرشفة'}
+                            >
+                              {book.status === 'archived' ? (
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              ) : (
+                                <Archive className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          )}
                           {canManageAdminActions(role) && (
                             <button
                               type="button"
                               onClick={() => void handleOpenDeleteBook(book)}
                               className="text-red-600"
+                              title="حذف"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -927,13 +1445,29 @@ export function AdminDashboard({
                               >
                                 <Eye className="h-4 w-4" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingBook(book)}
-                                className="font-semibold text-[var(--accent)]"
-                              >
-                                تحرير
-                              </button>
+                              {canEditContent(role) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingBook(book)}
+                                  className="font-semibold text-[var(--accent)]"
+                                >
+                                  تحرير
+                                </button>
+                              )}
+                              {canEditContent(role) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleQuickToggleArchive(book)}
+                                  className="text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                                  title={book.status === 'archived' ? 'استعادة كمسودة' : 'أرشفة'}
+                                >
+                                  {book.status === 'archived' ? (
+                                    <RotateCcw className="h-4 w-4" />
+                                  ) : (
+                                    <Archive className="h-4 w-4" />
+                                  )}
+                                </button>
+                              )}
                               {canManageAdminActions(role) && (
                                 <button
                                   type="button"
@@ -954,364 +1488,65 @@ export function AdminDashboard({
               )}
             </div>
           ) : section === 'categories' ? (
-            <div className="grid gap-5 lg:grid-cols-3">
-              <div className="luxury-panel space-y-3 rounded-2xl p-5">
-                <h3 className="text-sm font-bold text-[var(--ink)]">إضافة تصنيف</h3>
-                <input
-                  value={catName}
-                  onChange={(e) => setCatName(e.target.value)}
-                  placeholder="اسم التصنيف (مثال: مقالات)"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
-                />
-                <input
-                  dir="ltr"
-                  value={catSlug}
-                  onChange={(e) => setCatSlug(e.target.value)}
-                  placeholder="slug (e.g. essays)"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
-                />
-                <textarea
-                  rows={3}
-                  value={catDesc}
-                  onChange={(e) => setCatDesc(e.target.value)}
-                  placeholder="وصف مختصر"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={!canEditContent(role)}
-                  onClick={async () => {
-                    try {
-                      await saveCategory(
-                        actor,
-                        {
-                          id: catSlug || `cat-${Date.now()}`,
-                          name: catName,
-                          slug: catSlug || `cat-${Date.now()}`,
-                          description: catDesc,
-                          orderIndex: categories.length,
-                        },
-                        true
-                      );
-                      setCatName('');
-                      setCatSlug('');
-                      setCatDesc('');
-                      await loadDashboardData();
-                      showToast('تم حفظ التصنيف.', 'success');
-                    } catch {
-                      showToast('تعذر إضافة التصنيف.', 'error');
-                    }
-                  }}
-                  className="btn-brass w-full rounded-xl py-2 text-xs font-semibold"
-                >
-                  حفظ التصنيف
-                </button>
-              </div>
-              <div className="luxury-panel space-y-2 rounded-2xl p-5 lg:col-span-2">
-                <h3 className="mb-3 text-sm font-bold text-[var(--ink)]">
-                  التصنيفات ({categories.length})
-                </h3>
-                {categories.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-xs"
-                  >
-                    <div>
-                      <div className="font-semibold text-[var(--ink)]">{c.name}</div>
-                      {c.description && (
-                        <div className="text-[var(--ink-muted)]">{c.description}</div>
-                      )}
-                    </div>
-                    {canManageAdminActions(role) && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await deleteCategory(actor, c.id, c.name);
-                          await loadDashboardData();
-                          showToast('تم حذف التصنيف.', 'success');
-                        }}
-                        className="text-red-600"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {categories.length === 0 && (
-                  <div className="py-8 text-center text-xs text-[var(--ink-muted)]">
-                    لا توجد تصنيفات مضافة بعد.
-                  </div>
-                )}
-              </div>
-            </div>
+            <AdminCategoriesPanel
+              actor={actor}
+              categories={categories}
+              books={books}
+              errorMessage={sectionErrors.categories}
+              onRefresh={loadDashboardData}
+              onToast={showToast}
+            />
           ) : section === 'authors' ? (
-            <div className="grid gap-5 lg:grid-cols-3">
-              <div className="luxury-panel space-y-3 rounded-2xl p-5">
-                <h3 className="text-sm font-bold text-[var(--ink)]">إضافة مؤلف</h3>
-                <input
-                  value={authorName}
-                  onChange={(e) => setAuthorName(e.target.value)}
-                  placeholder="اسم المؤلف"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
-                />
-                <textarea
-                  rows={4}
-                  value={authorBio}
-                  onChange={(e) => setAuthorBio(e.target.value)}
-                  placeholder="سيرة مختصرة"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={!canEditContent(role)}
-                  onClick={async () => {
-                    try {
-                      await saveAuthor(
-                        actor,
-                        { id: `author-${Date.now()}`, name: authorName, bio: authorBio, photoUrl: '' },
-                        true
-                      );
-                      setAuthorName('');
-                      setAuthorBio('');
-                      await loadDashboardData();
-                      showToast('تم حفظ المؤلف.', 'success');
-                    } catch {
-                      showToast('تعذر إضافة المؤلف.', 'error');
-                    }
-                  }}
-                  className="btn-brass w-full rounded-xl py-2 text-xs font-semibold"
-                >
-                  حفظ المؤلف
-                </button>
-              </div>
-              <div className="luxury-panel space-y-2 rounded-2xl p-5 lg:col-span-2">
-                <h3 className="mb-3 text-sm font-bold text-[var(--ink)]">
-                  المؤلفون ({authors.length})
-                </h3>
-                {authors.map((a) => (
-                  <div
-                    key={a.id}
-                    className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-xs"
-                  >
-                    <div>
-                      <div className="font-semibold text-[var(--ink)]">{a.name}</div>
-                      {a.bio && <div className="text-[var(--ink-muted)]">{a.bio}</div>}
-                    </div>
-                    {canManageAdminActions(role) && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await deleteAuthor(actor, a.id, a.name);
-                          await loadDashboardData();
-                          showToast('تم حذف المؤلف.', 'success');
-                        }}
-                        className="text-red-600"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {authors.length === 0 && (
-                  <div className="py-8 text-center text-xs text-[var(--ink-muted)]">
-                    لا يوجد مؤلفون مضافون بعد.
-                  </div>
-                )}
-              </div>
-            </div>
+            <AdminAuthorsPanel
+              actor={actor}
+              authors={authors}
+              books={books}
+              errorMessage={sectionErrors.authors}
+              onRefresh={loadDashboardData}
+              onToast={showToast}
+            />
           ) : section === 'subscribers' ? (
-            <div className="luxury-panel space-y-4 rounded-2xl p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[var(--ink)]">
-                  المشتركون في تنبيهات الإصدارات ({subscribers.length})
-                </h3>
-                {subscribers.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleExportSubscribersCsv}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium hover:border-[var(--border-strong)]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    تصدير CSV
-                  </button>
-                )}
-              </div>
-              {subscribers.length === 0 ? (
-                <div className="py-10 text-center text-xs text-[var(--ink-muted)]">
-                  لا توجد اشتراكات حالياً.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[540px] text-right text-xs">
-                    <thead className="border-b border-[var(--border-hairline)] text-[var(--ink-muted)]">
-                      <tr>
-                        <th className="py-2.5">البريد الإلكتروني</th>
-                        <th className="py-2.5">الكتاب</th>
-                        <th className="py-2.5">التاريخ</th>
-                        <th className="py-2.5">حذف</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-hairline)]">
-                      {subscribers.map((s) => (
-                        <tr key={s.id}>
-                          <td className="py-2.5 font-medium" dir="ltr">
-                            {s.email}
-                          </td>
-                          <td className="py-2.5 text-[var(--ink-muted)]">{s.bookId}</td>
-                          <td className="py-2.5 text-[var(--ink-muted)]">
-                            {new Date(s.createdAtMs).toLocaleDateString('ar-SA')}
-                          </td>
-                          <td className="py-2.5">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await adminDeleteReleaseSubscription(actor, s);
-                                setSubscribers((prev) => prev.filter((x) => x.id !== s.id));
-                                showToast('تم حذف الاشتراك.', 'success');
-                              }}
-                              className="text-red-600"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
+            <AdminReleaseAlertsPanel
+              actor={actor}
+              alerts={releaseAlerts}
+              subscribers={subscribers}
+              books={books}
+              alertsError={sectionErrors.alerts}
+              subscribersError={sectionErrors.subscribers}
+              onRefresh={loadDashboardData}
+              onSubscribersChanged={setSubscribers}
+              onToast={showToast}
+            />
+          ) : section === 'analytics' ? (
+            <AdminAnalyticsPanel
+              events={analyticsEvents}
+              books={books}
+              loading={loading}
+              errorMessage={sectionErrors.analytics}
+              onRefresh={loadDashboardData}
+            />
           ) : section === 'roles' ? (
-            <div className="grid gap-5 lg:grid-cols-3">
-              <div className="luxury-panel space-y-3 rounded-2xl p-5">
-                <h3 className="text-sm font-bold text-[var(--ink)]">إضافة / تحديث صلاحية</h3>
-                <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
-                  المالك الأساسي مهيّأ من قواعد الأمان. لمنح مديرين آخرين صلاحية رفع الملفات إلى Storage، يُرجى مزامنة Custom Claim <code dir="ltr">role</code> عبر Cloud Function.
-                </p>
-                <input
-                  dir="ltr"
-                  value={roleUid}
-                  onChange={(e) => setRoleUid(e.target.value)}
-                  placeholder="Firebase Auth UID"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
-                />
-                <input
-                  dir="ltr"
-                  value={roleEmail}
-                  onChange={(e) => setRoleEmail(e.target.value)}
-                  placeholder="user@example.com"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
-                />
-                <input
-                  value={roleDisplayName}
-                  onChange={(e) => setRoleDisplayName(e.target.value)}
-                  placeholder="الاسم الظاهر"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
-                />
-                <select
-                  value={roleValue}
-                  onChange={(e) => setRoleValue(e.target.value as AdminRole)}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
-                >
-                  <option value="admin">مدير (admin)</option>
-                  <option value="editor">محرر (editor)</option>
-                  <option value="viewer">عارض فقط (viewer)</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const existing = roles.some((r) => r.uid === roleUid.trim());
-                      await saveAdminRole(
-                        actor,
-                        {
-                          uid: roleUid,
-                          email: roleEmail,
-                          displayName: roleDisplayName,
-                          role: roleValue,
-                        },
-                        existing
-                      );
-                      setRoleUid('');
-                      setRoleEmail('');
-                      setRoleDisplayName('');
-                      await loadDashboardData();
-                      showToast('تم حفظ الصلاحية.', 'success');
-                    } catch (err) {
-                      showToast(err instanceof Error ? err.message : 'تعذر الحفظ.', 'error');
-                    }
-                  }}
-                  className="btn-brass w-full rounded-xl py-2 text-xs font-semibold"
-                >
-                  حفظ الصلاحية
-                </button>
-              </div>
-              <div className="luxury-panel space-y-2 rounded-2xl p-5 lg:col-span-2">
-                <h3 className="mb-3 text-sm font-bold text-[var(--ink)]">
-                  الأدوار المسجلة ({roles.length})
-                </h3>
-                {roles.map((r) => (
-                  <div
-                    key={r.uid}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-xs"
-                  >
-                    <div>
-                      <div className="font-semibold text-[var(--ink)]">
-                        {r.displayName || r.email}{' '}
-                        <span className="text-[var(--accent)]">({ROLE_LABELS_AR[r.role]})</span>
-                      </div>
-                      <div className="text-[11px] text-[var(--ink-muted)]" dir="ltr">
-                        {r.email} • {r.uid}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await deleteAdminRole(actor, r.uid, r.email);
-                        await loadDashboardData();
-                        showToast('تم سحب الصلاحية.', 'success');
-                      }}
-                      className="text-red-600"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <AdminUsersPanel
+              user={user}
+              actor={actor}
+              ownership={ownership}
+              pendingTransfer={pendingTransfer}
+              roles={roles}
+              invites={invites}
+              logs={logs}
+              onRefresh={loadDashboardData}
+              onOwnershipTransferred={async () => {
+                setAccessRefreshKey((k) => k + 1);
+              }}
+              onToast={showToast}
+            />
           ) : (
-            <div className="luxury-panel rounded-2xl p-5">
-              <h3 className="mb-4 text-sm font-bold text-[var(--ink)]">
-                سجل العمليات الإدارية ({logs.length})
-              </h3>
-              {logs.length === 0 ? (
-                <div className="py-10 text-center text-xs text-[var(--ink-muted)]">
-                  لا توجد سجلات بعد.
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {logs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-4 py-3 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-bold text-[var(--ink)]">
-                          {log.action} • {log.targetTitle || log.targetId}
-                        </span>
-                        <span className="text-[11px] text-[var(--ink-muted)]">
-                          {new Date(log.createdAtMs).toLocaleString('ar-SA')}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                        بواسطة: {log.actorEmail} ({ROLE_LABELS_AR[log.actorRole]})
-                        {log.details ? ` — ${log.details}` : ''}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <AdminAuditLogsPanel
+              logs={logs}
+              loading={loading}
+              errorMessage={sectionErrors.logs}
+              onRefresh={loadDashboardData}
+            />
           )}
         </main>
       </div>

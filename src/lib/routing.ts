@@ -9,7 +9,7 @@ export function isAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
   try {
     const cleanPath = window.location.pathname.replace(/\/+$/, '');
-    if (cleanPath === '/admin' || cleanPath.endsWith('/admin')) {
+    if (cleanPath === '/admin' || cleanPath.endsWith('/admin') || cleanPath.includes('/admin/')) {
       return true;
     }
     const hash = window.location.hash || '';
@@ -84,8 +84,8 @@ export function syncUrlToLibrary(): void {
     const url = new URL(window.location.href);
     url.searchParams.delete('book');
     const cleanPath = url.pathname.replace(/\/+$/, '');
-    if (cleanPath === '/admin' || cleanPath.endsWith('/admin')) {
-      url.pathname = cleanPath.replace(/\/admin$/, '') || '/';
+    if (cleanPath === '/admin' || cleanPath.endsWith('/admin') || cleanPath.includes('/admin/')) {
+      url.pathname = cleanPath.replace(/\/admin(?:\/.*)?$/, '') || '/';
     }
     if (url.hash.startsWith('#/book/') || url.hash.startsWith('#/admin')) {
       url.hash = '';
@@ -101,8 +101,8 @@ export function syncUrlToBook(bookId: string): void {
   try {
     const url = new URL(window.location.href);
     const cleanPath = url.pathname.replace(/\/+$/, '');
-    if (cleanPath === '/admin' || cleanPath.endsWith('/admin')) {
-      url.pathname = cleanPath.replace(/\/admin$/, '') || '/';
+    if (cleanPath === '/admin' || cleanPath.endsWith('/admin') || cleanPath.includes('/admin/')) {
+      url.pathname = cleanPath.replace(/\/admin(?:\/.*)?$/, '') || '/';
     }
     url.searchParams.set('book', bookId);
     if (url.hash.startsWith('#/book/') || url.hash.startsWith('#/admin')) {
@@ -120,7 +120,7 @@ export function buildBookShareUrl(bookId: string = DEFAULT_BOOK_ID): string {
   if (protocol !== 'http:' && protocol !== 'https:') return '';
   const cleanedPath = pathname
     .replace(/\/index\.html$/i, '/')
-    .replace(/\/admin\/?$/i, '/');
+    .replace(/\/admin(?:\/.*)?$/i, '/');
   const normalizedPath = cleanedPath === '' ? '/' : cleanedPath;
   return `${origin}${normalizedPath}?book=${encodeURIComponent(bookId)}`;
 }

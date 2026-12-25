@@ -2,6 +2,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  reauthenticateWithPopup,
   signInWithPopup,
   signOut as firebaseSignOut,
   type User,
@@ -73,6 +74,7 @@ export const db = initDb();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // In-memory cache of existing `users/{uid}/books/{bookId}` docs to avoid a redundant getDoc on every page turn
 const existingBookProgressDocs = new Set<string>();
@@ -150,6 +152,12 @@ void testConnection();
 
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+export async function reauthenticateWithGoogle(user: User): Promise<User> {
+  const result = await reauthenticateWithPopup(user, googleProvider);
+  await result.user.getIdToken(true);
   return result.user;
 }
 
@@ -398,6 +406,38 @@ export async function deleteCloudBookmark(user: User, pageNumber: number): Promi
     await deleteDoc(doc(db, 'users', user.uid, 'bookmarks', docId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface CloudBookProgress {
+  currentPage: number;
+  completed: boolean;
+  updatedAtMs: number;
+}
+
+export async function loadCloudBookProgress(
+  user: User,
+  bookId: string
+): Promise<CloudBookProgress | null> {
+  assertValidUid(user.uid);
+  const safeBookId = sanitizeBookId(bookId);
+  if (!safeBookId) return null;
+  const cacheKey = `${user.uid}:${safeBookId}`;
+  const path = `users/${user.uid}/books/${safeBookId}`;
+  const docRef = doc(db, 'users', user.uid, 'books', safeBookId);
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return null;
+    existingBookProgressDocs.add(cacheKey);
+    const data = snap.data();
+    const updated = data.updatedAt as Timestamp | undefined;
+    return {
+      currentPage: clampPage(typeof data.currentPage === 'number' ? data.currentPage : 1),
+      completed: Boolean(data.completed),
+      updatedAtMs: updated && typeof updated.toMillis === 'function' ? updated.toMillis() : 0,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
