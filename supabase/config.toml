@@ -1,0 +1,5 @@
+# Merge this setting into the existing supabase/config.toml.
+# The Edge Function verifies Firebase ID tokens itself on every POST.
+# Public GET requests are limited to file paths referenced by published Firestore books.
+[functions.library-storage]
+verify_jwt = false

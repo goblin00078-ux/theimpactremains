@@ -15,13 +15,6 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import {
-  deleteObject,
-  getDownloadURL,
-  ref,
-  uploadBytesResumable,
-  type UploadTask,
-} from 'firebase/storage';
 import type {
   AdminInviteRecord,
   AdminInviteStatus,
@@ -50,7 +43,7 @@ import type {
 import { convertCmsBookToLibraryEntry } from '../data/library';
 import { getDaysAgoDateKeyUTC, scrubSensitiveText } from './adminAnalytics';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { db, handleFirestoreError, OperationType, storage } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { isValidEmailAddress, sanitizeBookId, sanitizePlainText } from './sanitize';
 import {
   canEditContent,
@@ -1067,90 +1060,142 @@ export interface ActiveUploadHandle {
   cancel: () => void;
 }
 
+const STORAGE_FUNCTION_URL = `${(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '')}/functions/v1/library-storage`;
+const STORAGE_PUBLIC_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+
+function requireStorageConfig(): void {
+  if (!STORAGE_FUNCTION_URL.startsWith('https://') || !STORAGE_PUBLIC_KEY) {
+    throw new Error('إعدادات Supabase Storage غير مكتملة. تحقق من VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY.');
+  }
+}
+
+async function firebaseStorageHeaders(): Promise<Record<string, string>> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('يجب تسجيل الدخول بحساب مخوّل قبل رفع الملفات أو حذفها.');
+  const token = await user.getIdToken();
+  return { Authorization: `Bearer ${token}`, apikey: STORAGE_PUBLIC_KEY };
+}
+
+function inferStorageCategory(storagePath: string, contentType: string): {
+  category: 'book' | 'cover' | 'page' | 'author';
+  bookId?: string;
+  pageId?: string;
+} {
+  const clean = sanitizeStoragePath(storagePath).replace(/^\/+/, '');
+  const authorMatch = clean.match(/^authors\/[a-zA-Z0-9_-]{1,128}\//);
+  if (authorMatch) return { category: 'author' };
+
+  const pageMatch = clean.match(/^books\/([a-zA-Z0-9_-]{1,64})\/pages\/([a-zA-Z0-9_-]{1,128})(?:\/|$)/);
+  if (pageMatch) return { category: 'page', bookId: pageMatch[1], pageId: pageMatch[2] };
+  const flatPageMatch = clean.match(/^books\/([a-zA-Z0-9_-]{1,64})\/pages\/([a-zA-Z0-9_-]{1,128})\.(?:jpg|jpeg|png|webp|gif)$/i);
+  if (flatPageMatch) return { category: 'page', bookId: flatPageMatch[1], pageId: flatPageMatch[2] };
+
+  const bookMatch = clean.match(/^books\/([a-zA-Z0-9_-]{1,64})\/(?:pdf|cover|thumbs)\//);
+  if (!bookMatch) {
+    throw new Error('مسار الملف غير معروف. استخدم books/{bookId}/pdf أو cover أو thumbs أو pages/{pageId}.');
+  }
+  return {
+    category: contentType === 'application/pdf' ? 'book' : 'cover',
+    bookId: bookMatch[1],
+  };
+}
+
+function stablePublicFileUrl(path: string, details: { category: string; bookId?: string; pageId?: string }): string {
+  const url = new URL(STORAGE_FUNCTION_URL);
+  url.searchParams.set('action', 'public-file');
+  url.searchParams.set('path', path);
+  if (details.bookId) url.searchParams.set('bookId', details.bookId);
+  if (details.pageId) url.searchParams.set('pageId', details.pageId);
+  url.searchParams.set('kind', details.category);
+  return url.toString();
+}
+
+export function getPublicStorageUrl(
+  storagePath: string,
+  bookId: string,
+  kind: 'book' | 'cover' | 'page',
+  pageId?: string
+): string {
+  requireStorageConfig();
+  const path = sanitizeStoragePath(storagePath);
+  const safeBookId = sanitizeBookId(bookId);
+  if (!path || !safeBookId) return '';
+  return stablePublicFileUrl(path, { category: kind, bookId: safeBookId, pageId });
+}
+
 export function uploadFileToStorage(
   storagePath: string,
   fileOrBlob: File | Blob,
   contentType: string,
   onProgress?: (percent: number, info?: UploadProgressInfo) => void
 ): ActiveUploadHandle {
-  const storageRef = ref(storage, storagePath);
-  const task: UploadTask = uploadBytesResumable(storageRef, fileOrBlob, {
-    contentType,
-    cacheControl: 'public, max-age=31536000, immutable',
-  });
-
+  let activeXhr: XMLHttpRequest | null = null;
+  let cancelRequested = false;
   const promise = new Promise<{ downloadUrl: string; storagePath: string; sizeBytes: number }>(
-    (resolve, reject) => {
-      task.on(
-        'state_changed',
-        (snapshot) => {
-          const totalBytes = snapshot.totalBytes || fileOrBlob.size || 0;
-          const bytesTransferred = snapshot.bytesTransferred || 0;
-          const percent = totalBytes > 0 ? Math.min(100, Math.round((bytesTransferred / totalBytes) * 100)) : 0;
-          if (onProgress) {
-            const state: UploadTaskState = snapshot.state === 'paused' ? 'paused' : 'running';
-            onProgress(percent, { percent, bytesTransferred, totalBytes, state });
+    async (resolve, reject) => {
+      try {
+        requireStorageConfig();
+        const headers = await firebaseStorageHeaders();
+        const details = inferStorageCategory(storagePath, contentType);
+        const form = new FormData();
+        const extension = fileOrBlob instanceof File ? fileOrBlob.name : 'upload';
+        form.append('file', fileOrBlob, extension);
+        form.append('category', details.category);
+        if (details.bookId) form.append('bookId', details.bookId);
+        if (details.pageId) form.append('pageId', details.pageId);
+        if (details.category === 'cover' && /\/thumbs\//i.test(storagePath)) form.append('slot', 'thumbs');
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', STORAGE_FUNCTION_URL);
+        Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value));
+        xhr.upload.onprogress = (event) => {
+          const totalBytes = event.lengthComputable ? event.total : fileOrBlob.size;
+          const bytesTransferred = event.loaded;
+          const percent = totalBytes > 0 ? Math.min(100, Math.round(bytesTransferred / totalBytes * 100)) : 0;
+          onProgress?.(percent, { percent, bytesTransferred, totalBytes, state: 'running' });
+        };
+        xhr.onerror = () => reject(new Error('تعذر الاتصال بخدمة تخزين الملفات.'));
+        xhr.onabort = () => {
+          onProgress?.(0, { percent: 0, bytesTransferred: 0, totalBytes: fileOrBlob.size, state: 'canceled' });
+          reject(new Error('تم إلغاء رفع الملف.'));
+        };
+        xhr.onload = () => {
+          let result: any;
+          try { result = JSON.parse(xhr.responseText || '{}'); } catch { result = {}; }
+          if (xhr.status < 200 || xhr.status >= 300 || !result.success || !result.path) {
+            reject(new Error(result.error || result.details || `فشل رفع الملف (HTTP ${xhr.status}).`));
+            return;
           }
-        },
-        (err) => {
-          const code = String((err as { code?: unknown } | null)?.code || '');
-          if (onProgress) {
-            onProgress(0, {
-              percent: 0,
-              bytesTransferred: 0,
-              totalBytes: fileOrBlob.size || 0,
-              state: code === 'storage/canceled' ? 'canceled' : 'error',
-            });
+          const path = String(result.path);
+          const downloadUrl = details.category === 'author'
+            ? String(result.signedUrl || '')
+            : stablePublicFileUrl(path, details);
+          if (!downloadUrl) {
+            reject(new Error('تم رفع الملف لكن تعذر إنشاء رابط عرضه.'));
+            return;
           }
-          reject(err);
-        },
-        async () => {
-          try {
-            const downloadUrl = await getDownloadURL(task.snapshot.ref);
-            if (onProgress) {
-              const total = fileOrBlob.size || task.snapshot.totalBytes || 0;
-              onProgress(100, {
-                percent: 100,
-                bytesTransferred: total,
-                totalBytes: total,
-                state: 'success',
-              });
-            }
-            resolve({
-              downloadUrl,
-              storagePath,
-              sizeBytes: fileOrBlob.size,
-            });
-          } catch (err) {
-            reject(err);
-          }
+          onProgress?.(100, { percent: 100, bytesTransferred: fileOrBlob.size, totalBytes: fileOrBlob.size, state: 'success' });
+          resolve({ downloadUrl, storagePath: path, sizeBytes: fileOrBlob.size });
+        };
+        activeXhr = xhr;
+        if (cancelRequested) {
+          xhr.abort();
+          return;
         }
-      );
+        xhr.send(form);
+      } catch (error) {
+        reject(error);
+      }
     }
   );
 
   return {
     promise,
-    pause: () => {
-      try {
-        return task.pause();
-      } catch {
-        return false;
-      }
-    },
-    resume: () => {
-      try {
-        return task.resume();
-      } catch {
-        return false;
-      }
-    },
+    // XMLHttpRequest does not support pausing a multipart upload; callers can still cancel it.
+    pause: () => false,
+    resume: () => false,
     cancel: () => {
-      try {
-        task.cancel();
-      } catch {
-        // ignore cancel errors
-      }
+      cancelRequested = true;
+      try { activeXhr?.abort(); } catch { /* no-op */ }
     },
   };
 }
@@ -1168,7 +1213,7 @@ export async function cleanupReplacedPdfPath(
   const cleanOld = sanitizeStoragePath(oldStoragePath);
   const cleanNew = sanitizeStoragePath(newStoragePath);
   if (!cleanOld || cleanOld === cleanNew) return;
-  if (!/^books\/[a-zA-Z0-9_-]{1,64}\/pdf\/[a-zA-Z0-9._-]+\.pdf$/i.test(cleanOld)) return;
+  if (!/^(?:books\/[a-zA-Z0-9_-]{1,64}\/pdf\/[a-zA-Z0-9._-]+\.pdf|books\/[a-zA-Z0-9_-]{1,64}\/pdf\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9._-]+\.pdf)$/i.test(cleanOld)) return;
   await safeDeleteStoragePath(cleanOld);
 }
 
@@ -1186,7 +1231,7 @@ export async function cleanupReplacedCoverPath(
   const cleanNew = sanitizeStoragePath(newStoragePath);
   if (!cleanOld || cleanOld === cleanNew) return;
   if (
-    !/^books\/[a-zA-Z0-9_-]{1,64}\/(cover|thumbs)\/[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(
+    !/^books\/[a-zA-Z0-9_-]{1,64}\/(cover|thumbs)\/[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp|gif)$/i.test(
       cleanOld
     )
   ) {
@@ -1198,12 +1243,23 @@ export async function cleanupReplacedCoverPath(
 export async function safeDeleteStoragePath(storagePath: string): Promise<void> {
   const cleaned = sanitizeStoragePath(storagePath);
   if (!cleaned) return;
+  // Legacy Firebase download URLs/paths are intentionally ignored; this project has no Firebase Storage.
+  if (/^https?:\/\//i.test(cleaned)) return;
   try {
-    await deleteObject(ref(storage, cleaned));
+    requireStorageConfig();
+    const headers = await firebaseStorageHeaders();
+    const response = await fetch(STORAGE_FUNCTION_URL, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', path: cleaned }),
+    });
+    if (response.status === 404) return;
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || result.details || `تعذر حذف الملف (HTTP ${response.status}).`);
+    }
   } catch (err) {
-    const code = (err as { code?: string } | null)?.code;
-    if (code === 'storage/object-not-found') return;
-    console.warn('Could not delete storage object:', cleaned, err);
+    console.warn('Could not delete Supabase storage object:', cleaned, err);
   }
 }
 
