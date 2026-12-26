@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import { onAuthStateChanged, type User } from 'firebase/auth';
@@ -57,7 +57,9 @@ import {
   syncUrlToLibrary,
 } from './lib/routing';
 import {
+  DEFAULT_FEATURED_LIMIT,
   fetchMyAdminRole,
+  getLibraryDisplayConfig,
   listActivePublicReleaseAlerts,
   listPublicCatalogBooks,
 } from './lib/cmsService';
@@ -95,12 +97,16 @@ import { PrivacyModal } from './components/PrivacyModal';
 import { ReleaseAlertModal } from './components/ReleaseAlertModal';
 import { CompletionCertificateModal } from './components/CompletionCertificateModal';
 
+import { lazyWithRetry } from './lib/lazyWithRetry';
+
 // Code-split the heavy 3D FlipBook engine and standalone /admin dashboard
-const FlipBook = lazy(() =>
-  import('./components/FlipBook').then((m) => ({ default: m.FlipBook }))
+const FlipBook = lazyWithRetry(
+  () => import('./components/FlipBook').then((m) => ({ default: m.FlipBook })),
+  'flipbook'
 );
-const AdminDashboard = lazy(() =>
-  import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+const AdminDashboard = lazyWithRetry(
+  () => import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
+  'admin-dashboard'
 );
 
 function useViewportLayout(): {
@@ -139,6 +145,7 @@ function ReaderApp() {
   const initialBookIdRef = useRef<string | null>(getInitialBookIdFromUrl());
   const [adminView, setAdminView] = useState<boolean>(() => isAdminRoute());
   const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => LIBRARY_BOOKS);
+  const [featuredLimit, setFeaturedLimit] = useState<number>(DEFAULT_FEATURED_LIMIT);
   const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
@@ -226,7 +233,11 @@ function ReaderApp() {
   const activeTotalPages = useMemo(() => getBookTotalPages(activeBook), [activeBook]);
 
   const refreshPublicCatalog = useCallback(async () => {
-    const cloudEntries = await listPublicCatalogBooks();
+    const [cloudEntries, displayCfg] = await Promise.all([
+      listPublicCatalogBooks(),
+      getLibraryDisplayConfig(),
+    ]);
+    setFeaturedLimit(displayCfg.featuredLimit);
     const merged = mergeCatalogBooks(cloudEntries);
     setRuntimeCatalogBooks(merged);
     setCatalogBooks(merged);
@@ -1182,6 +1193,7 @@ setAuthLoading(false);
       <MotionConfig reducedMotion="user">
         <LibraryView
           books={catalogBooks}
+          featuredLimit={featuredLimit}
           releaseAlerts={releaseAlerts}
           user={user}
           authLoading={authLoading}

@@ -7,6 +7,8 @@ import {
   Bell,
   BookOpen,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Heart,
   LayoutGrid,
@@ -37,11 +39,18 @@ import { applyBookThemePalette } from '../lib/applyBookTheme';
 import { PublisherCrest } from './PublisherCrest';
 import { ReleaseAlertBanner } from './ReleaseAlertBanner';
 import { cn } from '../lib/cn';
-
 import { sanitizeSearchQuery } from '../lib/sanitize';
+import {
+  MAX_SHELVES_PER_PAGE,
+  arrangeFeaturedCenterFirst,
+  chunkIntoShelves,
+  computeBooksPerShelf,
+  paginateShelves,
+} from '../lib/shelfLayout';
 
 interface LibraryViewProps {
   books?: LibraryBookEntry[];
+  featuredLimit?: number;
   releaseAlerts?: ReleaseAlertRecord[];
   user: User | null;
   authLoading: boolean;
@@ -169,6 +178,7 @@ function UpcomingBookCover({
 
 export function LibraryView({
   books,
+  featuredLimit = 3,
   releaseAlerts = [],
   user,
   authLoading,
@@ -197,8 +207,11 @@ export function LibraryView({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [sortMenuAlign, setSortMenuAlign] = useState<'left' | 'right'>('right');
+  const [shelfPage, setShelfPage] = useState(0);
+  const [shelfContainerWidth, setShelfContainerWidth] = useState(960);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
+  const shelfWallRef = useRef<HTMLDivElement>(null);
   const currentYear = new Date().getFullYear();
   const wishlistSet = useMemo(() => new Set(wishlistIds), [wishlistIds]);
 
@@ -341,6 +354,71 @@ export function LibraryView({
       return a.orderNumber.localeCompare(b.orderNumber);
     });
   }, [catalogBooks, filter, wishlistSet, categoryFilter, normalizedQuery, sortBy, bookProgress, lastBookId]);
+
+  // Dynamically measure shelf width so books wrap cleanly to the next shelf without horizontal overflow
+  useEffect(() => {
+    const el = shelfWallRef.current;
+    if (!el) return;
+    const updateWidth = (w: number) => {
+      if (w > 0) setShelfContainerWidth(Math.round(w));
+    };
+    updateWidth(el.clientWidth);
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          updateWidth(entry.contentRect.width);
+        }
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    const onResize = () => updateWidth(el.clientWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Reset shelf pagination whenever filter/search/sort changes
+  useEffect(() => {
+    setShelfPage(0);
+  }, [filter, categoryFilter, sortBy, normalizedQuery]);
+
+  const booksPerShelf = useMemo(
+    () => computeBooksPerShelf(shelfContainerWidth),
+    [shelfContainerWidth]
+  );
+  const shelves = useMemo(
+    () => chunkIntoShelves(filteredBooks, booksPerShelf),
+    [filteredBooks, booksPerShelf]
+  );
+  const shelfPages = useMemo(
+    () => paginateShelves(shelves, MAX_SHELVES_PER_PAGE),
+    [shelves]
+  );
+  const safeShelfPage = Math.min(shelfPage, Math.max(0, shelfPages.length - 1));
+  const visibleShelves = shelfPages[safeShelfPage] ?? [];
+
+  // Tiered Featured Showcase (controlled from Admin /systemConfig/display -> featuredLimit 1..5)
+  const effectiveFeaturedLimit = Math.max(1, Math.min(5, Math.round(featuredLimit || 3)));
+  const featuredBooks = useMemo(() => {
+    const picked: LibraryBookEntry[] = [];
+    const seen = new Set<string>();
+    const add = (book: LibraryBookEntry | undefined) => {
+      if (!book || seen.has(book.id) || picked.length >= effectiveFeaturedLimit) return;
+      seen.add(book.id);
+      picked.push(book);
+    };
+    catalogBooks.filter((b) => b.featuredOnHome && b.status === 'available').forEach(add);
+    add(primaryBook);
+    catalogBooks.filter((b) => b.featuredOnHome).forEach(add);
+    catalogBooks.filter((b) => b.status === 'available').forEach(add);
+    catalogBooks.forEach(add);
+    return picked;
+  }, [catalogBooks, effectiveFeaturedLimit, primaryBook]);
+
+  const featuredLayout = useMemo(
+    () => arrangeFeaturedCenterFirst(featuredBooks),
+    [featuredBooks]
+  );
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -606,34 +684,134 @@ export function LibraryView({
             </div>
           </div>
 
-          {/* Dominant visual anchor: 3D-framed cover of the primary book */}
+          {/* Dominant visual anchor: tiered 3D featured showcase controlled by Admin featuredLimit */}
           <div className="order-1 flex justify-center lg:order-2 lg:col-span-5">
-            <motion.button
-              type="button"
-              whileHover={{ y: -4, rotateY: -3 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-              onClick={() => onOpenBook(primaryBook.id)}
-              aria-label={`فتح كتاب ${primaryBook.title}`}
-              className="group relative w-[184px] shrink-0 overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] shadow-[0_30px_60px_-18px_rgba(0,0,0,0.28)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] sm:w-[216px]"
-            >
-              {primaryBook.coverThumbUrl ? (
-                <img
-                  src={primaryBook.coverThumbUrl}
-                  alt={`غلاف كتاب ${primaryBook.title}`}
-                  referrerPolicy="no-referrer"
-                  className="aspect-[1043/1451] w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
+            {featuredLayout.ordered.length <= 1 ? (
+              <motion.button
+                type="button"
+                whileHover={{ y: -4, rotateY: -3 }}
+                whileTap={{ scale: 0.98 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                onClick={() => onOpenBook(primaryBook.id)}
+                aria-label={`فتح كتاب ${primaryBook.title}`}
+                className="group relative w-[184px] shrink-0 overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] shadow-[0_30px_60px_-18px_rgba(0,0,0,0.28)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] sm:w-[216px]"
+              >
+                {primaryBook.coverThumbUrl ? (
+                  <img
+                    src={primaryBook.coverThumbUrl}
+                    alt={`غلاف كتاب ${primaryBook.title}`}
+                    referrerPolicy="no-referrer"
+                    className="aspect-[1043/1451] w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
+                  />
+                ) : (
+                  <div className="flex aspect-[1043/1451] w-full items-center justify-center bg-[var(--surface-elevated)] text-sm text-[var(--ink-muted)]">
+                    {primaryBook.title}
+                  </div>
+                )}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-black/22 to-transparent"
                 />
-              ) : (
-                <div className="flex aspect-[1043/1451] w-full items-center justify-center bg-[var(--surface-elevated)] text-sm text-[var(--ink-muted)]">
-                  {primaryBook.title}
-                </div>
-              )}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-black/22 to-transparent"
-              />
-            </motion.button>
+              </motion.button>
+            ) : (
+              <div className="featured-showcase-stage relative flex w-full max-w-[430px] items-end justify-center gap-0 py-3 sm:py-4">
+                {featuredLayout.ordered.map((book, idx) => {
+                  const total = featuredLayout.ordered.length;
+                  const dist =
+                    total === 2
+                      ? idx === 0
+                        ? 0
+                        : 1
+                      : Math.abs(idx - featuredLayout.centerIndex);
+                  const isCenter = dist === 0;
+                  const isAvailable = book.status === 'available';
+                  // In RTL flex order: idx 0 is RIGHT, last idx is LEFT
+                  const sideTilt =
+                    dist === 0
+                      ? 0
+                      : idx < featuredLayout.centerIndex
+                      ? -10
+                      : 10;
+                  const overlapClass =
+                    total === 2
+                      ? idx === 1
+                        ? '-mr-5'
+                        : ''
+                      : dist === 0
+                      ? ''
+                      : idx < featuredLayout.centerIndex
+                      ? '-ml-7 sm:-ml-9'
+                      : '-mr-7 sm:-mr-9';
+
+                  const widthClass = isCenter
+                    ? total >= 4
+                      ? 'w-[126px] sm:w-[152px]'
+                      : 'w-[144px] sm:w-[178px]'
+                    : dist === 1
+                    ? total >= 4
+                      ? 'w-[100px] sm:w-[118px]'
+                      : 'w-[108px] sm:w-[132px]'
+                    : 'w-[80px] sm:w-[96px]';
+
+                  const zIndex = Math.max(10, 30 - dist * 8);
+                  const liftY = isCenter ? 0 : dist === 1 ? 14 : 26;
+
+                  return (
+                    <motion.button
+                      key={book.id}
+                      type="button"
+                      initial={{ opacity: 0, y: liftY + 12, rotateY: sideTilt }}
+                      animate={{ opacity: 1, y: liftY, rotateY: sideTilt }}
+                      whileHover={{
+                        y: liftY - 6,
+                        scale: isCenter ? 1.03 : 1.04,
+                        rotateY: 0,
+                        zIndex: 40,
+                      }}
+                      whileTap={{ scale: 0.98 }}
+                      transition={{ type: 'spring', stiffness: 300, damping: 26 }}
+                      onClick={() => {
+                        if (isAvailable) {
+                          onOpenBook(book.id);
+                        } else {
+                          setPreviewBook((prev) => (prev?.id === book.id ? null : book));
+                          scrollToSection('library-shelf');
+                        }
+                      }}
+                      aria-label={
+                        isAvailable
+                          ? `فتح كتاب ${book.title}`
+                          : `${book.title} — يصدر قريباً`
+                      }
+                      style={{ zIndex }}
+                      className={cn(
+                        'group relative shrink-0 cursor-pointer overflow-hidden rounded-lg border bg-[var(--surface-solid)] transition-shadow duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]',
+                        widthClass,
+                        overlapClass,
+                        isCenter
+                          ? 'border-[var(--accent)]/45 shadow-[0_30px_60px_-14px_rgba(0,0,0,0.42)]'
+                          : 'border-[var(--border-hairline)] opacity-92 shadow-[0_18px_36px_-14px_rgba(0,0,0,0.34)] hover:opacity-100'
+                      )}
+                    >
+                      {isAvailable && book.coverThumbUrl ? (
+                        <img
+                          src={book.coverThumbUrl}
+                          alt={`غلاف كتاب ${book.title}`}
+                          referrerPolicy="no-referrer"
+                          className="aspect-[1043/1451] w-full object-cover"
+                        />
+                      ) : (
+                        <UpcomingBookCover book={book} theme={theme} />
+                      )}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 right-0 w-2.5 bg-gradient-to-l from-black/26 to-transparent"
+                      />
+                    </motion.button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </section>
 
@@ -873,8 +1051,11 @@ export function LibraryView({
             </div>
           )}
 
-          {/* Realistic Wooden Gallery Bookshelf (same compact side-by-side layout on mobile & desktop) */}
-          <div className="real-shelf-wall relative mt-7 overflow-hidden rounded-2xl px-2.5 pb-6 pt-8 sm:mt-8 sm:px-8 sm:pb-8 sm:pt-12">
+          {/* Realistic Multi-Row Wooden Gallery Bookshelf (auto-wraps cleanly, max 6 shelves/page, plaques embedded inside the wood beam) */}
+          <div
+            ref={shelfWallRef}
+            className="real-shelf-wall relative mt-7 overflow-hidden rounded-2xl px-2.5 pb-6 pt-7 sm:mt-8 sm:px-7 sm:pb-8 sm:pt-10"
+          >
             {/* Soft overhead gallery lamp spotlight onto the shelf */}
             <div
               aria-hidden="true"
@@ -885,309 +1066,369 @@ export function LibraryView({
               }}
             />
 
-            {/* Row of compact physical books resting directly on the wooden ledge */}
-            <div className="relative z-10 flex items-end justify-center pb-0 pt-2 sm:pt-3">
-              <div className="flex items-end justify-center gap-1.5 min-[360px]:gap-2 min-[390px]:gap-3 sm:gap-6 md:gap-8">
-                {/* Right L-shaped brass/accent bookend */}
-                <div
-                  aria-hidden="true"
-                  className="relative flex h-[54px] w-[10px] shrink-0 items-end justify-end sm:h-[88px] sm:w-[18px]"
-                >
-                  <div className="shelf-bookend-blade h-full w-[3.5px] rounded-t-[2px] sm:w-[5px]" />
-                  <div className="shelf-bookend-blade absolute bottom-0 right-0 h-[3px] w-full rounded-l-[1px] sm:h-[4px]" />
-                </div>
-
-                {filteredBooks.length === 0 && (
-                  <div className="px-4 py-10 text-center text-xs text-[var(--ink-muted)] sm:py-14 sm:text-sm">
-                    لا توجد كتب مطابقة للبحث أو التصفية الحالية.
-                  </div>
-                )}
-
-                {filteredBooks.map((book) => {
-                  const isAvailable = book.status === 'available';
-                  const isPreviewing = previewBook?.id === book.id;
-
-                  return (
-                    <div
-                      key={book.id}
-                      className="group relative flex shrink-0 flex-col items-center"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isAvailable) {
-                            onOpenBook(book.id);
-                          } else {
-                            setPreviewBook((prev) => (prev?.id === book.id ? null : book));
-                          }
-                        }}
-                        aria-label={
-                          isAvailable
-                            ? `فتح كتاب ${book.title}`
-                            : `${book.title} — يصدر قريباً`
-                        }
-                        className={cn(
-                          'relative block w-[68px] shrink-0 origin-bottom cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] min-[360px]:w-[82px] min-[390px]:w-[94px] sm:w-[132px] md:w-[144px]',
-                          !isAvailable && !isPreviewing && 'opacity-78 saturate-[0.72] hover:opacity-95 hover:saturate-90',
-                          isPreviewing
-                            ? '-translate-y-1.5 scale-[1.02] opacity-100 saturate-100 sm:-translate-y-2'
-                            : isAvailable
-                            ? 'group-hover:-translate-y-2 group-hover:scale-[1.025] sm:group-hover:-translate-y-2.5'
-                            : 'group-hover:-translate-y-1'
-                        )}
-                      >
-                        {/* 3D Book Volume: front cover + left cream paper-block edge + right spine crease */}
-                        <div className="relative flex items-stretch">
-                          {/* Front hardcover */}
-                          <div
-                            className={cn(
-                              'relative z-10 flex-1 overflow-hidden rounded-r-[3px] rounded-l-[1px] border shadow-[-4px_10px_18px_-6px_rgba(0,0,0,0.42)] sm:rounded-r-[4px] sm:shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
-                              isAvailable ? 'border-black/15' : 'border-dashed border-white/25',
-                              isPreviewing && 'ring-1 ring-[var(--accent)]/60'
-                            )}
-                          >
-                            {isAvailable && book.coverThumbUrl ? (
-                              <img
-                                src={book.coverThumbUrl}
-                                alt={`غلاف كتاب ${book.title}`}
-                                referrerPolicy="no-referrer"
-                                className="aspect-[1043/1451] w-full object-cover"
-                              />
-                            ) : (
-                              <UpcomingBookCover book={book} theme={theme} />
-                            )}
-                            {/* Right binding crease highlight & realistic lamination sheen */}
-                            <div
-                              aria-hidden="true"
-                              className="pointer-events-none absolute inset-y-0 right-0 w-2 bg-gradient-to-l from-black/30 via-white/10 to-transparent sm:w-2.5"
-                            />
-                            <div
-                              aria-hidden="true"
-                              className={cn(
-                                'pointer-events-none absolute inset-0',
-                                isAvailable
-                                  ? 'bg-gradient-to-br from-white/12 via-transparent to-black/12'
-                                  : 'bg-gradient-to-br from-white/6 via-transparent to-black/20'
-                              )}
-                            />
-                          </div>
-
-                          {/* Left cream paper-block edge thickness */}
-                          <div
-                            aria-hidden="true"
-                            className={cn(
-                              'shelf-book-pages my-[1.5px] w-[5px] shrink-0 rounded-l-[2px] sm:my-[2px] sm:w-[9px]',
-                              !isAvailable && 'opacity-55'
-                            )}
-                          />
-                        </div>
-                      </button>
-
-                      {/* Tight physical contact shadow cast directly onto the wood plank */}
-                      <div
-                        aria-hidden="true"
-                        className={cn(
-                          'shelf-book-contact-shadow pointer-events-none -mt-[2px] h-[6px] w-[96%] transition-all duration-300 sm:h-[7px]',
-                          isPreviewing
-                            ? 'scale-x-90 opacity-45 blur-[2px]'
-                            : 'opacity-85 group-hover:scale-x-90 group-hover:opacity-45 group-hover:blur-[2px]'
-                        )}
-                      />
-                    </div>
-                  );
-                })}
-
-                {/* Left L-shaped brass/accent bookend */}
-                <div
-                  aria-hidden="true"
-                  className="relative flex h-[54px] w-[10px] shrink-0 items-end justify-start sm:h-[88px] sm:w-[18px]"
-                >
-                  <div className="shelf-bookend-blade h-full w-[3.5px] rounded-t-[2px] sm:w-[5px]" />
-                  <div className="shelf-bookend-blade absolute bottom-0 left-0 h-[3px] w-full rounded-r-[1px] sm:h-[4px]" />
-                </div>
+            {filteredBooks.length === 0 ? (
+              <div className="relative z-10 px-4 py-12 text-center text-xs text-[var(--ink-muted)] sm:py-16 sm:text-sm">
+                لا توجد كتب مطابقة للبحث أو التصفية الحالية.
               </div>
-            </div>
-
-            {/* Thick Realistic Walnut Shelf Plank (Top Perspective Lip + Beveled Front Face) */}
-            <div aria-hidden="true" className="relative z-0 -mt-[10px] mx-auto w-full max-w-[920px] sm:-mt-[12px]">
-              {/* Top ledge surface where books physically rest */}
-              <div
-                className="real-shelf-ledge-top mx-[3px] h-[12px] rounded-t-[2px] sm:mx-[4px] sm:h-[16px]"
-                style={{
-                  clipPath: 'polygon(1.6% 0%, 98.4% 0%, 100% 100%, 0% 100%)',
-                }}
-              />
-              {/* Thick solid hardwood front edge */}
-              <div className="real-shelf-front h-[18px] w-full rounded-b-[4px] sm:h-[26px]" />
-            </div>
-
-            {/* Column-aligned museum catalog plaques directly under their corresponding books */}
-            <div className="relative z-10 mt-3.5 flex items-stretch justify-center sm:mt-4">
-              <div className="flex items-stretch justify-center gap-1.5 min-[360px]:gap-2 min-[390px]:gap-3 sm:gap-6 md:gap-8">
-                {/* Right spacer matching the brass bookend width above */}
-                <div aria-hidden="true" className="w-[10px] shrink-0 sm:w-[18px]" />
-
-                {filteredBooks.map((book) => {
-                  const isAvailable = book.status === 'available';
-                  const p = bookProgress[book.id] ?? 1;
-                  const total = getBookTotalPages(book);
-                  const pct =
-                    isAvailable && p > 1 ? Math.min(100, Math.round((p / total) * 100)) : 0;
-                  const isPreviewing = previewBook?.id === book.id;
+            ) : (
+              <div className="relative z-10 space-y-6 sm:space-y-8">
+                {visibleShelves.map((rowBooks, rowIdx) => {
+                  const slotCount = Math.max(1, rowBooks.length);
+                  const colTemplate = `repeat(${slotCount}, minmax(0, 1fr))`;
 
                   return (
-                    <div
-                      key={book.id}
-                      className={cn(
-                        'group/plaque relative flex min-h-[62px] w-[73px] shrink-0 flex-col justify-between overflow-hidden rounded-[4px] px-1 py-2 text-center transition-all duration-200 min-[360px]:w-[87px] min-[360px]:px-1.5 min-[390px]:w-[103px] sm:min-h-[72px] sm:w-[141px] sm:px-3 sm:py-2.5 md:w-[153px]',
-                        isAvailable
-                          ? 'shelf-plaque hover:-translate-y-0.5 hover:border-[var(--accent)]'
-                          : cn(
-                              'shelf-plaque-upcoming opacity-85 hover:opacity-100',
-                              isPreviewing && 'border-solid border-[var(--accent)]/60 opacity-100'
-                            )
-                      )}
-                    >
-                      {/* Top accent hairline engraved subtly along the plaque edge */}
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 top-0 h-[2px]"
-                        style={{
-                          background: isAvailable
-                            ? `linear-gradient(to left, transparent, ${book.palette.swatchHex}, transparent)`
-                            : `linear-gradient(to left, transparent, ${book.palette.swatchHex}66, transparent)`,
-                        }}
-                      />
-
-                      {/* Subtle physical mounting brass pins on left & right edges */}
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'shelf-plaque-pin pointer-events-none absolute right-1 top-1/2 h-[3px] w-[3px] -translate-y-1/2 rounded-full sm:right-1.5 sm:h-[3.5px] sm:w-[3.5px]',
-                          !isAvailable && 'opacity-35'
-                        )}
-                      />
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          'shelf-plaque-pin pointer-events-none absolute left-1 top-1/2 h-[3px] w-[3px] -translate-y-1/2 rounded-full sm:left-1.5 sm:h-[3.5px] sm:w-[3.5px]',
-                          !isAvailable && 'opacity-35'
-                        )}
-                      />
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isAvailable) {
-                            onOpenBook(book.id);
-                          } else {
-                            setPreviewBook((prev) => (prev?.id === book.id ? null : book));
-                          }
-                        }}
-                        className="flex flex-1 cursor-pointer flex-col items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-                      >
-                        <span className="flex items-center justify-center gap-1.5 text-[8.5px] font-medium text-[var(--ink-muted)] sm:text-[9.5px]">
-                          <span aria-hidden="true" className="h-[1px] w-2 bg-current opacity-30 sm:w-3" />
-                          <span className="font-mono-num tracking-wider opacity-85">
-                            {book.orderNumber}
-                          </span>
-                          <span aria-hidden="true" className="h-[1px] w-2 bg-current opacity-30 sm:w-3" />
-                        </span>
-
-                        <span
-                          className={cn(
-                            'font-display mt-0.5 text-[10.5px] leading-snug min-[390px]:text-[11px] sm:mt-1 sm:text-[13px]',
-                            isAvailable
-                              ? 'font-bold text-[var(--ink)] group-hover/plaque:text-[var(--accent)]'
-                              : 'font-semibold text-[var(--ink-muted)]'
-                          )}
+                    <div key={`${safeShelfPage}-${rowIdx}`} className="mx-auto w-full max-w-[960px]">
+                      {/* Row of upright 3D books resting directly on the wooden ledge */}
+                      <div className="relative z-10 flex items-end justify-center px-1 sm:px-3">
+                        {/* Right L-shaped brass/accent bookend */}
+                        <div
+                          aria-hidden="true"
+                          className="relative mb-[1px] ml-1.5 flex h-[54px] w-[10px] shrink-0 items-end justify-end sm:ml-3 sm:h-[82px] sm:w-[16px]"
                         >
-                          {book.title}
-                        </span>
-                      </button>
+                          <div className="shelf-bookend-blade h-full w-[3.5px] rounded-t-[2px] sm:w-[4.5px]" />
+                          <div className="shelf-bookend-blade absolute bottom-0 right-0 h-[3px] w-full rounded-l-[1px] sm:h-[4px]" />
+                        </div>
 
-                      {/* Bottom status / integrated action strip inside the plaque */}
-                      <div className="mt-1 flex items-center justify-center gap-1.5 border-t border-[var(--border-hairline)] pt-1 text-[8.5px] text-[var(--ink-muted)] sm:mt-1.5 sm:pt-1.5 sm:text-[10px]">
-                        {isAvailable ? (
-                          <>
-                            {p >= 86 ? (
-                              <span className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400">
-                                <CheckCircle2 className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
-                                <span>مكتمل</span>
-                              </span>
-                            ) : pct >= 40 ? (
-                              <span className="font-semibold text-[var(--accent)]">
-                                منتصف القراءة
-                              </span>
-                            ) : pct > 0 ? (
-                              <span className="font-mono-num font-semibold text-[var(--accent)]">
-                                {pct}% مقروء
-                              </span>
-                            ) : (
-                              <span className="font-medium text-[var(--accent)]">متاح الآن</span>
-                            )}
-                            <span aria-hidden="true" className="opacity-30">|</span>
-                            <button
-                              type="button"
-                              onClick={() => onShareBook(book.id)}
-                              aria-label={`مشاركة رابط كتاب ${book.title}`}
-                              title={`مشاركة كتاب ${book.title} مباشرة`}
-                              className="inline-flex cursor-pointer items-center gap-0.5 rounded px-0.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                            >
-                              <QrCode className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
-                              <span className="hidden sm:inline">مشاركة</span>
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => onToggleWishlist(book.id)}
-                              aria-label={
-                                wishlistSet.has(book.id)
-                                  ? `إزالة ${book.title} من قائمة الرغبات`
-                                  : `إضافة ${book.title} إلى قائمة الرغبات`
-                              }
-                              title="أرغب بقراءته"
-                              className={cn(
-                                'inline-flex cursor-pointer items-center gap-0.5 rounded px-0.5 transition-colors hover:text-[var(--accent)]',
-                                wishlistSet.has(book.id)
-                                  ? 'text-[var(--accent)]'
-                                  : 'text-[var(--ink-muted)]'
-                              )}
-                            >
-                              <Heart
-                                className={cn(
-                                  'h-2.5 w-2.5 sm:h-3 sm:w-3',
-                                  wishlistSet.has(book.id) && 'fill-current'
-                                )}
-                              />
-                              <span className="hidden sm:inline">
-                                {wishlistSet.has(book.id) ? 'بقائمتي' : 'رغبة'}
-                              </span>
-                            </button>
-                            <span aria-hidden="true" className="opacity-30">|</span>
-                            <button
-                              type="button"
-                              onClick={() => onOpenReleaseAlert(book)}
-                              aria-label={`تنبيه صدور ${book.title}`}
-                              title="نبّهني عند الصدور"
-                              className="inline-flex cursor-pointer items-center gap-0.5 rounded px-0.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)]"
-                            >
-                              <Bell className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
-                              <span className="hidden sm:inline">تنبيه</span>
-                            </button>
-                          </>
-                        )}
+                        <div
+                          className="grid flex-1 items-end justify-items-center gap-2 sm:gap-5"
+                          style={{ gridTemplateColumns: colTemplate }}
+                        >
+                          {rowBooks.map((book) => {
+                            const isAvailable = book.status === 'available';
+                            const isPreviewing = previewBook?.id === book.id;
+
+                            return (
+                              <div
+                                key={book.id}
+                                className="group relative flex w-full max-w-[146px] flex-col items-center"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isAvailable) {
+                                      onOpenBook(book.id);
+                                    } else {
+                                      setPreviewBook((prev) =>
+                                        prev?.id === book.id ? null : book
+                                      );
+                                    }
+                                  }}
+                                  aria-label={
+                                    isAvailable
+                                      ? `فتح كتاب ${book.title}`
+                                      : `${book.title} — يصدر قريباً`
+                                  }
+                                  className={cn(
+                                    'relative block w-full max-w-[104px] origin-bottom cursor-pointer transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] sm:max-w-[132px]',
+                                    !isAvailable &&
+                                      !isPreviewing &&
+                                      'opacity-80 saturate-[0.75] hover:opacity-95 hover:saturate-95',
+                                    isPreviewing
+                                      ? '-translate-y-1.5 scale-[1.02] opacity-100 saturate-100 sm:-translate-y-2'
+                                      : isAvailable
+                                      ? 'group-hover:-translate-y-2 group-hover:scale-[1.025]'
+                                      : 'group-hover:-translate-y-1'
+                                  )}
+                                >
+                                  <div className="relative flex items-stretch">
+                                    <div
+                                      className={cn(
+                                        'relative z-10 flex-1 overflow-hidden rounded-r-[3px] rounded-l-[1px] border shadow-[-4px_10px_18px_-6px_rgba(0,0,0,0.42)] sm:rounded-r-[4px] sm:shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
+                                        isAvailable
+                                          ? 'border-black/15'
+                                          : 'border-dashed border-white/25',
+                                        isPreviewing && 'ring-1 ring-[var(--accent)]/60'
+                                      )}
+                                    >
+                                      {isAvailable && book.coverThumbUrl ? (
+                                        <img
+                                          src={book.coverThumbUrl}
+                                          alt={`غلاف كتاب ${book.title}`}
+                                          referrerPolicy="no-referrer"
+                                          className="aspect-[1043/1451] w-full object-cover"
+                                        />
+                                      ) : (
+                                        <UpcomingBookCover book={book} theme={theme} />
+                                      )}
+                                      <div
+                                        aria-hidden="true"
+                                        className="pointer-events-none absolute inset-y-0 right-0 w-2 bg-gradient-to-l from-black/30 via-white/10 to-transparent sm:w-2.5"
+                                      />
+                                      <div
+                                        aria-hidden="true"
+                                        className={cn(
+                                          'pointer-events-none absolute inset-0',
+                                          isAvailable
+                                            ? 'bg-gradient-to-br from-white/12 via-transparent to-black/12'
+                                            : 'bg-gradient-to-br from-white/6 via-transparent to-black/20'
+                                        )}
+                                      />
+                                    </div>
+                                    <div
+                                      aria-hidden="true"
+                                      className={cn(
+                                        'shelf-book-pages my-[1.5px] w-[5px] shrink-0 rounded-l-[2px] sm:my-[2px] sm:w-[8px]',
+                                        !isAvailable && 'opacity-55'
+                                      )}
+                                    />
+                                  </div>
+                                </button>
+
+                                <div
+                                  aria-hidden="true"
+                                  className={cn(
+                                    'shelf-book-contact-shadow pointer-events-none -mt-[2px] h-[5px] w-[92%] transition-all duration-300 sm:h-[6px]',
+                                    isPreviewing
+                                      ? 'scale-x-90 opacity-45 blur-[2px]'
+                                      : 'opacity-85 group-hover:scale-x-90 group-hover:opacity-45 group-hover:blur-[2px]'
+                                  )}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Left L-shaped brass/accent bookend */}
+                        <div
+                          aria-hidden="true"
+                          className="relative mb-[1px] mr-1.5 flex h-[54px] w-[10px] shrink-0 items-end justify-start sm:mr-3 sm:h-[82px] sm:w-[16px]"
+                        >
+                          <div className="shelf-bookend-blade h-full w-[3.5px] rounded-t-[2px] sm:w-[4.5px]" />
+                          <div className="shelf-bookend-blade absolute bottom-0 left-0 h-[3px] w-full rounded-r-[1px] sm:h-[4px]" />
+                        </div>
+                      </div>
+
+                      {/* Thick Walnut Shelf Plank with catalog nameplates embedded directly inside the wooden front beam */}
+                      <div className="relative z-0 -mt-[10px] w-full sm:-mt-[12px]">
+                        <div
+                          aria-hidden="true"
+                          className="real-shelf-ledge-top mx-[3px] h-[11px] rounded-t-[2px] sm:mx-[4px] sm:h-[14px]"
+                          style={{
+                            clipPath: 'polygon(1.6% 0%, 98.4% 0%, 100% 100%, 0% 100%)',
+                          }}
+                        />
+                        <div className="real-shelf-front flex w-full items-stretch rounded-b-[5px] px-1 py-1.5 sm:px-3 sm:py-2">
+                          <div aria-hidden="true" className="ml-1.5 w-[10px] shrink-0 sm:ml-3 sm:w-[16px]" />
+                          <div
+                            className="grid flex-1 items-stretch justify-items-center gap-1.5 sm:gap-5"
+                            style={{ gridTemplateColumns: colTemplate }}
+                          >
+                            {rowBooks.map((book) => {
+                              const isAvailable = book.status === 'available';
+                              const p = bookProgress[book.id] ?? 1;
+                              const total = getBookTotalPages(book);
+                              const pct =
+                                isAvailable && p > 1
+                                  ? Math.min(100, Math.round((p / total) * 100))
+                                  : 0;
+                              const isPreviewing = previewBook?.id === book.id;
+
+                              return (
+                                <div
+                                  key={book.id}
+                                  className={cn(
+                                    'group/plaque relative flex w-full max-w-[152px] min-w-0 flex-col justify-between overflow-hidden rounded-[4px] px-1 py-1 text-center transition-all duration-200 sm:px-2 sm:py-1.5',
+                                    isAvailable
+                                      ? 'shelf-beam-plaque hover:brightness-105'
+                                      : cn(
+                                          'shelf-beam-plaque-upcoming opacity-90 hover:opacity-100',
+                                          isPreviewing && 'border-solid border-[var(--accent)] opacity-100'
+                                        )
+                                  )}
+                                >
+                                  {/* Accent foil line engraved along top of beam plaque */}
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-x-0 top-0 h-[2px]"
+                                    style={{
+                                      background: isAvailable
+                                        ? `linear-gradient(to left, transparent, ${book.palette.swatchHex}, transparent)`
+                                        : `linear-gradient(to left, transparent, ${book.palette.swatchHex}88, transparent)`,
+                                    }}
+                                  />
+                                  {/* Mounting brass pins */}
+                                  <span
+                                    aria-hidden="true"
+                                    className="shelf-plaque-pin pointer-events-none absolute right-1 top-1/2 h-[3px] w-[3px] -translate-y-1/2 rounded-full opacity-80"
+                                  />
+                                  <span
+                                    aria-hidden="true"
+                                    className="shelf-plaque-pin pointer-events-none absolute left-1 top-1/2 h-[3px] w-[3px] -translate-y-1/2 rounded-full opacity-80"
+                                  />
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isAvailable) {
+                                        onOpenBook(book.id);
+                                      } else {
+                                        setPreviewBook((prev) =>
+                                          prev?.id === book.id ? null : book
+                                        );
+                                      }
+                                    }}
+                                    className="flex min-w-0 cursor-pointer items-center justify-center gap-1 px-1.5 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                  >
+                                    <span className="font-mono-num shrink-0 text-[8.5px] font-medium text-[var(--ink-muted)] sm:text-[9.5px]">
+                                      {book.orderNumber}
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        'font-display truncate text-[9.5px] leading-tight sm:text-[11.5px]',
+                                        isAvailable
+                                          ? 'font-bold text-[var(--ink)] group-hover/plaque:text-[var(--accent)]'
+                                          : 'font-semibold text-[var(--ink-muted)]'
+                                      )}
+                                    >
+                                      {book.title}
+                                    </span>
+                                  </button>
+
+                                  <div className="mt-0.5 flex min-w-0 items-center justify-center gap-1 border-t border-[var(--border-hairline)] pt-0.5 text-[8px] text-[var(--ink-muted)] sm:gap-1.5 sm:text-[9.5px]">
+                                    {isAvailable ? (
+                                      <>
+                                        {p >= 86 ? (
+                                          <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                                            <CheckCircle2 className="h-2.5 w-2.5" />
+                                            <span>مكتمل</span>
+                                          </span>
+                                        ) : pct >= 40 ? (
+                                          <span className="truncate font-semibold text-[var(--accent)]">
+                                            {pct}% مقروء
+                                          </span>
+                                        ) : pct > 0 ? (
+                                          <span className="font-mono-num truncate font-semibold text-[var(--accent)]">
+                                            {pct}% مقروء
+                                          </span>
+                                        ) : (
+                                          <span className="truncate font-medium text-[var(--accent)]">
+                                            متاح الآن
+                                          </span>
+                                        )}
+                                        <span aria-hidden="true" className="opacity-35">|</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => onShareBook(book.id)}
+                                          aria-label={`مشاركة رابط كتاب ${book.title}`}
+                                          title={`مشاركة كتاب ${book.title} مباشرة`}
+                                          className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-0.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                        >
+                                          <QrCode className="h-2.5 w-2.5" />
+                                          <span className="hidden sm:inline">مشاركة</span>
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => onToggleWishlist(book.id)}
+                                          aria-label={
+                                            wishlistSet.has(book.id)
+                                              ? `إزالة ${book.title} من قائمة الرغبات`
+                                              : `إضافة ${book.title} إلى قائمة الرغبات`
+                                          }
+                                          title="أرغب بقراءته"
+                                          className={cn(
+                                            'inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-0.5 transition-colors hover:text-[var(--accent)]',
+                                            wishlistSet.has(book.id)
+                                              ? 'text-[var(--accent)]'
+                                              : 'text-[var(--ink-muted)]'
+                                          )}
+                                        >
+                                          <Heart
+                                            className={cn(
+                                              'h-2.5 w-2.5',
+                                              wishlistSet.has(book.id) && 'fill-current'
+                                            )}
+                                          />
+                                          <span className="hidden sm:inline">
+                                            {wishlistSet.has(book.id) ? 'بقائمتي' : 'رغبة'}
+                                          </span>
+                                        </button>
+                                        <span aria-hidden="true" className="opacity-35">|</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => onOpenReleaseAlert(book)}
+                                          aria-label={`تنبيه صدور ${book.title}`}
+                                          title="نبّهني عند الصدور"
+                                          className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-0.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)]"
+                                        >
+                                          <Bell className="h-2.5 w-2.5" />
+                                          <span className="hidden sm:inline">تنبيه</span>
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          <div aria-hidden="true" className="mr-1.5 w-[10px] shrink-0 sm:mr-3 sm:w-[16px]" />
+                        </div>
                       </div>
                     </div>
                   );
                 })}
-
-                {/* Left spacer matching the brass bookend width above */}
-                <div aria-hidden="true" className="w-[10px] shrink-0 sm:w-[18px]" />
               </div>
-            </div>
+            )}
+
+            {/* Pagination bar (shown automatically whenever there are more than 6 shelves) */}
+            {shelfPages.length > 1 && (
+              <div className="relative z-10 mt-6 flex flex-wrap items-center justify-center gap-3 border-t border-[var(--border-hairline)] pt-5">
+                <button
+                  type="button"
+                  disabled={safeShelfPage === 0}
+                  onClick={() => {
+                    setShelfPage((p) => Math.max(0, p - 1));
+                    scrollToSection('library-shelf');
+                  }}
+                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                  السابق
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  {shelfPages.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        setShelfPage(idx);
+                        scrollToSection('library-shelf');
+                      }}
+                      aria-label={`صفحة الأرفف ${idx + 1}`}
+                      aria-current={idx === safeShelfPage ? 'page' : undefined}
+                      className={cn(
+                        'font-mono-num h-8 min-w-[32px] rounded-lg border px-2 text-xs font-semibold transition',
+                        idx === safeShelfPage
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
+                          : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
+                      )}
+                    >
+                      {idx + 1}
+                    </button>
+                  ))}
+                </div>
+
+                <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+                  صفحة {safeShelfPage + 1} من {shelfPages.length} ({shelves.length} أرفف)
+                </span>
+
+                <button
+                  type="button"
+                  disabled={safeShelfPage >= shelfPages.length - 1}
+                  onClick={() => {
+                    setShelfPage((p) => Math.min(shelfPages.length - 1, p + 1));
+                    scrollToSection('library-shelf');
+                  }}
+                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  التالي
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              </div>
+            )}
           </div>
         </section>
 

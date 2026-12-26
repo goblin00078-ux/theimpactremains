@@ -1,19 +1,29 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Download,
   History,
   RefreshCw,
   Search,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type { AuditLogRecord } from '../../types';
 import { AUDIT_ACTION_LABELS_AR } from '../../lib/adminAnalytics';
-import { ROLE_LABELS_AR } from '../../lib/cmsService';
+import {
+  deleteAuditLog,
+  deleteAuditLogsBatch,
+  ROLE_LABELS_AR,
+  type AdminActor,
+} from '../../lib/cmsService';
 
 interface AdminAuditLogsPanelProps {
+  actor: AdminActor;
   logs: AuditLogRecord[];
   loading: boolean;
   errorMessage?: string | null;
   onRefresh: () => Promise<void>;
+  onToast: (message: string, kind?: 'success' | 'error' | 'info') => void;
 }
 
 function escapeCsvCell(value: string): string {
@@ -21,10 +31,12 @@ function escapeCsvCell(value: string): string {
 }
 
 export function AdminAuditLogsPanel({
+  actor,
   logs,
   loading,
   errorMessage = null,
   onRefresh,
+  onToast,
 }: AdminAuditLogsPanelProps) {
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('all');
@@ -32,6 +44,14 @@ export function AdminAuditLogsPanel({
   const [resultFilter, setResultFilter] = useState<'all' | 'success' | 'failed'>('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState<
+    | { mode: 'single'; log: AuditLogRecord }
+    | { mode: 'filtered'; count: number }
+    | null
+  >(null);
+
+  const canDeleteLogs = actor.role === 'super_admin' && Boolean(actor.isSoleOwner);
 
   const uniqueActions = useMemo(
     () => Array.from(new Set(logs.map((l) => l.action))).sort(),
@@ -103,6 +123,27 @@ export function AdminAuditLogsPanel({
     URL.revokeObjectURL(url);
   };
 
+  const handleExecuteDelete = async () => {
+    if (!canDeleteLogs || !confirmTarget) return;
+    setDeleting(true);
+    try {
+      if (confirmTarget.mode === 'single') {
+        await deleteAuditLog(actor, confirmTarget.log.id);
+        onToast('تم حذف سجل العملية المحدد.', 'success');
+      } else {
+        const ids = filteredLogs.map((l) => l.id);
+        const count = await deleteAuditLogsBatch(actor, ids);
+        onToast(`تم حذف ${count} سجل من سجل العمليات الإدارية.`, 'success');
+      }
+      setConfirmTarget(null);
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'تعذر حذف السجل.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {errorMessage && (
@@ -121,7 +162,9 @@ export function AdminAuditLogsPanel({
               سجل العمليات الإدارية ({filteredLogs.length} / {logs.length})
             </h3>
             <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-              سجل غير قابل للتعديل أو الحذف لحفظ أثر جميع الإجراءات الإدارية دون تخزين كلمات مرور أو رموز سرية.
+              {canDeleteLogs
+                ? 'السجلات غير قابلة للتعديل، ويملك المالك الوحيد فقط صلاحية حذفها عند الحاجة.'
+                : 'سجل غير قابل للتعديل لحفظ أثر جميع الإجراءات الإدارية (الحذف متاح للمالك الوحيد فقط).'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -142,6 +185,19 @@ export function AdminAuditLogsPanel({
               >
                 <Download className="h-3.5 w-3.5" />
                 تصدير CSV
+              </button>
+            )}
+            {canDeleteLogs && filteredLogs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirmTarget({ mode: 'filtered', count: filteredLogs.length })}
+                disabled={deleting}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-500/20 disabled:opacity-50 dark:text-red-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {filteredLogs.length === logs.length
+                  ? `مسح السجل (${logs.length})`
+                  : `حذف المعروض (${filteredLogs.length})`}
               </button>
             )}
           </div>
@@ -269,9 +325,22 @@ export function AdminAuditLogsPanel({
                         {isFailed ? 'فشلت' : 'ناجحة'}
                       </span>
                     </div>
-                    <span className="text-[11px] text-[var(--ink-muted)]">
-                      {new Date(log.createdAtMs).toLocaleString('ar-SA')}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-[var(--ink-muted)]">
+                        {new Date(log.createdAtMs).toLocaleString('ar-SA')}
+                      </span>
+                      {canDeleteLogs && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmTarget({ mode: 'single', log })}
+                          aria-label="حذف هذا السجل"
+                          title="حذف هذا السجل (للمالك فقط)"
+                          className="rounded-lg p-1 text-red-600/80 transition hover:bg-red-500/12 hover:text-red-700 dark:text-red-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--ink-muted)]">
                     <span>
@@ -302,6 +371,57 @@ export function AdminAuditLogsPanel({
           </div>
         )}
       </div>
+
+      {confirmTarget && canDeleteLogs && (
+        <div
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+        >
+          <div className="luxury-panel w-full max-w-sm space-y-4 rounded-2xl p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2 text-red-700 dark:text-red-400">
+                <AlertTriangle className="h-5 w-5 shrink-0" />
+                <h4 className="text-sm font-bold">تأكيد حذف السجل</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmTarget(null)}
+                disabled={deleting}
+                className="rounded-lg p-1 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+              {confirmTarget.mode === 'single'
+                ? `هل تريد حذف سجل العملية «${
+                    AUDIT_ACTION_LABELS_AR[confirmTarget.log.action] || confirmTarget.log.action
+                  }» نهائياً؟ لا يمكن التراجع عن هذا الإجراء.`
+                : `هل تريد حذف ${confirmTarget.count} سجل من سجل العمليات الإدارية نهائياً؟ لا يمكن التراجع عن هذا الإجراء.`}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmTarget(null)}
+                disabled={deleting}
+                className="rounded-xl border border-[var(--border-hairline)] px-3.5 py-2 text-xs font-medium text-[var(--ink)]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExecuteDelete()}
+                disabled={deleting}
+                className="rounded-xl bg-red-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-800 disabled:opacity-60"
+              >
+                {deleting ? 'جارٍ الحذف...' : 'تأكيد الحذف'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -39,6 +39,7 @@ import {
   canManageAdminActions,
   canPublishContent,
   cleanupReplacedCoverPath,
+  cleanupReplacedPagePaths,
   cleanupReplacedPdfPath,
   deleteBookChapter,
   deleteBookPage,
@@ -66,12 +67,20 @@ import {
   sanitizePdfDownloadFilename,
   validatePdfMetadata,
 } from '../../lib/pdfValidation';
+import { buildCanonicalStoragePath } from '../../lib/storagePaths';
 import {
   destroyPdfDocument,
   inspectPdfFile,
   openPdfFromUrl,
   renderPdfPageToBlob,
 } from '../../lib/pdfEngine';
+import {
+  CURATED_BOOK_COLORS,
+  isValidHexColor,
+  normalizeHexColor,
+} from '../../lib/colorPalette';
+import { normalizeIsbnToEan13 } from '../../lib/isbnBarcode';
+import { IsbnBarcode } from '../IsbnBarcode';
 
 type EditorTab = 'metadata' | 'assets' | 'pages' | 'chapters';
 
@@ -97,7 +106,7 @@ interface AdminBookEditorProps {
   onToast: (message: string, kind?: 'success' | 'error' | 'info') => void;
 }
 
-function createEmptyBook(nextOrder: number): CmsBookRecord {
+export function createEmptyBook(nextOrder: number): CmsBookRecord {
   const padded = String(nextOrder).padStart(2, '0');
   return {
     id: '',
@@ -119,6 +128,8 @@ function createEmptyBook(nextOrder: number): CmsBookRecord {
     city: 'الرياض',
     language: 'ar',
     isbn: '',
+    isbnBarcodeUrl: '',
+    isbnBarcodeStoragePath: '',
     depositNumber: '',
     totalPages: 0,
     printedPagesCount: 0,
@@ -132,6 +143,7 @@ function createEmptyBook(nextOrder: number): CmsBookRecord {
     wordmarkDarkUrl: '',
     wordmarkLightUrl: '',
     themeKey: 'brass',
+    customColor: '',
     scheduledPublishAt: '',
     createdBy: '',
     createdAtMs: Date.now(),
@@ -159,7 +171,7 @@ export function AdminBookEditor({
   onRequestDelete,
   onToast,
 }: AdminBookEditorProps) {
-  const isNewInitial = !initialBook;
+  const isNewInitial = !initialBook || !initialBook.id;
   const [isNew, setIsNew] = useState(isNewInitial);
   const [activeTab, setActiveTab] = useState<EditorTab>('metadata');
   const [form, setForm] = useState<CmsBookRecord>(
@@ -176,6 +188,10 @@ export function AdminBookEditor({
   const [previewPage, setPreviewPage] = useState<CmsBookPageRecord | null>(null);
 
   const [coverUploadPct, setCoverUploadPct] = useState<number | null>(null);
+  const [barcodeUploadPct, setBarcodeUploadPct] = useState<number | null>(null);
+  const [customHexDraft, setCustomHexDraft] = useState<string>(
+    () => initialBook?.customColor || ''
+  );
   const [pdfUploadPct, setPdfUploadPct] = useState<number | null>(null);
   const [pdfUploadState, setPdfUploadState] = useState<
     'idle' | 'validating' | 'uploading' | 'paused' | 'saving' | 'success' | 'error' | 'canceled'
@@ -391,7 +407,11 @@ export function AdminBookEditor({
     const previousThumbPath = saved.coverThumbStoragePath || '';
     const stamp = Date.now();
     const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-    const coverPath = `books/${saved.id}/cover/cover-${stamp}.${ext}`;
+    const coverPath = buildCanonicalStoragePath({
+      category: 'covers',
+      entityId: saved.id,
+      fileName: `cover-${stamp}.${ext}`,
+    });
     setCoverUploadPct(0);
     try {
       const coverHandle = uploadFileToStorage(coverPath, file, file.type, (pct) => {
@@ -405,8 +425,13 @@ export function AdminBookEditor({
         try {
           const thumbBlob = await generateWebpThumbnail(file, 420, 0.84);
           const tExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg';
-          thumbPath = `books/${saved.id}/thumbs/cover-thumb-${stamp}.${tExt}`;
-          const thumbRes = await uploadFileToStorage(thumbPath, thumbBlob, thumbBlob.type).promise;
+          const builtThumbPath = buildCanonicalStoragePath({
+            category: 'covers',
+            entityId: saved.id,
+            fileName: `thumb-${stamp}.${tExt}`,
+          });
+          const thumbRes = await uploadFileToStorage(builtThumbPath, thumbBlob, thumbBlob.type).promise;
+          thumbPath = thumbRes.storagePath;
           thumbUrl = thumbRes.downloadUrl;
         } catch {
           // Keep cover URL as thumb fallback
@@ -423,18 +448,111 @@ export function AdminBookEditor({
       const persisted = await saveCatalogBook(actor, updated, false);
       setForm(persisted);
       onSaved(persisted);
+      let cleanupWarn = false;
       if (previousCoverPath && previousCoverPath !== coverRes.storagePath) {
-        await cleanupReplacedCoverPath(actor, previousCoverPath, coverRes.storagePath);
+        const res = await cleanupReplacedCoverPath(actor, previousCoverPath, coverRes.storagePath);
+        if (!res.deleted && !res.skipped) cleanupWarn = true;
       }
       if (previousThumbPath && previousThumbPath !== thumbPath) {
-        await cleanupReplacedCoverPath(actor, previousThumbPath, thumbPath);
+        const res = await cleanupReplacedCoverPath(actor, previousThumbPath, thumbPath);
+        if (!res.deleted && !res.skipped) cleanupWarn = true;
       }
-      onToast('تم رفع الغلاف وتوليد الصورة المصغرة بنجاح.', 'success');
+      onToast(
+        cleanupWarn
+          ? 'تم رفع الغلاف الجديد، لكن تعذر حذف الملف القديم من التخزين.'
+          : 'تم رفع الغلاف وتوليد الصورة المصغرة بنجاح.',
+        cleanupWarn ? 'info' : 'success'
+      );
     } catch (err) {
       const mapped = mapStorageUploadErrorAr(err, 'صورة الغلاف');
       onToast(mapped.message, mapped.canceled ? 'info' : 'error');
     } finally {
       setCoverUploadPct(null);
+    }
+  };
+
+  const handleBarcodeUpload = async (file: File | undefined) => {
+    if (!file) return;
+    if (barcodeUploadPct !== null) {
+      onToast('يوجد باركود قيد الرفع حالياً، انتظر حتى يكتمل.', 'info');
+      return;
+    }
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      onToast('يُسمح فقط بصور JPG أو PNG أو WebP لباركود ISBN.', 'error');
+      return;
+    }
+    if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
+      onToast('حجم صورة الباركود يجب أن لا يتجاوز 5 ميجابايت.', 'error');
+      return;
+    }
+    const saved = await ensureBookSavedBeforeUpload();
+    if (!saved) return;
+
+    const previousBarcodePath = saved.isbnBarcodeStoragePath || '';
+    const stamp = Date.now();
+    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+    const barcodePath = buildCanonicalStoragePath({
+      category: 'covers',
+      entityId: saved.id,
+      fileName: `barcode-${stamp}.${ext}`,
+    });
+    setBarcodeUploadPct(0);
+    try {
+      const handle = uploadFileToStorage(barcodePath, file, file.type, (pct) => {
+        setBarcodeUploadPct(pct);
+      });
+      const res = await handle.promise;
+      const updated: CmsBookRecord = {
+        ...saved,
+        isbnBarcodeUrl: res.downloadUrl,
+        isbnBarcodeStoragePath: res.storagePath,
+      };
+      const persisted = await saveCatalogBook(actor, updated, false);
+      setForm(persisted);
+      onSaved(persisted);
+      if (previousBarcodePath && previousBarcodePath !== res.storagePath) {
+        const del = await cleanupReplacedCoverPath(actor, previousBarcodePath, res.storagePath);
+        if (!del.deleted && !del.skipped) {
+          onToast('تم رفع الباركود الجديد، لكن تعذر حذف الصورة القديمة من التخزين.', 'info');
+          return;
+        }
+      }
+      onToast('تم رفع صورة باركود ISBN بنجاح.', 'success');
+    } catch (err) {
+      const mapped = mapStorageUploadErrorAr(err, 'صورة الباركود');
+      onToast(mapped.message, mapped.canceled ? 'info' : 'error');
+    } finally {
+      setBarcodeUploadPct(null);
+    }
+  };
+
+  const handleRemoveCustomBarcode = async () => {
+    const oldPath = form.isbnBarcodeStoragePath || '';
+    setForm((prev) => ({
+      ...prev,
+      isbnBarcodeUrl: '',
+      isbnBarcodeStoragePath: '',
+    }));
+    if (!isNew && form.id) {
+      try {
+        const persisted = await saveCatalogBook(
+          actor,
+          { ...form, isbnBarcodeUrl: '', isbnBarcodeStoragePath: '' },
+          false
+        );
+        setForm(persisted);
+        onSaved(persisted);
+        if (oldPath) {
+          const cleanup = await cleanupReplacedCoverPath(actor, oldPath, '');
+          if (!cleanup.deleted && !cleanup.skipped) {
+            onToast('تمت إزالة صورة الباركود، لكن تعذر حذف الملف القديم من التخزين.', 'info');
+            return;
+          }
+        }
+        onToast('تمت إزالة صورة الباركود المخصصة والعودة للتوليد التلقائي.', 'success');
+      } catch {
+        onToast('تعذر حفظ إزالة صورة الباركود.', 'error');
+      }
     }
   };
 
@@ -542,17 +660,21 @@ export function AdminBookEditor({
         saved.title,
         `File: ${cleanFilename}, Size: ${formatBytesAr(file.size)}${detectedPages ? `, Pages: ${detectedPages}` : ''}`
       );
+      let oldPdfCleanupFailed = false;
       if (previousPdfPath && previousPdfPath !== res.storagePath) {
-        await cleanupReplacedPdfPath(actor, previousPdfPath, res.storagePath);
+        const cleanup = await cleanupReplacedPdfPath(actor, previousPdfPath, res.storagePath);
+        oldPdfCleanupFailed = !cleanup.deleted && !cleanup.skipped;
       }
       setPdfUploadPct(100);
       setPdfUploadState('success');
       setPdfErrorMsg(null);
       onToast(
-        detectedPages
-          ? `تم رفع ملف PDF (${detectedPages} صفحة) وربطه بالكتاب بنجاح.`
-          : 'تم رفع ملف PDF وربطه بالكتاب بنجاح.',
-        'success'
+        oldPdfCleanupFailed
+          ? 'تم رفع ملف PDF الجديد بنجاح، لكن تعذر حذف النسخة القديمة من التخزين.'
+          : detectedPages
+            ? `تم رفع ملف PDF (${detectedPages} صفحة) وربطه بالكتاب بنجاح.`
+            : 'تم رفع ملف PDF وربطه بالكتاب بنجاح.',
+        oldPdfCleanupFailed ? 'info' : 'success'
       );
     } catch (err) {
       const mapped = mapStorageUploadErrorAr(err);
@@ -610,14 +732,21 @@ export function AdminBookEditor({
       const persisted = await saveCatalogBook(actor, updated, false);
       setForm(persisted);
       onSaved(persisted);
+      let oldPdfCleanupFailed = false;
       if (oldPath) {
-        await cleanupReplacedPdfPath(actor, oldPath, '');
+        const cleanup = await cleanupReplacedPdfPath(actor, oldPath, '');
+        oldPdfCleanupFailed = !cleanup.deleted && !cleanup.skipped;
       }
       setPdfUploadState('idle');
       setPdfUploadPct(null);
       setPdfDetectedPages(null);
       setPdfErrorMsg(null);
-      onToast('تمت إزالة ربط ملف PDF من الكتاب.', 'success');
+      onToast(
+        oldPdfCleanupFailed
+          ? 'تمت إزالة ربط ملف PDF، لكن تعذر حذف الملف القديم من التخزين.'
+          : 'تمت إزالة ربط ملف PDF من الكتاب.',
+        oldPdfCleanupFailed ? 'info' : 'success'
+      );
     } catch {
       onToast('تعذر تحديث بيانات الكتاب لإزالة رابط PDF.', 'error');
     }
@@ -675,7 +804,12 @@ export function AdminBookEditor({
           quality: 0.84,
         });
         const pageDocId = `p-${String(pageNum).padStart(4, '0')}`;
-        const storagePath = `books/${saved.id}/pages/page-${String(pageNum).padStart(4, '0')}-${stamp}.${mainImg.ext}`;
+        const storagePath = buildCanonicalStoragePath({
+          category: 'books',
+          entityId: saved.id,
+          subfolder: 'pages',
+          fileName: `page-${String(pageNum).padStart(4, '0')}-${stamp}.${mainImg.ext}`,
+        });
         const mainRes = await uploadFileToStorage(
           storagePath,
           mainImg.blob,
@@ -690,12 +824,18 @@ export function AdminBookEditor({
               maxWidth: 360,
               quality: 0.78,
             });
-            thumbStoragePath = `books/${saved.id}/thumbs/thumb-${String(pageNum).padStart(4, '0')}-${stamp}.${thumbImg.ext}`;
+            const builtThumb = buildCanonicalStoragePath({
+              category: 'books',
+              entityId: saved.id,
+              subfolder: 'thumbs',
+              fileName: `thumb-${String(pageNum).padStart(4, '0')}-${stamp}.${thumbImg.ext}`,
+            });
             const thumbRes = await uploadFileToStorage(
-              thumbStoragePath,
+              builtThumb,
               thumbImg.blob,
               thumbImg.contentType
             ).promise;
+            thumbStoragePath = thumbRes.storagePath;
             thumbUrl = thumbRes.downloadUrl;
           } catch {
             // Keep full page URL as thumb fallback
@@ -829,7 +969,12 @@ export function AdminBookEditor({
           file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
         const stamp = Date.now();
         const pageDocId = `p-${String(item.pageNumber).padStart(4, '0')}`;
-        const storagePath = `books/${saved.id}/pages/page-${String(item.pageNumber).padStart(4, '0')}-${stamp}.${ext}`;
+        const storagePath = buildCanonicalStoragePath({
+          category: 'books',
+          entityId: saved.id,
+          subfolder: 'pages',
+          fileName: `page-${String(item.pageNumber).padStart(4, '0')}-${stamp}.${ext}`,
+        });
 
         const mainRes = await uploadFileToStorage(storagePath, file, file.type, (pct) => {
           setUploadQueue((prev) =>
@@ -843,12 +988,18 @@ export function AdminBookEditor({
           try {
             const thumbBlob = await generateWebpThumbnail(file, 340, 0.8);
             const tExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg';
-            thumbStoragePath = `books/${saved.id}/thumbs/thumb-${String(item.pageNumber).padStart(4, '0')}-${stamp}.${tExt}`;
+            const builtThumb = buildCanonicalStoragePath({
+              category: 'books',
+              entityId: saved.id,
+              subfolder: 'thumbs',
+              fileName: `thumb-${String(item.pageNumber).padStart(4, '0')}-${stamp}.${tExt}`,
+            });
             const thumbRes = await uploadFileToStorage(
-              thumbStoragePath,
+              builtThumb,
               thumbBlob,
               thumbBlob.type
             ).promise;
+            thumbStoragePath = thumbRes.storagePath;
             thumbUrl = thumbRes.downloadUrl;
           } catch {
             // fallback to full page URL
@@ -918,7 +1069,7 @@ export function AdminBookEditor({
       );
       onToast(`تم رفع ${uploadedCount} صفحة من أصل ${sortedFiles.length}.`, 'success');
     } else {
-      onToast('فشل رفع الصفحات. تحقق من إعدادات Firebase Storage Rules.', 'error');
+      onToast('فشل رفع الصفحات. تحقق من إعدادات Supabase Storage ودالة library-storage.', 'error');
     }
   };
 
@@ -931,7 +1082,12 @@ export function AdminBookEditor({
     try {
       const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
       const stamp = Date.now();
-      const storagePath = `books/${form.id}/pages/page-${String(page.pageNumber).padStart(4, '0')}-${stamp}.${ext}`;
+      const storagePath = buildCanonicalStoragePath({
+        category: 'books',
+        entityId: form.id,
+        subfolder: 'pages',
+        fileName: `page-${String(page.pageNumber).padStart(4, '0')}-${stamp}.${ext}`,
+      });
       const res = await uploadFileToStorage(storagePath, file, file.type).promise;
       let thumbUrl = res.downloadUrl;
       let thumbStoragePath = '';
@@ -939,8 +1095,14 @@ export function AdminBookEditor({
         try {
           const thumbBlob = await generateWebpThumbnail(file, 340, 0.8);
           const tExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg';
-          thumbStoragePath = `books/${form.id}/thumbs/thumb-${String(page.pageNumber).padStart(4, '0')}-${stamp}.${tExt}`;
-          const tRes = await uploadFileToStorage(thumbStoragePath, thumbBlob, thumbBlob.type).promise;
+          const builtThumb = buildCanonicalStoragePath({
+            category: 'books',
+            entityId: form.id,
+            subfolder: 'thumbs',
+            fileName: `thumb-${String(page.pageNumber).padStart(4, '0')}-${stamp}.${tExt}`,
+          });
+          const tRes = await uploadFileToStorage(builtThumb, thumbBlob, thumbBlob.type).promise;
+          thumbStoragePath = tRes.storagePath;
           thumbUrl = tRes.downloadUrl;
         } catch {
           // fallback
@@ -955,10 +1117,24 @@ export function AdminBookEditor({
         fileName: file.name.slice(0, 180),
         sizeBytes: file.size,
       });
+      const cleanupResults = await cleanupReplacedPagePaths(
+        actor,
+        page.storagePath,
+        page.thumbStoragePath,
+        res.storagePath,
+        thumbStoragePath
+      );
+      const cleanupFailed = cleanupResults.some((r) => !r.deleted && !r.skipped);
       await loadSubcollections(form.id);
-      onToast(`تم استبدال الصفحة ${page.pageNumber} بنجاح.`, 'success');
-    } catch {
-      onToast('تعذر استبدال الصفحة.', 'error');
+      onToast(
+        cleanupFailed
+          ? `تم استبدال الصفحة ${page.pageNumber}، لكن تعذر حذف الملف القديم من التخزين.`
+          : `تم استبدال الصفحة ${page.pageNumber} بنجاح.`,
+        cleanupFailed ? 'info' : 'success'
+      );
+    } catch (err) {
+      const mapped = mapStorageUploadErrorAr(err, 'صورة الصفحة');
+      onToast(mapped.message, mapped.canceled ? 'info' : 'error');
     }
   };
 
@@ -1326,16 +1502,97 @@ export function AdminBookEditor({
                   className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
-                  الترقيم الدولي (ISBN)
+                  الترقيم الدولي (ISBN) والباركود
                 </label>
                 <input
                   dir="ltr"
                   value={form.isbn}
                   onChange={(e) => setForm({ ...form, isbn: e.target.value })}
+                  placeholder="978-603-04-0000-0"
                   className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
+                {(() => {
+                  const isbnInfo = normalizeIsbnToEan13(form.isbn);
+                  return (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-3">
+                      {form.isbnBarcodeUrl ? (
+                        <div className="flex flex-col items-center gap-1.5">
+                          <div className="rounded-lg border border-black/10 bg-white p-1.5">
+                            <img
+                              src={form.isbnBarcodeUrl}
+                              alt={`ISBN ${form.isbn}`}
+                              className="h-auto w-[148px] object-contain"
+                            />
+                          </div>
+                          <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                            صورة باركود مخصصة مرفوعة
+                          </span>
+                        </div>
+                      ) : isbnInfo.ean13 ? (
+                        <IsbnBarcode isbn={form.isbn} compact showDownload />
+                      ) : null}
+
+                      <div className="min-w-[180px] flex-1 space-y-2 text-[11px] text-[var(--ink-muted)]">
+                        {isbnInfo.ean13 && !form.isbnBarcodeUrl && (
+                          <div className={isbnInfo.checkDigitOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'}>
+                            {isbnInfo.wasConvertedFromIsbn10
+                              ? `تم التحويل تلقائياً من ISBN-10 إلى EAN-13: ${isbnInfo.ean13}`
+                              : isbnInfo.checkDigitOk
+                              ? `باركود EAN-13 صالح وجاهز للمسح (${isbnInfo.ean13})`
+                              : isbnInfo.errorAr}
+                          </div>
+                        )}
+                        {!isbnInfo.ean13 && form.isbn.trim() && (
+                          <div className="text-amber-700 dark:text-amber-300">
+                            {isbnInfo.errorAr}
+                          </div>
+                        )}
+                        {!form.isbn.trim() && !form.isbnBarcodeUrl && (
+                          <div>
+                            أدخل رقم ISBN من 10 أو 13 خانة لتوليد باركود EAN-13 تلقائياً، أو ارفع صورة باركود جاهزة.
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label
+                            className={`inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] ${
+                              barcodeUploadPct !== null ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                            }`}
+                          >
+                            <Upload className="h-3 w-3" />
+                            {barcodeUploadPct !== null
+                              ? `جارٍ الرفع ${barcodeUploadPct}%`
+                              : form.isbnBarcodeUrl
+                              ? 'استبدال صورة الباركود'
+                              : 'رفع صورة باركود جاهزة'}
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              disabled={barcodeUploadPct !== null}
+                              className="hidden"
+                              onChange={(e) => {
+                                const chosen = e.target.files?.[0];
+                                e.target.value = '';
+                                void handleBarcodeUpload(chosen);
+                              }}
+                            />
+                          </label>
+                          {form.isbnBarcodeUrl && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveCustomBarcode()}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 px-2.5 py-1.5 text-[11px] font-medium text-red-700 hover:bg-red-500/10 dark:text-red-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              العودة للتوليد التلقائي
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
@@ -1462,30 +1719,126 @@ export function AdminBookEditor({
               </label>
             </div>
 
-            <div className="luxury-panel space-y-3 rounded-2xl p-5">
-              <h3 className="text-sm font-bold text-[var(--ink)]">الهوية اللونية للكتاب</h3>
-              <div className="grid grid-cols-3 gap-2">
+            <div className="luxury-panel space-y-3.5 rounded-2xl p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[var(--ink)]">الهوية اللونية للكتاب</h3>
+                {form.customColor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomHexDraft('');
+                      setForm({ ...form, customColor: '' });
+                    }}
+                    className="text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                  >
+                    إعادة للون الأساسي
+                  </button>
+                )}
+              </div>
+
+              {/* Expanded curated bookbinding palette */}
+              <div className="grid grid-cols-7 gap-2">
+                {CURATED_BOOK_COLORS.map((swatch) => {
+                  const activeHex = (form.customColor || THEME_PALETTES[form.themeKey].swatchHex).toLowerCase();
+                  const selected = activeHex === swatch.hex.toLowerCase();
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      title={swatch.nameAr}
+                      aria-label={swatch.nameAr}
+                      onClick={() => {
+                        setCustomHexDraft(swatch.hex);
+                        setForm({
+                          ...form,
+                          themeKey: swatch.themeKeyHint,
+                          customColor: swatch.hex,
+                        });
+                      }}
+                      className={`group relative flex h-8 w-full items-center justify-center rounded-lg border transition ${
+                        selected
+                          ? 'scale-105 border-[var(--ink)] ring-2 ring-[var(--accent)]/40'
+                          : 'border-black/15 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: swatch.hex }}
+                    >
+                      {selected && (
+                        <span className="h-2 w-2 rounded-full bg-white shadow" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom color picker + manual HEX input */}
+              <div className="flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-2.5">
+                <input
+                  type="color"
+                  aria-label="اختيار لون مخصص"
+                  value={
+                    isValidHexColor(form.customColor)
+                      ? form.customColor!
+                      : THEME_PALETTES[form.themeKey].swatchHex
+                  }
+                  onChange={(e) => {
+                    const hex = e.target.value.toLowerCase();
+                    setCustomHexDraft(hex);
+                    setForm({ ...form, customColor: hex });
+                  }}
+                  className="h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-[var(--border-hairline)] bg-transparent p-0.5"
+                />
+                <div className="min-w-0 flex-1">
+                  <label className="block text-[10px] font-medium text-[var(--ink-muted)]">
+                    كود اللون (HEX)
+                  </label>
+                  <input
+                    dir="ltr"
+                    value={customHexDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setCustomHexDraft(raw);
+                      const normalized = normalizeHexColor(raw);
+                      if (normalized) {
+                        setForm({ ...form, customColor: normalized });
+                      } else if (!raw.trim()) {
+                        setForm({ ...form, customColor: '' });
+                      }
+                    }}
+                    placeholder={THEME_PALETTES[form.themeKey].swatchHex.toUpperCase()}
+                    className="w-full bg-transparent font-mono text-xs font-semibold text-[var(--ink)] outline-none"
+                  />
+                </div>
+                <span
+                  className="h-7 w-7 shrink-0 rounded-full border border-black/15 shadow-inner"
+                  style={{
+                    backgroundColor: isValidHexColor(form.customColor)
+                      ? form.customColor!
+                      : THEME_PALETTES[form.themeKey].swatchHex,
+                  }}
+                  title="معاينة اللون المختار"
+                />
+              </div>
+
+              {/* Base palette preset selector (kept for backward compatibility) */}
+              <div className="grid grid-cols-3 gap-1.5 pt-1">
                 {(['brass', 'lapis', 'cedar'] as BookThemeKey[]).map((key) => {
                   const palette = THEME_PALETTES[key];
-                  const selected = form.themeKey === key;
+                  const selected = !form.customColor && form.themeKey === key;
                   return (
                     <button
                       key={key}
                       type="button"
-                      onClick={() => setForm({ ...form, themeKey: key })}
-                      className={`flex flex-col items-center gap-1.5 rounded-xl border p-2.5 text-center transition ${
+                      onClick={() => {
+                        setCustomHexDraft('');
+                        setForm({ ...form, themeKey: key, customColor: '' });
+                      }}
+                      className={`rounded-lg border px-2 py-1.5 text-[10px] font-medium transition ${
                         selected
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                          : 'border-[var(--border-hairline)] hover:border-[var(--border-strong)]'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border-hairline)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                       }`}
                     >
-                      <span
-                        className="h-6 w-6 rounded-full shadow-inner"
-                        style={{ backgroundColor: palette.swatchHex }}
-                      />
-                      <span className="text-[11px] font-medium text-[var(--ink)]">
-                        {palette.nameAr}
-                      </span>
+                      {palette.nameAr}
                     </button>
                   );
                 })}
@@ -1714,7 +2067,7 @@ export function AdminBookEditor({
                   <span>
                     {pdfUploadState === 'validating' && 'جارٍ فحص ملف PDF وعدد الصفحات...'}
                     {pdfUploadState === 'uploading' &&
-                      `جارٍ الرفع إلى Firebase Storage (${pdfUploadPct ?? 0}%)`}
+                      `جارٍ الرفع إلى Supabase Storage (${pdfUploadPct ?? 0}%)`}
                     {pdfUploadState === 'paused' &&
                       `الرفع متوقف مؤقتاً (${pdfUploadPct ?? 0}%)`}
                     {pdfUploadState === 'saving' && 'جارٍ حفظ رابط PDF وبياناته في Firestore...'}
@@ -1774,7 +2127,7 @@ export function AdminBookEditor({
                       {pdfDetectedPages || form.totalPages > 0
                         ? `عدد الصفحات: ${pdfDetectedPages || form.totalPages}`
                         : 'عدد الصفحات غير محدد بعد'}
-                      {form.pdfStoragePath ? ' • محفوظ في Firebase Storage' : form.pdfUrl ? ' • رابط خارجي' : ''}
+                      {form.pdfStoragePath ? ' • محفوظ في Supabase Storage' : form.pdfUrl ? ' • رابط خارجي' : ''}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">

@@ -1,8 +1,9 @@
+import { buildCanonicalStoragePath } from './storagePaths';
+
 export const MAX_PDF_BYTES = 150 * 1024 * 1024; // 150 MB
 export const MIN_PDF_BYTES = 100; // Minimum realistic header+trailer size
 
 const PDF_SIGNATURE = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
-const SAFE_BOOK_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const DANGEROUS_EXT_RE = /\.(exe|dll|bat|cmd|sh|ps1|js|mjs|ts|html|htm|svg|php|py|rb|jar|msi|apk)$/i;
 
 export interface PdfValidationResult {
@@ -78,16 +79,17 @@ export function hasPdfMagicHeader(bytes: Uint8Array): boolean {
 }
 
 /**
- * Generates a Storage path strictly matching `storage.rules`:
+ * Generates a canonical Storage path matching `library-storage` Edge Function rules:
  * `books/{bookId}/pdf/book-{timestamp}.pdf`
  */
 export function buildSafePdfStoragePath(bookId: string, stamp: number = Date.now()): string {
-  const cleanId = (bookId || '').trim();
-  if (!SAFE_BOOK_ID_RE.test(cleanId)) {
-    throw new Error('معرّف الكتاب غير صالح لإنشاء مسار التخزين.');
-  }
   const safeStamp = Number.isFinite(stamp) && stamp > 0 ? Math.floor(stamp) : Date.now();
-  return `books/${cleanId}/pdf/book-${safeStamp}.pdf`;
+  return buildCanonicalStoragePath({
+    category: 'books',
+    entityId: bookId,
+    subfolder: 'pdf',
+    fileName: `book-${safeStamp}.pdf`,
+  });
 }
 
 /**
@@ -111,7 +113,7 @@ export function formatBytesAr(bytes: number): string {
 }
 
 /**
- * Maps Firebase Storage and network errors to clear, actionable Arabic explanations.
+ * Maps Supabase Storage / `library-storage` Edge Function and network errors to clear Arabic messages.
  */
 export function mapStorageUploadErrorAr(
   err: unknown,
@@ -123,7 +125,14 @@ export function mapStorageUploadErrorAr(
   retryable: boolean;
 } {
   const code = String((err as { code?: unknown } | null)?.code || '');
-  const rawMsg = err instanceof Error ? err.message : String(err || '');
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : typeof (err as { message?: unknown } | null)?.message === 'string'
+        ? String((err as { message: string }).message)
+        : typeof err === 'string'
+          ? err
+          : '';
 
   if (code === 'storage/canceled') {
     return {
@@ -133,27 +142,130 @@ export function mapStorageUploadErrorAr(
       retryable: true,
     };
   }
+  if (code === 'storage/gateway-jwt') {
+    return {
+      code,
+      message:
+        'رفضت بوابة Supabase رمز Firebase. يجب نشر دالة library-storage مع تعطيل فحص JWT التلقائي (--no-verify-jwt / verify_jwt = false).',
+      canceled: false,
+      retryable: false,
+    };
+  }
+  if (code === 'storage/firebase-config-error') {
+    return {
+      code,
+      message:
+        rawMsg ||
+        'تعذر التحقق من هوية المستخدم بسبب إعدادات Firebase داخل أسرار Supabase Edge Function.',
+      canceled: false,
+      retryable: false,
+    };
+  }
+  if (code === 'storage/invalid-audience' || code === 'storage/invalid-issuer') {
+    return {
+      code,
+      message:
+        rawMsg ||
+        'عدم تطابق FIREBASE_PROJECT_ID بين التطبيق ودالة library-storage على Supabase.',
+      canceled: false,
+      retryable: false,
+    };
+  }
+  if (code === 'storage/missing-auth-header') {
+    return {
+      code,
+      message:
+        rawMsg ||
+        'لم تصل ترويسة التحقق (Authorization: Bearer) إلى دالة library-storage.',
+      canceled: false,
+      retryable: true,
+    };
+  }
+  if (code === 'storage/config-missing') {
+    return {
+      code,
+      message:
+        'إعدادات Supabase غير مكتملة. تأكد من ضبط VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY.',
+      canceled: false,
+      retryable: false,
+    };
+  }
+  if (code === 'storage/email-not-verified') {
+    return {
+      code,
+      message:
+        rawMsg || 'يجب أن يكون حساب Google موثّقاً بالبريد الإلكتروني قبل رفع أو حذف الملفات.',
+      canceled: false,
+      retryable: false,
+    };
+  }
   if (code === 'storage/unauthorized') {
     return {
       code,
       message:
-        'تم رفض رفع الملف من Firebase Storage (storage/unauthorized). تأكد من نشر قواعد storage.rules وأن حسابك يملك صلاحية الرفع (Custom Claim أو UID المالك داخل قواعد التخزين).',
+        rawMsg ||
+        'تم رفض العملية من دالة library-storage. تأكد من أن حساب Google الموثّق يملك صلاحية الرفع أو الحذف في Firestore.',
       canceled: false,
       retryable: false,
+    };
+  }
+  if (code === 'storage/not-signed-in') {
+    return {
+      code,
+      message: 'لا يوجد حساب Google مسجل الدخول حالياً. يرجى تسجيل الدخول أولاً.',
+      canceled: false,
+      retryable: true,
+    };
+  }
+  if (code === 'storage/token-expired') {
+    return {
+      code,
+      message:
+        rawMsg ||
+        'انتهت صلاحية رمز التحقق المؤقت ولم ينجح تجديده تلقائياً. حاول مجدداً أو أعد تحديث الصفحة.',
+      canceled: false,
+      retryable: true,
+    };
+  }
+  if (code === 'storage/invalid-token' || code === 'storage/invalid-signature') {
+    return {
+      code,
+      message:
+        rawMsg || 'تم رفض رمز التحقق من Firebase. تأكد من نشر أحدث نسخة من دالة library-storage.',
+      canceled: false,
+      retryable: true,
     };
   }
   if (code === 'storage/unauthenticated') {
     return {
       code,
-      message: 'انتهت جلسة تسجيل الدخول. يرجى إعادة تسجيل الدخول بحساب Google ثم إعادة المحاولة.',
+      message:
+        rawMsg || 'تعذر التحقق من هوية حساب Google لدى دالة library-storage.',
       canceled: false,
       retryable: true,
+    };
+  }
+  if (code === 'storage/server-error') {
+    return {
+      code,
+      message:
+        rawMsg || 'حدث خطأ داخلي في خدمة تخزين Supabase (HTTP 5xx). ليست مشكلة تسجيل دخول.',
+      canceled: false,
+      retryable: true,
+    };
+  }
+  if (code === 'storage/invalid-path' || code === 'storage/invalid-type' || code === 'storage/empty-file') {
+    return {
+      code,
+      message: rawMsg || `بيانات ${fileLabel} غير صالحة للرفع.`,
+      canceled: false,
+      retryable: false,
     };
   }
   if (code === 'storage/quota-exceeded') {
     return {
       code,
-      message: 'تم تجاوز المساحة أو الحصة المتاحة في Firebase Storage.',
+      message: rawMsg || 'تم تجاوز الحد المسموح به لحجم الملف أو المساحة المتاحة في Supabase Storage.',
       canceled: false,
       retryable: false,
     };
@@ -174,18 +286,33 @@ export function mapStorageUploadErrorAr(
       retryable: true,
     };
   }
-  if (code === 'storage/bucket-not-found' || code === 'storage/project-not-found') {
+  if (
+    code === 'PGRST125' ||
+    /invalid path specified in request url/i.test(rawMsg)
+  ) {
     return {
-      code,
-      message: 'تعذر العثور على حاوية التخزين (Firebase Storage Bucket). تأكد من تفعيل Storage في Firebase Console.',
+      code: 'storage/invalid-url-path',
+      message:
+        'مسار طلب Supabase غير صالح (Invalid path specified in request URL). تحقق من أن SUPABASE_URL لا يحتوي على مسار إضافي أو شرطة مائلة، وأن دالة library-storage منشورة بأحدث نسخة.',
       canceled: false,
       retryable: false,
     };
   }
-  if (/network|offline|failed to fetch|ERR_INTERNET_DISCONNECTED/i.test(rawMsg)) {
+  if (code === 'storage/bucket-not-found' || code === 'storage/project-not-found') {
     return {
-      code: code || 'network/offline',
-      message: 'انقطع الاتصال بالإنترنت أثناء الرفع. عند عودة الاتصال يمكنك الاستئناف أو إعادة المحاولة.',
+      code,
+      message: 'تعذر العثور على حاوية library-files في Supabase Storage.',
+      canceled: false,
+      retryable: false,
+    };
+  }
+  if (
+    code === 'storage/network-error' ||
+    /network|offline|failed to fetch|ERR_INTERNET_DISCONNECTED/i.test(rawMsg)
+  ) {
+    return {
+      code: code || 'storage/network-error',
+      message: 'تعذر الاتصال بخدمة تخزين Supabase. تحقق من الإنترنت وإعدادات CORS/CSP ثم أعد المحاولة.',
       canceled: false,
       retryable: true,
     };
@@ -193,7 +320,9 @@ export function mapStorageUploadErrorAr(
   return {
     code: code || 'storage/unknown',
     message:
-      `تعذر رفع ${fileLabel} إلى Firebase Storage. تحقق من الاتصال بالإنترنت، وتفعيل Storage وقواعده (storage.rules)، وإعدادات CORS، ثم أعد المحاولة.`,
+      rawMsg && rawMsg.length < 220
+        ? rawMsg
+        : `تعذر رفع ${fileLabel} إلى Supabase Storage. تحقق من نشر دالة library-storage وإعداد أسرارها ثم أعد المحاولة.`,
     canceled: false,
     retryable: true,
   };

@@ -15,6 +15,20 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import {
+  deleteFileFromSupabaseStorage,
+  extractSupabaseStoragePathFromUrl,
+  isSupabaseStoragePath,
+  signSupabaseReadUrls,
+  uploadFileToSupabaseStorage,
+  type SupabaseUploadHandle,
+  type SupabaseUploadProgressInfo,
+  type SupabaseUploadState,
+} from './supabaseStorage';
+import {
+  normalizeStoragePath,
+  resolveCanonicalStoragePath,
+} from './storagePaths';
 import type {
   AdminInviteRecord,
   AdminInviteStatus,
@@ -33,6 +47,7 @@ import type {
   CmsCategoryRecord,
   CmsChapterRecord,
   LibraryBookEntry,
+  LibraryDisplayConfig,
   OwnershipConfigRecord,
   OwnershipTransferRecord,
   OwnershipTransferStatus,
@@ -41,9 +56,10 @@ import type {
   ReleaseSubscriptionRecord,
 } from '../types';
 import { convertCmsBookToLibraryEntry } from '../data/library';
+import { normalizeHexColor } from './colorPalette';
 import { getDaysAgoDateKeyUTC, scrubSensitiveText } from './adminAnalytics';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, OperationType } from './firebase';
 import { isValidEmailAddress, sanitizeBookId, sanitizePlainText } from './sanitize';
 import {
   canEditContent,
@@ -147,6 +163,8 @@ function sanitizeSlug(raw: string, fallback = 'book'): string {
 }
 
 function sanitizeStoragePath(path: string): string {
+  const norm = normalizeStoragePath(path);
+  if (norm.ok) return norm.value.path;
   return (path || '').trim().slice(0, 400);
 }
 
@@ -478,6 +496,108 @@ export async function listAuditLogs(maxCount: number = 150): Promise<AuditLogRec
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteAuditLog(actor: AdminActor, logId: string): Promise<void> {
+  if (!actor.isSoleOwner) {
+    throw new Error('حذف سجل العمليات الإدارية مسموح للمالك الوحيد للمكتبة فقط.');
+  }
+  const safeId = sanitizePlainText(logId, 128);
+  if (!safeId) return;
+  const path = `auditLogs/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'auditLogs', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteAuditLogsBatch(
+  actor: AdminActor,
+  logIds: string[]
+): Promise<number> {
+  if (!actor.isSoleOwner) {
+    throw new Error('حذف سجل العمليات الإدارية مسموح للمالك الوحيد للمكتبة فقط.');
+  }
+  const uniqueIds = Array.from(
+    new Set(logIds.map((id) => sanitizePlainText(id, 128)).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return 0;
+
+  let deleted = 0;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += 400) {
+      const chunk = uniqueIds.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const id of chunk) {
+        batch.delete(doc(db, 'auditLogs', id));
+      }
+      await batch.commit();
+      deleted += chunk.length;
+    }
+    return deleted;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'auditLogs');
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*                               Display Config                               */
+/* -------------------------------------------------------------------------- */
+
+export const DEFAULT_FEATURED_LIMIT = 3;
+
+export async function getLibraryDisplayConfig(): Promise<LibraryDisplayConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'systemConfig', 'display'));
+    if (!snap.exists()) {
+      return { featuredLimit: DEFAULT_FEATURED_LIMIT, updatedBy: '', updatedAtMs: 0 };
+    }
+    const data = snap.data();
+    const rawLimit = typeof data.featuredLimit === 'number' ? Math.round(data.featuredLimit) : DEFAULT_FEATURED_LIMIT;
+    const featuredLimit = Math.max(1, Math.min(5, rawLimit));
+    return {
+      featuredLimit,
+      updatedBy: String(data.updatedBy || ''),
+      updatedAtMs: toMillis(data.updatedAt),
+    };
+  } catch {
+    return { featuredLimit: DEFAULT_FEATURED_LIMIT, updatedBy: '', updatedAtMs: 0 };
+  }
+}
+
+export async function saveLibraryDisplayConfig(
+  actor: AdminActor,
+  featuredLimit: number
+): Promise<LibraryDisplayConfig> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('تعديل إعدادات العرض الرئيسية متاح للمدير أو المالك فقط.');
+  }
+  const clamped = Math.max(1, Math.min(5, Math.round(featuredLimit || DEFAULT_FEATURED_LIMIT)));
+  const path = 'systemConfig/display';
+  try {
+    await setDoc(doc(db, 'systemConfig', 'display'), {
+      featuredLimit: clamped,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actor,
+      'display_config_updated',
+      'config',
+      'display',
+      'إعدادات العرض الرئيسية',
+      `Featured showcase limit: ${clamped}`,
+      { result: 'success', nextValue: String(clamped) }
+    );
+    return {
+      featuredLimit: clamped,
+      updatedBy: actor.uid,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -1044,84 +1164,9 @@ export async function finalizeOwnershipTransfer(
 /*                               Storage Helpers                              */
 /* -------------------------------------------------------------------------- */
 
-export type UploadTaskState = 'running' | 'paused' | 'success' | 'canceled' | 'error';
-
-export interface UploadProgressInfo {
-  percent: number;
-  bytesTransferred: number;
-  totalBytes: number;
-  state: UploadTaskState;
-}
-
-export interface ActiveUploadHandle {
-  promise: Promise<{ downloadUrl: string; storagePath: string; sizeBytes: number }>;
-  pause: () => boolean;
-  resume: () => boolean;
-  cancel: () => void;
-}
-
-const STORAGE_FUNCTION_URL = `${(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '')}/functions/v1/library-storage`;
-const STORAGE_PUBLIC_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
-
-function requireStorageConfig(): void {
-  if (!STORAGE_FUNCTION_URL.startsWith('https://') || !STORAGE_PUBLIC_KEY) {
-    throw new Error('إعدادات Supabase Storage غير مكتملة. تحقق من VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY.');
-  }
-}
-
-async function firebaseStorageHeaders(): Promise<Record<string, string>> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('يجب تسجيل الدخول بحساب مخوّل قبل رفع الملفات أو حذفها.');
-  const token = await user.getIdToken();
-  return { Authorization: `Bearer ${token}`, apikey: STORAGE_PUBLIC_KEY };
-}
-
-function inferStorageCategory(storagePath: string, contentType: string): {
-  category: 'book' | 'cover' | 'page' | 'author';
-  bookId?: string;
-  pageId?: string;
-} {
-  const clean = sanitizeStoragePath(storagePath).replace(/^\/+/, '');
-  const authorMatch = clean.match(/^authors\/[a-zA-Z0-9_-]{1,128}\//);
-  if (authorMatch) return { category: 'author' };
-
-  const pageMatch = clean.match(/^books\/([a-zA-Z0-9_-]{1,64})\/pages\/([a-zA-Z0-9_-]{1,128})(?:\/|$)/);
-  if (pageMatch) return { category: 'page', bookId: pageMatch[1], pageId: pageMatch[2] };
-  const flatPageMatch = clean.match(/^books\/([a-zA-Z0-9_-]{1,64})\/pages\/([a-zA-Z0-9_-]{1,128})\.(?:jpg|jpeg|png|webp|gif)$/i);
-  if (flatPageMatch) return { category: 'page', bookId: flatPageMatch[1], pageId: flatPageMatch[2] };
-
-  const bookMatch = clean.match(/^books\/([a-zA-Z0-9_-]{1,64})\/(?:pdf|cover|thumbs)\//);
-  if (!bookMatch) {
-    throw new Error('مسار الملف غير معروف. استخدم books/{bookId}/pdf أو cover أو thumbs أو pages/{pageId}.');
-  }
-  return {
-    category: contentType === 'application/pdf' ? 'book' : 'cover',
-    bookId: bookMatch[1],
-  };
-}
-
-function stablePublicFileUrl(path: string, details: { category: string; bookId?: string; pageId?: string }): string {
-  const url = new URL(STORAGE_FUNCTION_URL);
-  url.searchParams.set('action', 'public-file');
-  url.searchParams.set('path', path);
-  if (details.bookId) url.searchParams.set('bookId', details.bookId);
-  if (details.pageId) url.searchParams.set('pageId', details.pageId);
-  url.searchParams.set('kind', details.category);
-  return url.toString();
-}
-
-export function getPublicStorageUrl(
-  storagePath: string,
-  bookId: string,
-  kind: 'book' | 'cover' | 'page',
-  pageId?: string
-): string {
-  requireStorageConfig();
-  const path = sanitizeStoragePath(storagePath);
-  const safeBookId = sanitizeBookId(bookId);
-  if (!path || !safeBookId) return '';
-  return stablePublicFileUrl(path, { category: kind, bookId: safeBookId, pageId });
-}
+export type UploadTaskState = SupabaseUploadState;
+export type UploadProgressInfo = SupabaseUploadProgressInfo;
+export type ActiveUploadHandle = SupabaseUploadHandle;
 
 export function uploadFileToStorage(
   storagePath: string,
@@ -1129,75 +1174,13 @@ export function uploadFileToStorage(
   contentType: string,
   onProgress?: (percent: number, info?: UploadProgressInfo) => void
 ): ActiveUploadHandle {
-  let activeXhr: XMLHttpRequest | null = null;
-  let cancelRequested = false;
-  const promise = new Promise<{ downloadUrl: string; storagePath: string; sizeBytes: number }>(
-    async (resolve, reject) => {
-      try {
-        requireStorageConfig();
-        const headers = await firebaseStorageHeaders();
-        const details = inferStorageCategory(storagePath, contentType);
-        const form = new FormData();
-        const extension = fileOrBlob instanceof File ? fileOrBlob.name : 'upload';
-        form.append('file', fileOrBlob, extension);
-        form.append('category', details.category);
-        if (details.bookId) form.append('bookId', details.bookId);
-        if (details.pageId) form.append('pageId', details.pageId);
-        if (details.category === 'cover' && /\/thumbs\//i.test(storagePath)) form.append('slot', 'thumbs');
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', STORAGE_FUNCTION_URL);
-        Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value));
-        xhr.upload.onprogress = (event) => {
-          const totalBytes = event.lengthComputable ? event.total : fileOrBlob.size;
-          const bytesTransferred = event.loaded;
-          const percent = totalBytes > 0 ? Math.min(100, Math.round(bytesTransferred / totalBytes * 100)) : 0;
-          onProgress?.(percent, { percent, bytesTransferred, totalBytes, state: 'running' });
-        };
-        xhr.onerror = () => reject(new Error('تعذر الاتصال بخدمة تخزين الملفات.'));
-        xhr.onabort = () => {
-          onProgress?.(0, { percent: 0, bytesTransferred: 0, totalBytes: fileOrBlob.size, state: 'canceled' });
-          reject(new Error('تم إلغاء رفع الملف.'));
-        };
-        xhr.onload = () => {
-          let result: any;
-          try { result = JSON.parse(xhr.responseText || '{}'); } catch { result = {}; }
-          if (xhr.status < 200 || xhr.status >= 300 || !result.success || !result.path) {
-            reject(new Error(result.error || result.details || `فشل رفع الملف (HTTP ${xhr.status}).`));
-            return;
-          }
-          const path = String(result.path);
-          const downloadUrl = details.category === 'author'
-            ? String(result.signedUrl || '')
-            : stablePublicFileUrl(path, details);
-          if (!downloadUrl) {
-            reject(new Error('تم رفع الملف لكن تعذر إنشاء رابط عرضه.'));
-            return;
-          }
-          onProgress?.(100, { percent: 100, bytesTransferred: fileOrBlob.size, totalBytes: fileOrBlob.size, state: 'success' });
-          resolve({ downloadUrl, storagePath: path, sizeBytes: fileOrBlob.size });
-        };
-        activeXhr = xhr;
-        if (cancelRequested) {
-          xhr.abort();
-          return;
-        }
-        xhr.send(form);
-      } catch (error) {
-        reject(error);
-      }
-    }
-  );
+  return uploadFileToSupabaseStorage(storagePath, fileOrBlob, contentType, onProgress);
+}
 
-  return {
-    promise,
-    // XMLHttpRequest does not support pausing a multipart upload; callers can still cancel it.
-    pause: () => false,
-    resume: () => false,
-    cancel: () => {
-      cancelRequested = true;
-      try { activeXhr?.abort(); } catch { /* no-op */ }
-    },
-  };
+export interface StorageDeleteOutcome {
+  deleted: boolean;
+  skipped: boolean;
+  error?: string;
 }
 
 /**
@@ -1208,59 +1191,203 @@ export async function cleanupReplacedPdfPath(
   actor: AdminActor,
   oldStoragePath: string,
   newStoragePath: string
-): Promise<void> {
-  if (!canManageAdminActions(actor.role)) return;
-  const cleanOld = sanitizeStoragePath(oldStoragePath);
-  const cleanNew = sanitizeStoragePath(newStoragePath);
-  if (!cleanOld || cleanOld === cleanNew) return;
-  if (!/^(?:books\/[a-zA-Z0-9_-]{1,64}\/pdf\/[a-zA-Z0-9._-]+\.pdf|books\/[a-zA-Z0-9_-]{1,64}\/pdf\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9._-]+\.pdf)$/i.test(cleanOld)) return;
-  await safeDeleteStoragePath(cleanOld);
+): Promise<StorageDeleteOutcome> {
+  if (!canManageAdminActions(actor.role)) return { deleted: false, skipped: true };
+  const cleanOld = resolveCanonicalStoragePath(oldStoragePath);
+  const cleanNew = resolveCanonicalStoragePath(newStoragePath);
+  if (!cleanOld || cleanOld === cleanNew) return { deleted: false, skipped: true };
+  const parsed = normalizeStoragePath(cleanOld);
+  if (!parsed.ok || parsed.value.category !== 'books') return { deleted: false, skipped: true };
+  return safeDeleteStoragePath(parsed.value.path);
 }
 
 /**
- * Deletes a previously stored cover or thumbnail only after its replacement is saved in Firestore
+ * Deletes a previously stored cover, barcode, or thumbnail only after its replacement is saved in Firestore
  * and only when the caller holds Admin/Super Admin deletion rights.
+ * Supports both canonical `covers/{bookId}/...` and legacy `books/{bookId}/(cover|thumbs)/...`.
  */
 export async function cleanupReplacedCoverPath(
   actor: AdminActor,
   oldStoragePath: string,
   newStoragePath: string
-): Promise<void> {
-  if (!canManageAdminActions(actor.role)) return;
-  const cleanOld = sanitizeStoragePath(oldStoragePath);
-  const cleanNew = sanitizeStoragePath(newStoragePath);
-  if (!cleanOld || cleanOld === cleanNew) return;
-  if (
-    !/^books\/[a-zA-Z0-9_-]{1,64}\/(cover|thumbs)\/[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp|gif)$/i.test(
-      cleanOld
-    )
-  ) {
-    return;
-  }
-  await safeDeleteStoragePath(cleanOld);
+): Promise<StorageDeleteOutcome> {
+  if (!canManageAdminActions(actor.role)) return { deleted: false, skipped: true };
+  const cleanOld = resolveCanonicalStoragePath(oldStoragePath);
+  const cleanNew = resolveCanonicalStoragePath(newStoragePath);
+  if (!cleanOld || cleanOld === cleanNew) return { deleted: false, skipped: true };
+  const parsed = normalizeStoragePath(cleanOld);
+  if (!parsed.ok) return { deleted: false, skipped: true };
+  const isCoverLocation =
+    parsed.value.category === 'covers' ||
+    (parsed.value.category === 'books' &&
+      (parsed.value.subfolder === 'cover' || parsed.value.subfolder === 'thumbs'));
+  if (!isCoverLocation) return { deleted: false, skipped: true };
+  return safeDeleteStoragePath(parsed.value.path);
 }
 
-export async function safeDeleteStoragePath(storagePath: string): Promise<void> {
-  const cleaned = sanitizeStoragePath(storagePath);
-  if (!cleaned) return;
-  // Legacy Firebase download URLs/paths are intentionally ignored; this project has no Firebase Storage.
-  if (/^https?:\/\//i.test(cleaned)) return;
-  try {
-    requireStorageConfig();
-    const headers = await firebaseStorageHeaders();
-    const response = await fetch(STORAGE_FUNCTION_URL, {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'delete', path: cleaned }),
-    });
-    if (response.status === 404) return;
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.success) {
-      throw new Error(result.error || result.details || `تعذر حذف الملف (HTTP ${response.status}).`);
+/**
+ * Deletes a previously stored page image or thumbnail only after its replacement is saved in Firestore
+ * and only when the caller holds Admin/Super Admin deletion rights.
+ */
+export async function cleanupReplacedPagePaths(
+  actor: AdminActor,
+  oldStoragePath: string,
+  oldThumbStoragePath: string,
+  newStoragePath: string,
+  newThumbStoragePath: string
+): Promise<StorageDeleteOutcome[]> {
+  if (!canManageAdminActions(actor.role)) return [];
+  const results: StorageDeleteOutcome[] = [];
+  const cleanOld = resolveCanonicalStoragePath(oldStoragePath);
+  const cleanNew = resolveCanonicalStoragePath(newStoragePath);
+  if (cleanOld && cleanOld !== cleanNew) {
+    const parsed = normalizeStoragePath(cleanOld);
+    if (parsed.ok && parsed.value.category === 'books' && parsed.value.subfolder === 'pages') {
+      results.push(await safeDeleteStoragePath(parsed.value.path));
     }
-  } catch (err) {
-    console.warn('Could not delete Supabase storage object:', cleaned, err);
   }
+  const cleanOldThumb = resolveCanonicalStoragePath(oldThumbStoragePath);
+  const cleanNewThumb = resolveCanonicalStoragePath(newThumbStoragePath);
+  if (cleanOldThumb && cleanOldThumb !== cleanNewThumb) {
+    const parsed = normalizeStoragePath(cleanOldThumb);
+    if (
+      parsed.ok &&
+      (parsed.value.category === 'covers' ||
+        (parsed.value.category === 'books' && parsed.value.subfolder === 'thumbs'))
+    ) {
+      results.push(await safeDeleteStoragePath(parsed.value.path));
+    }
+  }
+  return results;
+}
+
+/**
+ * Deletes a previously stored Supabase author photo only after the author record is updated/deleted
+ * and only when the caller holds Admin/Super Admin deletion rights.
+ */
+export async function cleanupReplacedAuthorPhotoUrl(
+  actor: AdminActor,
+  oldPhotoUrlOrPath: string,
+  newPhotoUrlOrPath: string
+): Promise<StorageDeleteOutcome> {
+  if (!canManageAdminActions(actor.role)) return { deleted: false, skipped: true };
+  const oldPath = resolveCanonicalStoragePath(oldPhotoUrlOrPath);
+  const newPath = resolveCanonicalStoragePath(newPhotoUrlOrPath);
+  if (!oldPath || oldPath === newPath) return { deleted: false, skipped: true };
+  const parsed = normalizeStoragePath(oldPath);
+  if (!parsed.ok || parsed.value.category !== 'authors') return { deleted: false, skipped: true };
+  return safeDeleteStoragePath(parsed.value.path);
+}
+
+/**
+ * Safely deletes a Supabase Storage object via `library-storage` Edge Function.
+ * Ignores legacy Firebase/external URLs so Firestore deletions never fail during gradual migration.
+ * Never swallows real deletion errors silently — returns `{ deleted: false, error }` for UI warnings.
+ */
+export async function safeDeleteStoragePath(storagePathOrUrl: string): Promise<StorageDeleteOutcome> {
+  const canonicalPath = resolveCanonicalStoragePath(storagePathOrUrl);
+  if (!canonicalPath) return { deleted: false, skipped: true };
+  try {
+    const deleted = await deleteFileFromSupabaseStorage(canonicalPath);
+    return { deleted, skipped: !deleted };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'تعذر حذف الملف من التخزين.';
+    return { deleted: false, skipped: false, error: message };
+  }
+}
+
+/**
+ * Hydrates fresh short-lived Signed URLs for books whose assets are stored in the private Supabase bucket.
+ * Leaves legacy Firebase Storage URLs and local static paths untouched.
+ */
+async function hydrateBookSignedUrls(records: CmsBookRecord[]): Promise<CmsBookRecord[]> {
+  if (records.length === 0) return records;
+  const paths: string[] = [];
+  for (const r of records) {
+    const coverPath = resolveCanonicalStoragePath(r.coverStoragePath)
+      || extractSupabaseStoragePathFromUrl(r.coverUrl);
+    const thumbPath = resolveCanonicalStoragePath(r.coverThumbStoragePath)
+      || extractSupabaseStoragePathFromUrl(r.coverThumbUrl);
+    const pdfPath = resolveCanonicalStoragePath(r.pdfStoragePath)
+      || extractSupabaseStoragePathFromUrl(r.pdfUrl);
+    const barcodePath = resolveCanonicalStoragePath(r.isbnBarcodeStoragePath || '')
+      || extractSupabaseStoragePathFromUrl(r.isbnBarcodeUrl || '');
+    if (coverPath) paths.push(coverPath);
+    if (thumbPath) paths.push(thumbPath);
+    if (pdfPath) paths.push(pdfPath);
+    if (barcodePath) paths.push(barcodePath);
+  }
+  if (paths.length === 0) return records;
+  const signedMap = await signSupabaseReadUrls(paths);
+  if (signedMap.size === 0) return records;
+
+  return records.map((r) => {
+    const coverPath = resolveCanonicalStoragePath(r.coverStoragePath)
+      || extractSupabaseStoragePathFromUrl(r.coverUrl);
+    const thumbPath = resolveCanonicalStoragePath(r.coverThumbStoragePath)
+      || extractSupabaseStoragePathFromUrl(r.coverThumbUrl);
+    const pdfPath = resolveCanonicalStoragePath(r.pdfStoragePath)
+      || extractSupabaseStoragePathFromUrl(r.pdfUrl);
+    const barcodePath = resolveCanonicalStoragePath(r.isbnBarcodeStoragePath || '')
+      || extractSupabaseStoragePathFromUrl(r.isbnBarcodeUrl || '');
+    return {
+      ...r,
+      coverUrl: (coverPath && signedMap.get(coverPath)) || r.coverUrl,
+      coverThumbUrl: (thumbPath && signedMap.get(thumbPath)) || r.coverThumbUrl,
+      pdfUrl: (pdfPath && signedMap.get(pdfPath)) || r.pdfUrl,
+      isbnBarcodeUrl: (barcodePath && signedMap.get(barcodePath)) || r.isbnBarcodeUrl,
+    };
+  });
+}
+
+async function hydratePagesSignedUrls(pages: CmsBookPageRecord[]): Promise<CmsBookPageRecord[]> {
+  if (pages.length === 0) return pages;
+  const paths: string[] = [];
+  for (const p of pages) {
+    const imgPath = resolveCanonicalStoragePath(p.storagePath)
+      || extractSupabaseStoragePathFromUrl(p.imageUrl);
+    const thumbPath = resolveCanonicalStoragePath(p.thumbStoragePath)
+      || extractSupabaseStoragePathFromUrl(p.thumbUrl);
+    if (imgPath) paths.push(imgPath);
+    if (thumbPath) paths.push(thumbPath);
+  }
+  if (paths.length === 0) return pages;
+  const signedMap = await signSupabaseReadUrls(paths);
+  if (signedMap.size === 0) return pages;
+
+  return pages.map((p) => {
+    const imgPath = resolveCanonicalStoragePath(p.storagePath)
+      || extractSupabaseStoragePathFromUrl(p.imageUrl);
+    const thumbPath = resolveCanonicalStoragePath(p.thumbStoragePath)
+      || extractSupabaseStoragePathFromUrl(p.thumbUrl);
+    return {
+      ...p,
+      imageUrl: (imgPath && signedMap.get(imgPath)) || p.imageUrl,
+      thumbUrl: (thumbPath && signedMap.get(thumbPath)) || p.thumbUrl,
+    };
+  });
+}
+
+async function hydrateAuthorsSignedUrls(authors: CmsAuthorRecord[]): Promise<CmsAuthorRecord[]> {
+  if (authors.length === 0) return authors;
+  const paths: string[] = [];
+  for (const a of authors) {
+    const photoPath = extractSupabaseStoragePathFromUrl(a.photoUrl)
+      || (isSupabaseStoragePath(a.photoUrl) ? a.photoUrl.trim() : '');
+    if (photoPath) paths.push(photoPath);
+  }
+  if (paths.length === 0) return authors;
+  const signedMap = await signSupabaseReadUrls(paths);
+  if (signedMap.size === 0) return authors;
+
+  return authors.map((a) => {
+    const photoPath = extractSupabaseStoragePathFromUrl(a.photoUrl)
+      || (isSupabaseStoragePath(a.photoUrl) ? a.photoUrl.trim() : '');
+    return {
+      ...a,
+      photoUrl: (photoPath && signedMap.get(photoPath)) || a.photoUrl,
+    };
+  });
 }
 
 /**
@@ -1345,6 +1472,8 @@ function mapDocToCmsBook(id: string, data: Record<string, unknown>): CmsBookReco
     city: String(data.city || ''),
     language: String(data.language || 'ar'),
     isbn: String(data.isbn || ''),
+    isbnBarcodeUrl: String(data.isbnBarcodeUrl || ''),
+    isbnBarcodeStoragePath: String(data.isbnBarcodeStoragePath || ''),
     depositNumber: String(data.depositNumber || ''),
     totalPages: typeof data.totalPages === 'number' ? Math.floor(data.totalPages) : 0,
     printedPagesCount:
@@ -1359,6 +1488,7 @@ function mapDocToCmsBook(id: string, data: Record<string, unknown>): CmsBookReco
     wordmarkDarkUrl: String(data.wordmarkDarkUrl || ''),
     wordmarkLightUrl: String(data.wordmarkLightUrl || ''),
     themeKey,
+    customColor: normalizeHexColor(typeof data.customColor === 'string' ? data.customColor : ''),
     scheduledPublishAt: String(data.scheduledPublishAt || ''),
     createdBy: String(data.createdBy || ''),
     createdAtMs: toMillis(data.createdAt),
@@ -1376,9 +1506,10 @@ export async function listPublicCatalogBooks(): Promise<LibraryBookEntry[]> {
     const snap = await getDocs(q);
     if (snap.empty) return [];
 
-    const records = snap.docs.map((d) =>
+    const rawRecords = snap.docs.map((d) =>
       mapDocToCmsBook(d.id, d.data() as Record<string, unknown>)
     );
+    const records = await hydrateBookSignedUrls(rawRecords);
 
     const entries = await Promise.all(
       records.map(async (rec) => {
@@ -1406,9 +1537,10 @@ export async function listAllCatalogBooks(): Promise<CmsBookRecord[]> {
   const path = 'books';
   try {
     const snap = await getDocs(query(collection(db, 'books'), limit(200)));
-    return snap.docs
+    const sorted = snap.docs
       .map((d) => mapDocToCmsBook(d.id, d.data() as Record<string, unknown>))
       .sort((a, b) => a.sortOrder - b.sortOrder || b.updatedAtMs - a.updatedAtMs);
+    return await hydrateBookSignedUrls(sorted);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -1421,7 +1553,10 @@ export async function getCatalogBook(bookId: string): Promise<CmsBookRecord | nu
   try {
     const snap = await getDoc(doc(db, 'books', safeId));
     if (!snap.exists()) return null;
-    return mapDocToCmsBook(snap.id, snap.data() as Record<string, unknown>);
+    const [hydrated] = await hydrateBookSignedUrls([
+      mapDocToCmsBook(snap.id, snap.data() as Record<string, unknown>),
+    ]);
+    return hydrated;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -1468,6 +1603,8 @@ export async function saveCatalogBook(
     city: sanitizePlainText(book.city, 80),
     language: sanitizePlainText(book.language || 'ar', 32) || 'ar',
     isbn: sanitizePlainText(book.isbn, 40),
+    isbnBarcodeUrl: sanitizeUrl(book.isbnBarcodeUrl || ''),
+    isbnBarcodeStoragePath: sanitizeStoragePath(book.isbnBarcodeStoragePath || ''),
     depositNumber: sanitizePlainText(book.depositNumber, 60),
     totalPages: Math.max(0, Math.min(2000, Math.floor(book.totalPages || 0))),
     printedPagesCount: Math.max(0, Math.min(2000, Math.floor(book.printedPagesCount || 0))),
@@ -1481,6 +1618,7 @@ export async function saveCatalogBook(
     wordmarkDarkUrl: sanitizeUrl(book.wordmarkDarkUrl),
     wordmarkLightUrl: sanitizeUrl(book.wordmarkLightUrl),
     themeKey: book.themeKey,
+    customColor: normalizeHexColor(book.customColor || ''),
     scheduledPublishAt: sanitizePlainText(book.scheduledPublishAt, 64),
     createdBy: isNew ? actor.uid : book.createdBy || actor.uid,
     updatedAt: serverTimestamp(),
@@ -1556,11 +1694,41 @@ export async function updateCatalogBookStatus(
   }
 }
 
+export async function updateCatalogBookFeatured(
+  actor: AdminActor,
+  book: CmsBookRecord,
+  featured: boolean
+): Promise<void> {
+  const path = `books/${book.id}`;
+  try {
+    await updateDoc(doc(db, 'books', book.id), {
+      featuredOnHome: featured,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actor,
+      featured ? 'book_featured' : 'book_unfeatured',
+      'book',
+      book.id,
+      book.title,
+      `featuredOnHome: ${featured}`,
+      { result: 'success', previousValue: String(book.featuredOnHome), nextValue: String(featured) }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function deleteCatalogBookAndFiles(
   actor: AdminActor,
   book: CmsBookRecord,
   allBooks?: CmsBookRecord[]
-): Promise<{ deletedPages: number; deletedChapters: number; skippedSharedPaths: number }> {
+): Promise<{
+  deletedPages: number;
+  deletedChapters: number;
+  skippedSharedPaths: number;
+  failedStorageDeletes: number;
+}> {
   const path = `books/${book.id}`;
   try {
     const [pages, chapters, catalog] = await Promise.all([
@@ -1573,18 +1741,32 @@ export async function deleteCatalogBookAndFiles(
     const sharedPaths = new Set<string>();
     for (const other of catalog) {
       if (other.id === book.id) continue;
-      if (other.coverStoragePath) sharedPaths.add(other.coverStoragePath);
-      if (other.coverThumbStoragePath) sharedPaths.add(other.coverThumbStoragePath);
-      if (other.pdfStoragePath) sharedPaths.add(other.pdfStoragePath);
+      for (const candidate of [
+        other.coverStoragePath,
+        other.coverThumbStoragePath,
+        other.pdfStoragePath,
+        other.isbnBarcodeStoragePath,
+      ]) {
+        const norm = resolveCanonicalStoragePath(candidate);
+        if (norm) sharedPaths.add(norm);
+      }
     }
 
     const candidatePaths = new Set<string>();
-    if (book.coverStoragePath) candidatePaths.add(book.coverStoragePath);
-    if (book.coverThumbStoragePath) candidatePaths.add(book.coverThumbStoragePath);
-    if (book.pdfStoragePath) candidatePaths.add(book.pdfStoragePath);
+    for (const raw of [
+      book.coverStoragePath,
+      book.coverThumbStoragePath,
+      book.pdfStoragePath,
+      book.isbnBarcodeStoragePath,
+    ]) {
+      const norm = resolveCanonicalStoragePath(raw);
+      if (norm) candidatePaths.add(norm);
+    }
     for (const p of pages) {
-      if (p.storagePath) candidatePaths.add(p.storagePath);
-      if (p.thumbStoragePath) candidatePaths.add(p.thumbStoragePath);
+      const sp = resolveCanonicalStoragePath(p.storagePath);
+      const tp = resolveCanonicalStoragePath(p.thumbStoragePath);
+      if (sp) candidatePaths.add(sp);
+      if (tp) candidatePaths.add(tp);
     }
 
     const safeToDelete: string[] = [];
@@ -1607,20 +1789,23 @@ export async function deleteCatalogBookAndFiles(
 
     await deleteDoc(doc(db, 'books', book.id));
 
-    await Promise.all(safeToDelete.map((sp) => safeDeleteStoragePath(sp)));
+    const deleteResults = await Promise.all(safeToDelete.map((sp) => safeDeleteStoragePath(sp)));
+    const failedStorageDeletes = deleteResults.filter((r) => !r.deleted && !r.skipped).length;
+
     await writeAuditLog(
       actor,
       'book_deleted',
       'book',
       book.id,
       book.title,
-      `Deleted ${pages.length} pages, ${chapters.length} chapters, ${safeToDelete.length} files (skipped ${skippedSharedPaths} shared)`,
+      `Deleted ${pages.length} pages, ${chapters.length} chapters, ${safeToDelete.length} files (skipped ${skippedSharedPaths} shared, failed ${failedStorageDeletes})`,
       { result: 'success', previousValue: book.status, nextValue: 'deleted' }
     );
     return {
       deletedPages: pages.length,
       deletedChapters: chapters.length,
       skippedSharedPaths,
+      failedStorageDeletes,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -1637,7 +1822,7 @@ export async function listBookPages(bookId: string): Promise<CmsBookPageRecord[]
   const path = `books/${safeId}/pages`;
   try {
     const snap = await getDocs(query(collection(db, 'books', safeId, 'pages'), limit(2000)));
-    return snap.docs
+    const sorted = snap.docs
       .map((d) => {
         const data = d.data();
         return {
@@ -1655,6 +1840,7 @@ export async function listBookPages(bookId: string): Promise<CmsBookPageRecord[]
         };
       })
       .sort((a, b) => a.pageNumber - b.pageNumber);
+    return await hydratePagesSignedUrls(sorted);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -2015,7 +2201,7 @@ export async function listAuthors(): Promise<CmsAuthorRecord[]> {
   const path = 'authors';
   try {
     const snap = await getDocs(query(collection(db, 'authors'), limit(200)));
-    return snap.docs
+    const sorted = snap.docs
       .map((d) => {
         const data = d.data();
         return {
@@ -2028,6 +2214,7 @@ export async function listAuthors(): Promise<CmsAuthorRecord[]> {
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+    return await hydrateAuthorsSignedUrls(sorted);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -2123,17 +2310,27 @@ export async function saveAuthor(
   }
 }
 
-export async function deleteAuthor(actor: AdminActor, id: string, name: string): Promise<void> {
+export async function deleteAuthor(
+  actor: AdminActor,
+  id: string,
+  name: string,
+  photoUrl: string = ''
+): Promise<StorageDeleteOutcome | null> {
   const path = `authors/${id}`;
   try {
     await deleteDoc(doc(db, 'authors', id));
-    await writeAuditLog(actor, 'author_deleted', 'author', id, name, '', {
-      result: 'success',
-      previousValue: name,
-    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+  let photoCleanup: StorageDeleteOutcome | null = null;
+  if (photoUrl) {
+    photoCleanup = await cleanupReplacedAuthorPhotoUrl(actor, photoUrl, '');
+  }
+  await writeAuditLog(actor, 'author_deleted', 'author', id, name, '', {
+    result: 'success',
+    previousValue: name,
+  });
+  return photoCleanup;
 }
 
 /* -------------------------------------------------------------------------- */

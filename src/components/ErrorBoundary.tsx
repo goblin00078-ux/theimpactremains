@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { clearDevServiceWorkersAndCaches, isDynamicImportError } from '../lib/lazyWithRetry';
 
 interface Props {
   children: ReactNode;
@@ -12,18 +13,21 @@ interface Props {
 interface State {
   hasError: boolean;
   message: string;
+  isChunkError: boolean;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
   public state: State = {
     hasError: false,
     message: '',
+    isChunkError: false,
   };
 
   public static getDerivedStateFromError(error: Error): State {
     return {
       hasError: true,
       message: error?.message || 'حدث خطأ غير متوقع أثناء العرض.',
+      isChunkError: isDynamicImportError(error),
     };
   }
 
@@ -32,19 +36,26 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   private handleRetry = (): void => {
-    this.setState({ hasError: false, message: '' });
+    this.setState({ hasError: false, message: '', isChunkError: false });
   };
 
   private handleFullReload = (): void => {
+    if (import.meta.env.DEV) {
+      void clearDevServiceWorkersAndCaches().finally(() => {
+        window.location.reload();
+      });
+      return;
+    }
     window.location.reload();
   };
 
   public render(): ReactNode {
     if (this.state.hasError) {
       const title = this.props.title || 'تعذّر عرض هذه الصفحة مؤقتاً';
-      const description =
-        this.props.description ||
-        'يمكنك إعادة المحاولة أو تحديث الصفحة للمتابعة.';
+      const description = this.state.isChunkError
+        ? 'تعذّر جلب أحد ملفات التطبيق الديناميكية بسبب تحديث أو انقطاع مؤقت. اضغط «تحديث الصفحة» لتحميل أحدث نسخة.'
+        : this.props.description ||
+          'يمكنك إعادة المحاولة أو تحديث الصفحة للمتابعة.';
       return (
         <div
           dir="rtl"

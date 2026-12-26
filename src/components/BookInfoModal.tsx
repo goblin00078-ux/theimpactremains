@@ -5,6 +5,7 @@ import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useOfflinePack } from '../hooks/useOfflinePack';
 import { PWAInstallButton } from './PWAInstallButton';
+import { IsbnBarcode } from './IsbnBarcode';
 
 interface BookInfoModalProps {
   open: boolean;
@@ -266,9 +267,12 @@ export function BookInfoModal({
                       />
                     </div>
                   ) : (
-                    <span className="font-mono-num text-xs font-semibold text-[var(--ink)]">
-                      {book.isbn}
-                    </span>
+                    <div className="flex flex-col items-center gap-1 sm:items-end">
+                      <IsbnBarcode isbn={book.isbn} compact />
+                      <span className="font-mono-num text-[10px] font-medium text-[var(--ink-muted)]">
+                        {book.isbn}
+                      </span>
+                    </div>
                   )}
                 </div>
               )}

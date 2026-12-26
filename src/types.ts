@@ -103,6 +103,7 @@ export interface LibraryBookEntry {
   getChapterForPage?: (pdfPage: number) => ChapterEntry;
   estimateRemainingReadingMinutes?: (pdfPage: number) => number;
   palette: BookThemePalette;
+  customColor?: string;
   source?: 'builtin' | 'cloud';
   /** Preview-only backdrop tint for coming-soon typographic covers */
   coverVisual: {
@@ -134,6 +135,8 @@ export interface CmsBookRecord {
   city: string;
   language: string;
   isbn: string;
+  isbnBarcodeUrl?: string;
+  isbnBarcodeStoragePath?: string;
   depositNumber: string;
   totalPages: number;
   printedPagesCount: number;
@@ -147,9 +150,16 @@ export interface CmsBookRecord {
   wordmarkDarkUrl: string;
   wordmarkLightUrl: string;
   themeKey: BookThemeKey;
+  customColor?: string;
   scheduledPublishAt: string;
   createdBy: string;
   createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface LibraryDisplayConfig {
+  featuredLimit: number;
+  updatedBy: string;
   updatedAtMs: number;
 }
 

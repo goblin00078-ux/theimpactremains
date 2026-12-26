@@ -15,12 +15,14 @@ import type { CmsAuthorRecord, CmsBookRecord } from '../../types';
 import {
   canEditContent,
   canManageAdminActions,
+  cleanupReplacedAuthorPhotoUrl,
   deleteAuthor,
   saveAuthor,
   uploadFileToStorage,
   type AdminActor,
 } from '../../lib/cmsService';
 import { mapStorageUploadErrorAr } from '../../lib/pdfValidation';
+import { buildCanonicalStoragePath } from '../../lib/storagePaths';
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/webp', 'image/jpeg', 'image/png']);
 const MAX_AUTHOR_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -125,7 +127,11 @@ export function AdminAuthorsPanel({
       file.type === 'image/webp' ? 'webp' : file.type === 'image/png' ? 'png' : 'jpg';
     const targetId = editing?.id || `author-${Date.now()}`;
     const safeId = targetId.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 64) || 'author';
-    const storagePath = `authors/${safeId}/photo-${Date.now()}.${ext}`;
+    const storagePath = buildCanonicalStoragePath({
+      category: 'authors',
+      entityId: safeId,
+      fileName: `photo-${Date.now()}.${ext}`,
+    });
 
     setUploadingPhoto(true);
     setUploadPercent(0);
@@ -162,6 +168,7 @@ export function AdminAuthorsPanel({
     setFormError(null);
     try {
       const targetId = editing?.id || `author-${Date.now()}`;
+      const previousPhotoUrl = editing?.photoUrl || '';
       const res = await saveAuthor(
         actor,
         {
@@ -175,6 +182,12 @@ export function AdminAuthorsPanel({
           ? { previousName: editing.name, syncBooks, books }
           : undefined
       );
+      if (previousPhotoUrl && previousPhotoUrl !== cleanUrl) {
+        const cleanup = await cleanupReplacedAuthorPhotoUrl(actor, previousPhotoUrl, cleanUrl);
+        if (!cleanup.deleted && !cleanup.skipped) {
+          onToast('تم حفظ بيانات المؤلف، لكن تعذر حذف الصورة القديمة من التخزين.', 'info');
+        }
+      }
       await onRefresh();
       resetForm();
       if (editing) {
@@ -208,10 +221,14 @@ export function AdminAuthorsPanel({
     }
     setDeletingId(author.id);
     try {
-      await deleteAuthor(actor, author.id, author.name);
+      const photoCleanup = await deleteAuthor(actor, author.id, author.name, author.photoUrl);
       if (editing?.id === author.id) resetForm();
       await onRefresh();
-      onToast('تم حذف المؤلف بنجاح.', 'success');
+      if (photoCleanup && !photoCleanup.deleted && !photoCleanup.skipped) {
+        onToast('تم حذف المؤلف، لكن تعذر حذف صورته القديمة من التخزين.', 'info');
+      } else {
+        onToast('تم حذف المؤلف بنجاح.', 'success');
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر حذف المؤلف. تحقق من صلاحيات المدير.';
       onToast(msg, 'error');

@@ -374,10 +374,11 @@ service cloud.firestore {
           'id', 'slug', 'orderNumber', 'sortOrder', 'status', 'featuredOnHome',
           'offlineEnabled', 'title', 'subtitle', 'author', 'publisher', 'category',
           'keywords', 'summary', 'year', 'edition', 'city', 'language', 'isbn',
+          'isbnBarcodeUrl', 'isbnBarcodeStoragePath',
           'depositNumber', 'totalPages', 'printedPagesCount', 'coverUrl',
           'coverThumbUrl', 'coverStoragePath', 'coverThumbStoragePath', 'pdfUrl',
           'pdfStoragePath', 'pdfFilename', 'wordmarkDarkUrl', 'wordmarkLightUrl',
-          'themeKey', 'scheduledPublishAt', 'createdBy', 'createdAt', 'updatedAt'
+          'themeKey', 'customColor', 'scheduledPublishAt', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && isValidBookId(data.id)
         && data.id == bookId
@@ -444,11 +445,26 @@ service cloud.firestore {
         && isSafeUrl(data.wordmarkLightUrl)
         && data.themeKey is string
         && (data.themeKey == 'brass' || data.themeKey == 'lapis' || data.themeKey == 'cedar')
+        && (!('customColor' in data) || (data.customColor is string && data.customColor.matches('^$|^#[0-9a-fA-F]{6}$')))
+        && (!('isbnBarcodeUrl' in data) || isSafeUrl(data.isbnBarcodeUrl))
+        && (!('isbnBarcodeStoragePath' in data) || (data.isbnBarcodeStoragePath is string && data.isbnBarcodeStoragePath.size() <= 400))
         && data.scheduledPublishAt is string
         && data.scheduledPublishAt.size() <= 64
         && data.createdBy is string
         && data.createdBy.size() <= 128
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: DisplayConfig (/systemConfig/display)
+    function isValidDisplayConfig(data) {
+      return data.keys().hasAll(['featuredLimit', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['featuredLimit', 'updatedBy', 'updatedAt'])
+        && data.featuredLimit is int
+        && data.featuredLimit >= 1
+        && data.featuredLimit <= 5
+        && data.updatedBy is string
+        && data.updatedBy.size() <= 128
         && data.updatedAt is timestamp;
     }
 
@@ -657,44 +673,61 @@ service cloud.firestore {
         && isValidAuditLog(data, roleAfter.role);
     }
 
-    // Sole Ownership Record (/systemConfig/ownership)
-    // Clients can NEVER create or delete this document (prevents first-user auto-claim).
-    // Updates are ONLY permitted inside an atomic two-party Ownership Transfer batch.
+    // System Configuration documents:
+    // - /systemConfig/ownership: Sole authoritative owner (never client-created or deleted; two-party transfer only)
+    // - /systemConfig/display: Publicly readable featured showcase limit (1..5), writable only by active admins/owner
     match /systemConfig/{configId} {
-      allow get: if configId == 'ownership'
-        && isVerifiedUser()
-        && (
-          isSoleOwner()
-          || isAdmin()
-          || (
-            exists(/databases/$(database)/documents/ownershipTransfers/active)
-            && get(/databases/$(database)/documents/ownershipTransfers/active).data.toEmail == request.auth.token.email.lower()
-            && get(/databases/$(database)/documents/ownershipTransfers/active).data.status in ['pending_recipient', 'accepted_by_recipient']
+      allow get: if configId == 'display'
+        || (
+          configId == 'ownership'
+          && isVerifiedUser()
+          && (
+            isSoleOwner()
+            || isAdmin()
+            || (
+              exists(/databases/$(database)/documents/ownershipTransfers/active)
+              && get(/databases/$(database)/documents/ownershipTransfers/active).data.toEmail == request.auth.token.email.lower()
+              && get(/databases/$(database)/documents/ownershipTransfers/active).data.status in ['pending_recipient', 'accepted_by_recipient']
+            )
           )
         );
       allow list: if false;
-      allow create, delete: if false;
+      allow create: if configId == 'display'
+        && isAdmin()
+        && isValidDisplayConfig(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
 
-      allow update: if configId == 'ownership'
-        && isSoleOwner()
-        && isRecentAuth()
-        && isValidOwnershipConfig(incoming())
-        && incoming().initializedBy == existing().initializedBy
-        && incoming().initializedAt == existing().initializedAt
-        && incoming().transferVersion == existing().transferVersion + 1
-        && incoming().ownerUid != existing().ownerUid
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'ownerEmail', 'transferVersion', 'updatedAt'])
-        && exists(/databases/$(database)/documents/ownershipTransfers/active)
-        && get(/databases/$(database)/documents/ownershipTransfers/active).data.fromUid == request.auth.uid
-        && get(/databases/$(database)/documents/ownershipTransfers/active).data.status == 'accepted_by_recipient'
-        && get(/databases/$(database)/documents/ownershipTransfers/active).data.toUid == incoming().ownerUid
-        && get(/databases/$(database)/documents/ownershipTransfers/active).data.toEmail == incoming().ownerEmail
-        && request.time < get(/databases/$(database)/documents/ownershipTransfers/active).data.expiresAt
-        && getAfter(/databases/$(database)/documents/ownershipTransfers/active).data.status == 'completed'
-        && getAfter(/databases/$(database)/documents/adminRoles/$(incoming().ownerUid)).data.role == 'super_admin'
-        && getAfter(/databases/$(database)/documents/adminRoles/$(incoming().ownerUid)).data.status == 'active'
-        && !existsAfter(/databases/$(database)/documents/adminRoles/$(request.auth.uid));
+      allow update: if (
+          configId == 'display'
+          && isAdmin()
+          && isValidDisplayConfig(incoming())
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+        )
+        || (
+          configId == 'ownership'
+          && isSoleOwner()
+          && isRecentAuth()
+          && isValidOwnershipConfig(incoming())
+          && incoming().initializedBy == existing().initializedBy
+          && incoming().initializedAt == existing().initializedAt
+          && incoming().transferVersion == existing().transferVersion + 1
+          && incoming().ownerUid != existing().ownerUid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'ownerEmail', 'transferVersion', 'updatedAt'])
+          && exists(/databases/$(database)/documents/ownershipTransfers/active)
+          && get(/databases/$(database)/documents/ownershipTransfers/active).data.fromUid == request.auth.uid
+          && get(/databases/$(database)/documents/ownershipTransfers/active).data.status == 'accepted_by_recipient'
+          && get(/databases/$(database)/documents/ownershipTransfers/active).data.toUid == incoming().ownerUid
+          && get(/databases/$(database)/documents/ownershipTransfers/active).data.toEmail == incoming().ownerEmail
+          && request.time < get(/databases/$(database)/documents/ownershipTransfers/active).data.expiresAt
+          && getAfter(/databases/$(database)/documents/ownershipTransfers/active).data.status == 'completed'
+          && getAfter(/databases/$(database)/documents/adminRoles/$(incoming().ownerUid)).data.role == 'super_admin'
+          && getAfter(/databases/$(database)/documents/adminRoles/$(incoming().ownerUid)).data.status == 'active'
+          && !existsAfter(/databases/$(database)/documents/adminRoles/$(request.auth.uid))
+        );
     }
 
     // Two-party atomic Ownership Transfer workflow (/ownershipTransfers/active)
@@ -1129,7 +1162,7 @@ service cloud.firestore {
       allow delete: if isValidId(authorId) && isAdmin();
     }
 
-    // Immutable append-only administrative audit logs (cannot be edited or deleted even by owner)
+    // Non-editable administrative audit logs (deletion allowed STRICTLY for the verified sole owner)
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
@@ -1141,7 +1174,8 @@ service cloud.firestore {
           || isValidInviteAcceptanceAudit(incoming())
         );
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isSoleOwner();
     }
 
     // Verified-user release notification subscriptions (owners manage own; admins can list)

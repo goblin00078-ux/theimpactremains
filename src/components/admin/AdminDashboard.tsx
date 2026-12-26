@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Clock,
   Edit3,
   Eye,
   FolderOpen,
@@ -21,6 +22,8 @@ import {
   RotateCcw,
   Search,
   Shield,
+  Sparkles,
+  Star,
   Sun,
   Trash2,
   Users,
@@ -50,8 +53,11 @@ import {
   canEditContent,
   canManageAdminActions,
   canManageUsersSection,
+  canPublishContent,
+  DEFAULT_FEATURED_LIMIT,
   deleteCatalogBookAndFiles,
   fetchMyAdminAccess,
+  getLibraryDisplayConfig,
   listAdminInvites,
   listAdminRoles,
   listAllCatalogBooks,
@@ -64,13 +70,16 @@ import {
   listCategories,
   listReleaseSubscriptions,
   ROLE_LABELS_AR,
+  saveCatalogBook,
+  saveLibraryDisplayConfig,
   STATUS_LABELS_AR,
+  updateCatalogBookFeatured,
   updateCatalogBookStatus,
   type AdminActor,
   type ResolvedAdminAccess,
 } from '../../lib/cmsService';
 import { convertCmsBookToLibraryEntry, LIBRARY_BRAND, LIBRARY_BOOKS } from '../../data/library';
-import { AdminBookEditor } from './AdminBookEditor';
+import { AdminBookEditor, createEmptyBook } from './AdminBookEditor';
 import { AdminDeleteBookModal } from './AdminDeleteBookModal';
 import { AdminUsersPanel } from './AdminUsersPanel';
 import { AdminCategoriesPanel } from './AdminCategoriesPanel';
@@ -153,6 +162,10 @@ export function AdminDashboard({
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'order' | 'updated' | 'title'>('order');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+
+  const [featuredLimit, setFeaturedLimit] = useState<number>(DEFAULT_FEATURED_LIMIT);
+  const [savingDisplayCfg, setSavingDisplayCfg] = useState(false);
+  const [importingBookId, setImportingBookId] = useState<string | null>(null);
 
   const [toast, setToast] = useState<ToastState | null>(null);
 
@@ -239,11 +252,12 @@ export function AdminDashboard({
     };
 
     try {
-      const [booksRes, catsRes, authorsRes, alertsRes] = await Promise.allSettled([
+      const [booksRes, catsRes, authorsRes, alertsRes, displayCfgRes] = await Promise.allSettled([
         listAllCatalogBooks(),
         listCategories(),
         listAuthors(),
         listAllReleaseAlerts(),
+        getLibraryDisplayConfig(),
       ]);
 
       if (booksRes.status === 'fulfilled') {
@@ -272,6 +286,12 @@ export function AdminDashboard({
       } else {
         logRejected('release alerts', alertsRes.reason);
         nextErrors.alerts = formatErr('تنبيهات الإصدار');
+      }
+
+      if (displayCfgRes.status === 'fulfilled') {
+        setFeaturedLimit(displayCfgRes.value.featuredLimit);
+      } else {
+        logRejected('display config', displayCfgRes.reason);
       }
 
       if (canManageAdminActions(actor.role)) {
@@ -375,27 +395,80 @@ export function AdminDashboard({
       });
   }, [books, searchQuery, statusFilter, categoryFilter, sortBy]);
 
+  const unseededBuiltinBooks = useMemo(
+    () => LIBRARY_BOOKS.filter((b) => !books.some((c) => c.id === b.id)),
+    [books]
+  );
+
+  const featuredPublishedCount = useMemo(
+    () => books.filter((b) => b.status === 'published' && b.featuredOnHome).length,
+    [books]
+  );
+
+  const bookTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const builtin of LIBRARY_BOOKS) {
+      map.set(builtin.id, builtin.title);
+    }
+    for (const book of books) {
+      map.set(book.id, book.title);
+    }
+    return map;
+  }, [books]);
+
   const stats = useMemo(() => {
-    const published = books.filter((b) => b.status === 'published').length;
+    const cmsTotal = books.length;
+    const cmsPublished = books.filter((b) => b.status === 'published').length;
     const drafts = books.filter((b) => b.status === 'draft').length;
-    const comingSoon = books.filter((b) => b.status === 'coming-soon').length;
+    const cmsComingSoon = books.filter((b) => b.status === 'coming-soon').length;
     const archived = books.filter((b) => b.status === 'archived').length;
-    const totalPages = books.reduce((sum, b) => sum + (b.totalPages || 0), 0);
+    const cmsPages = books.reduce((sum, b) => sum + (b.totalPages || 0), 0);
+
+    const builtinTotal = unseededBuiltinBooks.length;
+    const builtinPublished = unseededBuiltinBooks.filter(
+      (b) => b.status === 'available'
+    ).length;
+    const builtinComingSoon = unseededBuiltinBooks.filter(
+      (b) => b.status === 'coming-soon'
+    ).length;
+    const builtinPages = unseededBuiltinBooks.reduce(
+      (sum, b) => sum + (b.totalPages || 0),
+      0
+    );
+
+    const liveTotal = cmsTotal + builtinTotal;
+    const livePublished = cmsPublished + builtinPublished;
+    const liveComingSoon = cmsComingSoon + builtinComingSoon;
+    const totalPages = cmsPages + builtinPages;
 
     const uniqueSubscribers = new Set(
       subscribers.map((s) => s.ownerId || s.email.toLowerCase()).filter(Boolean)
     ).size;
 
+    const pendingInvitesCount = invites.filter((inv) => inv.status === 'pending').length;
+    const activeAlertsCount = releaseAlerts.filter((a) => a.status === 'published').length;
+
     return {
-      total: books.length,
-      published,
+      cmsTotal,
+      cmsPublished,
+      cmsComingSoon,
+      cmsPages,
+      builtinTotal,
+      builtinPublished,
+      builtinComingSoon,
+      builtinPages,
+      liveTotal,
+      livePublished,
+      liveComingSoon,
       drafts,
-      comingSoon,
       archived,
       totalPages,
       uniqueSubscribers,
+      pendingInvitesCount,
+      activeAlertsCount,
+      featuredPublishedCount,
     };
-  }, [books, subscribers]);
+  }, [books, unseededBuiltinBooks, subscribers, invites, releaseAlerts, featuredPublishedCount]);
 
   const overviewAnalytics = useMemo(
     () => aggregateAnalytics(analyticsEvents, overviewDays),
@@ -411,34 +484,58 @@ export function AdminDashboard({
     return Math.max(1, maxVal);
   }, [overviewAnalytics.dailySeries]);
 
-  const handleSeedDefaultBook = async () => {
-    if (!actor || !canEditContent(actor.role)) return;
+  const jumpToBooksWithStatus = useCallback((status: 'all' | CmsBookStatus) => {
+    setStatusFilter(status);
+    setSearchQuery('');
+    setCategoryFilter('all');
+    setSection('books');
+  }, []);
 
-    const builtin = LIBRARY_BOOKS[0];
+  const buildSeedRecordFromBuiltin = (
+    builtin: LibraryBookEntry,
+    overrideStatus?: CmsBookStatus
+  ): CmsBookRecord => {
+    const themeKey: CmsBookRecord['themeKey'] =
+      builtin.coverVisual?.motif === 'lapis-arch'
+        ? 'lapis'
+        : builtin.coverVisual?.motif === 'cedar-grid'
+        ? 'cedar'
+        : 'brass';
 
-    setEditingBook({
+    const status: CmsBookStatus =
+      overrideStatus ??
+      (builtin.status === 'coming-soon' ? 'coming-soon' : 'published');
+
+    const sortIndex = Math.max(
+      1,
+      builtin.sortOrder ?? (LIBRARY_BOOKS.findIndex((x) => x.id === builtin.id) + 1)
+    );
+
+    return {
       id: builtin.id,
       slug: builtin.slug,
-      orderNumber: builtin.orderNumber,
-      sortOrder: 1,
-      status: 'published',
-      featuredOnHome: true,
-      offlineEnabled: true,
+      orderNumber: builtin.orderNumber || String(sortIndex).padStart(2, '0'),
+      sortOrder: sortIndex,
+      status,
+      featuredOnHome: status === 'published' ? Boolean(builtin.featuredOnHome ?? sortIndex === 1) : false,
+      offlineEnabled: status === 'published' ? Boolean(builtin.offlineEnabled ?? true) : false,
       title: builtin.title,
       subtitle: builtin.subtitle,
       author: builtin.author,
       publisher: 'مكتبة الأثر',
       category: builtin.category,
-      keywords: ['سيرة', 'مذكرات', 'صحافة'],
+      keywords: builtin.id === LIBRARY_BOOKS[0].id ? ['سيرة', 'مذكرات', 'صحافة'] : [],
       summary: builtin.summary,
       year: builtin.year,
       edition: builtin.edition,
       city: builtin.city,
       language: 'ar',
       isbn: builtin.isbn || '',
+      isbnBarcodeUrl: builtin.isbnBarcodeUrl || '',
+      isbnBarcodeStoragePath: '',
       depositNumber: builtin.depositNumber || '',
-      totalPages: builtin.totalPages || 90,
-      printedPagesCount: builtin.printedPagesCount || 86,
+      totalPages: builtin.totalPages || 0,
+      printedPagesCount: builtin.printedPagesCount || 0,
       coverUrl: '',
       coverThumbUrl: builtin.coverThumbUrl || '',
       coverStoragePath: '',
@@ -448,12 +545,91 @@ export function AdminDashboard({
       pdfFilename: builtin.pdfFilename || '',
       wordmarkDarkUrl: builtin.wordmarkDarkUrl || '',
       wordmarkLightUrl: builtin.wordmarkLightUrl || '',
-      themeKey: 'brass',
+      themeKey,
+      customColor: builtin.customColor || '',
       scheduledPublishAt: '',
-      createdBy: actor.uid,
+      createdBy: actor?.uid || '',
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),
+    };
+  };
+
+  const handleSeedDefaultBook = async () => {
+    if (!actor || !canEditContent(actor.role)) return;
+    setEditingBook(buildSeedRecordFromBuiltin(LIBRARY_BOOKS[0], 'published'));
+  };
+
+  const handleEditBuiltinBook = (builtin: LibraryBookEntry) => {
+    if (!actor || !canEditContent(actor.role)) return;
+    setEditingBook(buildSeedRecordFromBuiltin(builtin));
+  };
+
+  const handlePublishBuiltinNow = async (builtin: LibraryBookEntry) => {
+    if (!actor || !canPublishContent(actor.role, actor.canPublish)) return;
+    setImportingBookId(builtin.id);
+    try {
+      const record = buildSeedRecordFromBuiltin(builtin, 'published');
+      const saved = await saveCatalogBook(actor, record, true);
+      setBooks((prev) => [...prev, saved]);
+      onCatalogChanged();
+      showToast(`تم إصدار «${saved.title}» ونشره في المكتبة العامة.`, 'success');
+    } catch (error) {
+      console.error('[AdminDashboard] Failed to publish builtin book:', error);
+      showToast('تعذر إصدار الكتاب. يرجى المحاولة مرة أخرى.', 'error');
+    } finally {
+      setImportingBookId(null);
+    }
+  };
+
+  const handleCreateUpcomingDraft = () => {
+    if (!actor || !canEditContent(actor.role)) return;
+    const draft = createEmptyBook(books.length + unseededBuiltinBooks.length + 1);
+    setEditingBook({
+      ...draft,
+      status: 'coming-soon',
+      edition: 'إصدار قادم',
+      city: 'قريباً',
+      category: 'إصدار قادم',
+      offlineEnabled: false,
+      featuredOnHome: false,
     });
+  };
+
+  const handleSaveFeaturedLimit = async (nextLimit: number) => {
+    if (!actor || !canManageAdminActions(actor.role) || nextLimit === featuredLimit) return;
+    setSavingDisplayCfg(true);
+    try {
+      const saved = await saveLibraryDisplayConfig(actor, nextLimit);
+      setFeaturedLimit(saved.featuredLimit);
+      onCatalogChanged();
+      showToast(`تم تحديث عدد الكتب المميزة أعلى المكتبة إلى ${saved.featuredLimit}.`, 'success');
+    } catch (error) {
+      console.error('[AdminDashboard] Failed to save featured limit:', error);
+      showToast('تعذر حفظ إعدادات التميّز. يرجى المحاولة مرة أخرى.', 'error');
+    } finally {
+      setSavingDisplayCfg(false);
+    }
+  };
+
+  const handleToggleFeatured = async (book: CmsBookRecord) => {
+    if (!actor || !canEditContent(actor.role)) return;
+    const nextFeatured = !book.featuredOnHome;
+    try {
+      await updateCatalogBookFeatured(actor, book, nextFeatured);
+      setBooks((prev) =>
+        prev.map((b) => (b.id === book.id ? { ...b, featuredOnHome: nextFeatured } : b))
+      );
+      onCatalogChanged();
+      showToast(
+        nextFeatured
+          ? `تمت إضافة «${book.title}» إلى الكتب المميزة.`
+          : `تمت إزالة «${book.title}» من الكتب المميزة.`,
+        'success'
+      );
+    } catch (error) {
+      console.error('[AdminDashboard] Failed to toggle featured book:', error);
+      showToast('تعذر تحديث حالة التميّز. يرجى المحاولة مرة أخرى.', 'error');
+    }
   };
 
   const handleOpenDeleteBook = async (book: CmsBookRecord) => {
@@ -489,12 +665,19 @@ export function AdminDashboard({
       setEditingBook(null);
       onCatalogChanged();
 
-      showToast(
-        result.skippedSharedPaths > 0
-          ? `تم حذف الكتاب بنجاح مع الحفاظ على ${result.skippedSharedPaths} ملف مشترك مع كتب أخرى.`
-          : 'تم حذف الكتاب وملفات Storage المرتبطة بنجاح.',
-        'success'
-      );
+      if (result.failedStorageDeletes > 0) {
+        showToast(
+          `تم حذف الكتاب من قاعدة البيانات، لكن تعذر حذف ${result.failedStorageDeletes} ملف من التخزين.`,
+          'info'
+        );
+      } else {
+        showToast(
+          result.skippedSharedPaths > 0
+            ? `تم حذف الكتاب بنجاح مع الحفاظ على ${result.skippedSharedPaths} ملف مشترك مع كتب أخرى.`
+            : 'تم حذف الكتاب وملفات Storage المرتبطة بنجاح.',
+          'success'
+        );
+      }
     } catch (error) {
       console.error('[AdminDashboard] Failed to delete catalog book:', error);
       showToast('تعذر حذف الكتاب. يرجى المحاولة مرة أخرى.', 'error');
@@ -1008,17 +1191,6 @@ export function AdminDashboard({
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
-
-            {canEditContent(role) && !isEditing && (
-              <button
-                type="button"
-                onClick={() => setEditingBook('new')}
-                className="btn-brass inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                إضافة كتاب
-              </button>
-            )}
           </div>
         </header>
 
@@ -1054,32 +1226,151 @@ export function AdminDashboard({
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                {[
-                  { label: 'إجمالي الكتب (CMS)', value: stats.total },
-                  { label: 'منشورة', value: stats.published },
-                  { label: 'مسودات', value: stats.drafts },
-                  { label: 'قريباً', value: stats.comingSoon },
-                  { label: 'مؤرشفة', value: stats.archived },
-                  { label: 'إجمالي الصفحات', value: stats.totalPages },
-                ].map((kpi) => (
-                  <div key={kpi.label} className="luxury-panel rounded-2xl p-4">
-                    <div className="text-xs text-[var(--ink-muted)]">{kpi.label}</div>
-                    <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
-                      {kpi.value}
-                    </div>
+              {/* Primary Library Catalog KPIs (CMS + unimported core editions) */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+                <button
+                  type="button"
+                  onClick={() => jumpToBooksWithStatus('all')}
+                  className="luxury-panel group flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--ink-muted)]">إجمالي الكتب</span>
+                    <BookOpen className="h-4 w-4 text-[var(--accent)] opacity-80 transition group-hover:opacity-100" />
                   </div>
-                ))}
+                  <div className="mt-2 font-mono-num text-2xl font-bold tracking-tight text-[var(--ink)] sm:text-[26px]">
+                    {stats.liveTotal}
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                    {stats.builtinTotal > 0
+                      ? `في القاعدة: ${stats.cmsTotal} • أساسي: ${stats.builtinTotal}`
+                      : `مسجل في قاعدة البيانات`}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => jumpToBooksWithStatus('published')}
+                  className="luxury-panel group flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-emerald-500/50"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--ink-muted)]">متاح / منشورة</span>
+                    <Sparkles className="h-4 w-4 text-emerald-600 opacity-85 dark:text-emerald-400" />
+                  </div>
+                  <div className="mt-2 font-mono-num text-2xl font-bold tracking-tight text-emerald-700 dark:text-emerald-400 sm:text-[26px]">
+                    {stats.livePublished}
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                    {stats.builtinPublished > 0
+                      ? `في القاعدة: ${stats.cmsPublished} • أساسي: ${stats.builtinPublished}`
+                      : `مميز بالواجهة: ${stats.featuredPublishedCount}`}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => jumpToBooksWithStatus('coming-soon')}
+                  className={`luxury-panel group flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-amber-500/60 ${
+                    stats.liveComingSoon > 0 ? 'border-amber-500/30' : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--ink-muted)]">قريباً</span>
+                    <Clock className="h-4 w-4 text-amber-600 opacity-90 dark:text-amber-400" />
+                  </div>
+                  <div className="mt-2 font-mono-num text-2xl font-bold tracking-tight text-amber-700 dark:text-amber-400 sm:text-[26px]">
+                    {stats.liveComingSoon}
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                    {stats.builtinComingSoon > 0
+                      ? `في القاعدة: ${stats.cmsComingSoon} • أساسي: ${stats.builtinComingSoon}`
+                      : 'جاهزة للإصدار من القاعدة'}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => jumpToBooksWithStatus('draft')}
+                  className="luxury-panel group flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--ink-muted)]">مسودات</span>
+                    <Edit3 className="h-4 w-4 text-[var(--ink-muted)] opacity-80 group-hover:text-[var(--accent)]" />
+                  </div>
+                  <div className="mt-2 font-mono-num text-2xl font-bold tracking-tight text-[var(--ink)] sm:text-[26px]">
+                    {stats.drafts}
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                    قيد التحرير والمراجعة
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => jumpToBooksWithStatus('archived')}
+                  className="luxury-panel group flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--ink-muted)]">مؤرشفة</span>
+                    <Archive className="h-4 w-4 text-[var(--ink-muted)] opacity-80 group-hover:text-[var(--accent)]" />
+                  </div>
+                  <div className="mt-2 font-mono-num text-2xl font-bold tracking-tight text-[var(--ink)] sm:text-[26px]">
+                    {stats.archived}
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                    مخفية عن القراء
+                  </div>
+                </button>
+
+                <div className="luxury-panel flex flex-col justify-between rounded-2xl p-4 text-right">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--ink-muted)]">إجمالي الصفحات</span>
+                    <BarChart3 className="h-4 w-4 text-[var(--accent)] opacity-80" />
+                  </div>
+                  <div className="mt-2 font-mono-num text-2xl font-bold tracking-tight text-[var(--ink)] sm:text-[26px]">
+                    {stats.totalPages.toLocaleString('en-US')}
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                    {stats.builtinPages > 0
+                      ? `في القاعدة: ${stats.cmsPages.toLocaleString('en-US')} • أساسي: ${stats.builtinPages.toLocaleString('en-US')}`
+                      : 'عبر جميع الكتب المسجلة'}
+                  </div>
+                </div>
               </div>
 
+              {/* Sync note when core catalog editions are not yet imported into Firestore */}
+              {stats.builtinTotal > 0 && canEditContent(role) && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+                  <div className="min-w-0 text-xs leading-relaxed text-[var(--ink)]">
+                    <span className="font-bold text-amber-800 dark:text-amber-300">
+                      ملاحظة التزامن ({stats.builtinTotal} إصدار أساسي):
+                    </span>{' '}
+                    تُحتسب الإصدارات الأساسية غير المستوردة ضمن إحصاءات «متاح» و«قريباً» أعلاه لتطابق ما يراه القارئ في المكتبة.
+                    {stats.builtinComingSoon > 0 && (
+                      <> ({stats.builtinComingSoon} إصدار قريباً بانتظار الاستيراد أو الإصدار.)</>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => jumpToBooksWithStatus('all')}
+                    className="shrink-0 rounded-xl border border-amber-600/40 bg-[var(--surface-elevated)] px-3.5 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-500/15 dark:text-amber-300"
+                  >
+                    إدارة واستيراد الإصدارات
+                  </button>
+                </div>
+              )}
+
+              {/* Secondary directory & engagement strip */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                 <button
                   type="button"
                   onClick={() => setSection('categories')}
-                  className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                  className="luxury-panel flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
                 >
-                  <div className="text-xs text-[var(--ink-muted)]">التصنيفات</div>
-                  <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--ink-muted)]">التصنيفات</span>
+                    <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)] opacity-80" />
+                  </div>
+                  <div className="mt-2 font-mono-num text-2xl font-bold text-[var(--ink)]">
                     {categories.length}
                   </div>
                 </button>
@@ -1087,10 +1378,13 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => setSection('authors')}
-                  className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                  className="luxury-panel flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
                 >
-                  <div className="text-xs text-[var(--ink-muted)]">المؤلفون</div>
-                  <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--ink-muted)]">المؤلفون</span>
+                    <Users className="h-3.5 w-3.5 text-[var(--accent)] opacity-80" />
+                  </div>
+                  <div className="mt-2 font-mono-num text-2xl font-bold text-[var(--ink)]">
                     {authors.length}
                   </div>
                 </button>
@@ -1099,12 +1393,20 @@ export function AdminDashboard({
                   <button
                     type="button"
                     onClick={() => setSection('roles')}
-                    className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                    className="luxury-panel flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
                   >
-                    <div className="text-xs text-[var(--ink-muted)]">أعضاء الفريق الإداري</div>
-                    <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-[var(--ink-muted)]">الفريق الإداري</span>
+                      <Shield className="h-3.5 w-3.5 text-[var(--accent)] opacity-80" />
+                    </div>
+                    <div className="mt-2 font-mono-num text-2xl font-bold text-[var(--ink)]">
                       {roles.length}
                     </div>
+                    {stats.pendingInvitesCount > 0 && (
+                      <div className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                        دعوات معلّقة: {stats.pendingInvitesCount}
+                      </div>
+                    )}
                   </button>
                 )}
 
@@ -1113,123 +1415,326 @@ export function AdminDashboard({
                     <button
                       type="button"
                       onClick={() => setSection('subscribers')}
-                      className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                      className="luxury-panel flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
                     >
-                      <div className="text-xs text-[var(--ink-muted)]">المشتركون بالتنبيهات</div>
-                      <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--ink)]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-[var(--ink-muted)]">المشتركون بالتنبيهات</span>
+                        <Bell className="h-3.5 w-3.5 text-[var(--accent)] opacity-80" />
+                      </div>
+                      <div className="mt-2 font-mono-num text-2xl font-bold text-[var(--ink)]">
                         {stats.uniqueSubscribers}
                       </div>
+                      {stats.activeAlertsCount > 0 && (
+                        <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                          تنبيهات نشطة: {stats.activeAlertsCount}
+                        </div>
+                      )}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setSection('analytics')}
-                      className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+                      className="luxury-panel col-span-2 flex flex-col justify-between rounded-2xl p-4 text-right transition hover:border-[var(--accent)] sm:col-span-1"
                     >
-                      <div className="text-xs text-[var(--ink-muted)]">
-                        إجمالي المشاهدات ({overviewDays}ي)
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-[var(--ink-muted)]">
+                          مشاهدات ({overviewDays}ي)
+                        </span>
+                        <Eye className="h-3.5 w-3.5 text-[var(--accent)]" />
                       </div>
-                      <div className="mt-1.5 font-mono-num text-2xl font-bold text-[var(--accent)]">
-                        {overviewAnalytics.totalBookViews}
+                      <div className="mt-2 font-mono-num text-2xl font-bold text-[var(--accent)]">
+                        {overviewAnalytics.totalBookViews.toLocaleString('en-US')}
                       </div>
-                      <div className="mt-0.5 text-[10px] text-[var(--ink-muted)]">
-                        زوار فريدون: {overviewAnalytics.uniqueVisitors}
+                      <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                        زوار: {overviewAnalytics.uniqueVisitors} • قراءة: {overviewAnalytics.totalReadStarts}
                       </div>
                     </button>
                   </>
                 )}
               </div>
 
-              {canManageAdminActions(role) && (
-                <div className="luxury-panel rounded-2xl p-5">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              {/* Analytics & Catalog Distribution row */}
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                {canManageAdminActions(role) && (
+                  <div className="luxury-panel flex flex-col justify-between rounded-2xl p-5 lg:col-span-8">
                     <div>
-                      <h3 className="text-sm font-bold text-[var(--ink)]">
-                        نشاط القراءة والمشاهدات اليومية
-                      </h3>
-                      <p className="text-[11px] text-[var(--ink-muted)]">
-                        قائمة حسابات القراء الشخصية محمية بسياسة الخصوصية ولا تُعرض جماعيًا؛ تظهر هنا إحصاءات مجهولة الهوية فقط.
-                      </p>
+                      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-bold text-[var(--ink)]">
+                            نشاط القراءة والمشاهدات اليومية
+                          </h3>
+                          <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                            إحصاءات مجهولة الهوية تحافظ على خصوصية القراء.
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {([7, 30, 90] as const).map((days) => (
+                            <button
+                              key={days}
+                              type="button"
+                              onClick={() => setOverviewDays(days)}
+                              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                overviewDays === days
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  : 'border-[var(--border-hairline)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              {days}ي
+                            </button>
+                          ))}
+
+                          <button
+                            type="button"
+                            onClick={() => setSection('analytics')}
+                            className="mr-1 rounded-lg px-2 py-1 text-xs font-semibold text-[var(--accent)] transition hover:bg-[var(--accent-soft)]"
+                          >
+                            التفاصيل
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5">
+                          <div className="text-[11px] text-[var(--ink-muted)]">مشاهدات اليوم</div>
+                          <div className="mt-0.5 font-mono-num text-lg font-bold text-[var(--ink)]">
+                            {overviewAnalytics.todayViews.toLocaleString('en-US')}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5">
+                          <div className="text-[11px] text-[var(--ink-muted)]">بدء القراءة</div>
+                          <div className="mt-0.5 font-mono-num text-lg font-bold text-emerald-700 dark:text-emerald-400">
+                            {overviewAnalytics.totalReadStarts.toLocaleString('en-US')}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5">
+                          <div className="text-[11px] text-[var(--ink-muted)]">تقليب الصفحات</div>
+                          <div className="mt-0.5 font-mono-num text-lg font-bold text-[var(--ink)]">
+                            {overviewAnalytics.totalPageViews.toLocaleString('en-US')}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5">
+                          <div className="text-[11px] text-[var(--ink-muted)]">زوار فريدون</div>
+                          <div className="mt-0.5 font-mono-num text-lg font-bold text-[var(--accent)]">
+                            {overviewAnalytics.uniqueVisitors.toLocaleString('en-US')}
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      {([7, 30, 90] as const).map((days) => (
-                        <button
-                          key={days}
-                          type="button"
-                          onClick={() => setOverviewDays(days)}
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
-                            overviewDays === days
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                              : 'border-[var(--border-hairline)] text-[var(--ink-muted)]'
-                          }`}
-                        >
-                          {days}ي
-                        </button>
-                      ))}
+                    {analyticsEvents.length === 0 ? (
+                      <div className="flex min-h-[152px] items-center justify-center rounded-xl border border-dashed border-[var(--border-hairline)] px-4 py-8 text-center text-xs text-[var(--ink-muted)]">
+                        لا توجد مشاهدات مسجلة في الفترة المختارة بعد. ستظهر الرسوم البيانية تلقائياً مع أول قراءة.
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="mb-2 flex flex-wrap items-center gap-4 text-[11px] text-[var(--ink-muted)]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]" />
+                            مشاهدات الكتب
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500/85" />
+                            بدء القراءة
+                          </span>
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setSection('analytics')}
-                        className="mr-2 text-xs font-medium text-[var(--accent)]"
-                      >
-                        التفاصيل
-                      </button>
+                        <div className="w-full overflow-x-auto pb-1">
+                          <svg
+                            viewBox="0 0 720 164"
+                            className="h-40 w-full min-w-[460px]"
+                            role="img"
+                            aria-label="رسم بياني لنشاط القراءة والمشاهدات اليومية"
+                          >
+                            {[0, 0.5, 1].map((ratio) => {
+                              const y = 132 - ratio * 116;
+                              return (
+                                <line
+                                  key={ratio}
+                                  x1="12"
+                                  x2="708"
+                                  y1={y}
+                                  y2={y}
+                                  stroke="var(--border-hairline)"
+                                  strokeWidth="1"
+                                  strokeDasharray={ratio === 0 ? undefined : '4 4'}
+                                />
+                              );
+                            })}
+
+                            {overviewAnalytics.dailySeries.map((point, idx) => {
+                              const count = overviewAnalytics.dailySeries.length;
+                              const step = 696 / Math.max(1, count);
+                              const barW = Math.max(4, Math.min(28, step * 0.66));
+                              const x = 12 + idx * step + (step - barW) / 2;
+                              const viewsH = (point.bookViews / overviewMaxBar) * 116;
+                              const readsH = (point.readStarts / overviewMaxBar) * 116;
+                              const stride = overviewDays === 7 ? 1 : overviewDays === 30 ? 5 : 15;
+                              const showLabel = idx % stride === 0 || idx === count - 1;
+
+                              return (
+                                <g key={point.dateKey}>
+                                  <title>
+                                    {`${point.dateKey}: ${point.bookViews} مشاهدة، ${point.readStarts} بدء قراءة`}
+                                  </title>
+
+                                  {viewsH > 0 && (
+                                    <rect
+                                      x={x}
+                                      y={132 - viewsH}
+                                      width={barW}
+                                      height={Math.max(2, viewsH)}
+                                      rx="2.5"
+                                      fill="var(--accent)"
+                                    />
+                                  )}
+
+                                  {readsH > 0 && (
+                                    <rect
+                                      x={x}
+                                      y={Math.max(10, 132 - viewsH - readsH)}
+                                      width={barW}
+                                      height={Math.max(2, readsH)}
+                                      rx="2.5"
+                                      fill="#10b981"
+                                      fillOpacity="0.88"
+                                    />
+                                  )}
+
+                                  {showLabel && (
+                                    <text
+                                      x={x + barW / 2}
+                                      y="152"
+                                      textAnchor="middle"
+                                      className="fill-[var(--ink-muted)] text-[10px]"
+                                    >
+                                      {point.label}
+                                    </text>
+                                  )}
+                                </g>
+                              );
+                            })}
+                          </svg>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div
+                  className={`luxury-panel flex flex-col gap-5 rounded-2xl p-5 ${
+                    canManageAdminActions(role) ? 'lg:col-span-4' : 'lg:col-span-12'
+                  }`}
+                >
+                  <div>
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-[var(--ink)]">توزيع حالات المكتبة</h3>
+                      <span className="font-mono-num text-xs font-semibold text-[var(--ink-muted)]">
+                        {stats.liveTotal} كتاب
+                      </span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {[
+                        {
+                          key: 'published' as const,
+                          label: 'متاح / منشورة',
+                          count: stats.livePublished,
+                          barClass: 'bg-emerald-500',
+                        },
+                        {
+                          key: 'coming-soon' as const,
+                          label: 'قريباً',
+                          count: stats.liveComingSoon,
+                          barClass: 'bg-amber-500',
+                        },
+                        {
+                          key: 'draft' as const,
+                          label: 'مسودات',
+                          count: stats.drafts,
+                          barClass: 'bg-[var(--accent)]',
+                        },
+                        {
+                          key: 'archived' as const,
+                          label: 'مؤرشفة',
+                          count: stats.archived,
+                          barClass: 'bg-zinc-400 dark:bg-zinc-500',
+                        },
+                      ].map((row) => {
+                        const pct =
+                          stats.liveTotal > 0
+                            ? Math.round((row.count / stats.liveTotal) * 100)
+                            : 0;
+                        return (
+                          <button
+                            key={row.key}
+                            type="button"
+                            onClick={() => jumpToBooksWithStatus(row.key)}
+                            className="block w-full text-right transition hover:opacity-90"
+                          >
+                            <div className="mb-1 flex items-center justify-between text-xs">
+                              <span className="font-medium text-[var(--ink)]">{row.label}</span>
+                              <span className="font-mono-num text-[var(--ink-muted)]">
+                                {row.count} ({pct}%)
+                              </span>
+                            </div>
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
+                              <div
+                                className={`h-full rounded-full transition-all duration-300 ${row.barClass}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  {analyticsEvents.length === 0 ? (
-                    <div className="py-8 text-center text-xs text-[var(--ink-muted)]">
-                      لا توجد مشاهدات مسجلة في الفترة المختارة بعد.
-                    </div>
-                  ) : (
-                    <div className="w-full overflow-x-auto">
-                      <svg viewBox="0 0 720 150" className="h-36 w-full min-w-[440px]">
-                        {overviewAnalytics.dailySeries.map((point, idx) => {
-                          const count = overviewAnalytics.dailySeries.length;
-                          const step = 696 / Math.max(1, count);
-                          const barW = Math.max(3, Math.min(26, step * 0.68));
-                          const x = 12 + idx * step + (step - barW) / 2;
-                          const total = point.bookViews + point.readStarts;
-                          const h = (total / overviewMaxBar) * 112;
-                          const stride = overviewDays === 7 ? 1 : overviewDays === 30 ? 5 : 15;
-                          const showLabel = idx % stride === 0 || idx === count - 1;
+                  {canManageAdminActions(role) && (
+                    <div className="border-t border-[var(--border-hairline)] pt-4">
+                      <div className="mb-2.5 flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-[var(--ink)]">
+                          الأكثر مشاهدة ({overviewDays}ي)
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => setSection('analytics')}
+                          className="text-[11px] font-medium text-[var(--accent)]"
+                        >
+                          الكل
+                        </button>
+                      </div>
 
-                          return (
-                            <g key={point.dateKey}>
-                              <title>
-                                {`${point.dateKey}: ${point.bookViews} مشاهدة، ${point.readStarts} بدء قراءة`}
-                              </title>
-
-                              {h > 0 && (
-                                <rect
-                                  x={x}
-                                  y={124 - h}
-                                  width={barW}
-                                  height={Math.max(2, h)}
-                                  rx="3"
-                                  fill="var(--accent)"
-                                />
-                              )}
-
-                              {showLabel && (
-                                <text
-                                  x={x + barW / 2}
-                                  y="142"
-                                  textAnchor="middle"
-                                  className="fill-[var(--ink-muted)] text-[10px]"
-                                >
-                                  {point.label}
-                                </text>
-                              )}
-                            </g>
-                          );
-                        })}
-                      </svg>
+                      {overviewAnalytics.topBooks.length === 0 ? (
+                        <p className="text-xs text-[var(--ink-muted)]">
+                          لا توجد بيانات تفاعل كافية بعد.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {overviewAnalytics.topBooks.slice(0, 4).map((row, idx) => (
+                            <div
+                              key={row.bookId}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="font-mono-num text-[11px] font-bold text-[var(--accent)]">
+                                  {idx + 1}
+                                </span>
+                                <span className="truncate font-medium text-[var(--ink)]">
+                                  {bookTitleById.get(row.bookId) || row.bookId}
+                                </span>
+                              </div>
+                              <span className="shrink-0 font-mono-num text-[11px] text-[var(--ink-muted)]">
+                                {row.bookViews} مشاهدة
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              )}
+              </div>
 
               {books.length === 0 && !loading && (
                 <div className="luxury-panel brass-hairline-top flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
@@ -1429,7 +1934,145 @@ export function AdminDashboard({
                     <Grid className="h-3.5 w-3.5" />
                   </button>
                 </div>
+
+                {canEditContent(role) && (
+                  <button
+                    type="button"
+                    onClick={handleCreateUpcomingDraft}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent)] transition hover:border-[var(--accent)]"
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    إضافة إصدار قريباً
+                  </button>
+                )}
               </div>
+
+              {canManageAdminActions(role) && (
+                <div className="luxury-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <Sparkles className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-[var(--ink)]">
+                        واجهة الكتب المميزة أعلى المكتبة
+                      </div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        المنشورة المميزة حالياً: <span className="font-mono-num font-semibold text-[var(--ink)]">{featuredPublishedCount}</span> — اضغط على النجمة لتمييز كتاب.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-[var(--ink-muted)]">الحد الأقصى للعرض:</span>
+                    <div className="flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] p-0.5">
+                      {[1, 2, 3, 4, 5].map((num) => (
+                        <button
+                          key={num}
+                          type="button"
+                          disabled={savingDisplayCfg}
+                          onClick={() => void handleSaveFeaturedLimit(num)}
+                          className={`h-7 w-7 rounded-lg font-mono-num text-xs font-semibold transition disabled:opacity-50 ${
+                            featuredLimit === num
+                              ? 'bg-[var(--accent)] text-white shadow-sm'
+                              : 'text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]'
+                          }`}
+                          aria-label={`عرض ${num} كتب مميزة`}
+                        >
+                          {num}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {unseededBuiltinBooks.length > 0 && canEditContent(role) && (
+                <div className="luxury-panel brass-hairline-top space-y-3 rounded-2xl p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-bold text-[var(--ink)]">
+                        إصدارات أساسية غير مستوردة إلى قاعدة البيانات ({unseededBuiltinBooks.length})
+                      </h3>
+                      <p className="text-[11px] text-[var(--ink-muted)]">
+                        تظهر هذه الكتب وإصدارات «قريباً» حالياً من النسخة الأساسية؛ استوردها لتعديل بياناتها أو إصدارها مباشرة.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {unseededBuiltinBooks.map((builtin) => {
+                      const isUpcoming = builtin.status === 'coming-soon';
+                      const busy = importingBookId === builtin.id;
+                      return (
+                        <div
+                          key={builtin.id}
+                          className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">
+                                  {builtin.orderNumber}
+                                </span>
+                                <span
+                                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    isUpcoming
+                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  {isUpcoming ? 'قريباً' : 'متاح'}
+                                </span>
+                              </div>
+                              <div className="mt-1 truncate text-xs font-bold text-[var(--ink)]">
+                                {builtin.title}
+                              </div>
+                              <div className="truncate text-[11px] text-[var(--ink-muted)]">
+                                {builtin.author} • {builtin.year}
+                              </div>
+                            </div>
+
+                            <span
+                              className="h-7 w-5 shrink-0 rounded border border-black/15 shadow-sm"
+                              style={{
+                                background:
+                                  theme === 'dark'
+                                    ? builtin.coverVisual?.bgDark || '#1b1d21'
+                                    : builtin.coverVisual?.bgLight || '#f8f5ee',
+                              }}
+                              aria-hidden="true"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-[11px]">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleEditBuiltinBook(builtin)}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1.5 font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] disabled:opacity-50"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                              استيراد وتحرير
+                            </button>
+
+                            {isUpcoming && canPublishContent(actor.role, actor.canPublish) && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handlePublishBuiltinNow(builtin)}
+                                className="btn-brass inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50"
+                              >
+                                {busy ? 'جارٍ الإصدار...' : 'إصدار الآن'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {filteredBooks.length === 0 ? (
                 <div className="luxury-panel rounded-2xl py-12 text-center text-sm text-[var(--ink-muted)]">
@@ -1487,6 +2130,25 @@ export function AdminDashboard({
                         </button>
 
                         <div className="flex items-center gap-2">
+                          {canEditContent(role) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleFeatured(book)}
+                              className={`transition ${
+                                book.featuredOnHome
+                                  ? 'text-amber-500 hover:text-amber-600'
+                                  : 'text-[var(--ink-muted)] hover:text-amber-500'
+                              }`}
+                              title={book.featuredOnHome ? 'إزالة من التميّز' : 'تمييز أعلى المكتبة'}
+                              aria-label={book.featuredOnHome ? 'إزالة من التميّز' : 'تمييز أعلى المكتبة'}
+                            >
+                              <Star
+                                className="h-3.5 w-3.5"
+                                fill={book.featuredOnHome ? 'currentColor' : 'none'}
+                              />
+                            </button>
+                          )}
+
                           {canEditContent(role) && (
                             <button
                               type="button"
@@ -1580,6 +2242,25 @@ export function AdminDashboard({
                               >
                                 <Eye className="h-4 w-4" />
                               </button>
+
+                              {canEditContent(role) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleFeatured(book)}
+                                  className={`transition ${
+                                    book.featuredOnHome
+                                      ? 'text-amber-500 hover:text-amber-600'
+                                      : 'text-[var(--ink-muted)] hover:text-amber-500'
+                                  }`}
+                                  title={book.featuredOnHome ? 'إزالة من التميّز' : 'تمييز أعلى المكتبة'}
+                                  aria-label={book.featuredOnHome ? 'إزالة من التميّز' : 'تمييز أعلى المكتبة'}
+                                >
+                                  <Star
+                                    className="h-4 w-4"
+                                    fill={book.featuredOnHome ? 'currentColor' : 'none'}
+                                  />
+                                </button>
+                              )}
 
                               {canEditContent(role) && (
                                 <button
@@ -1680,10 +2361,12 @@ export function AdminDashboard({
             />
           ) : (
             <AdminAuditLogsPanel
+              actor={actor}
               logs={logs}
               loading={loading}
               errorMessage={sectionErrors.logs}
               onRefresh={loadDashboardData}
+              onToast={showToast}
             />
           )}
         </main>
@@ -1701,10 +2384,25 @@ export function AdminDashboard({
         />
       )}
 
+      {canEditContent(role) && !isEditing && (
+        <button
+          type="button"
+          onClick={() => setEditingBook('new')}
+          aria-label="إضافة كتاب جديد"
+          title="إضافة كتاب جديد"
+          className="btn-brass fixed bottom-5 left-5 z-40 flex h-14 w-14 items-center justify-center rounded-2xl shadow-2xl transition-transform hover:scale-105 active:scale-95"
+        >
+          <BookOpen className="h-6 w-6" />
+          <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--canvas)] bg-white text-[var(--accent)] shadow-sm">
+            <Plus className="h-3 w-3 stroke-[3]" />
+          </span>
+        </button>
+      )}
+
       {toast && (
         <div
           dir="rtl"
-          className={`fixed bottom-5 left-5 z-[100] rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xl ${
+          className={`fixed bottom-24 left-5 z-[100] rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xl ${
             toast.kind === 'success'
               ? 'bg-emerald-700'
               : toast.kind === 'error'

@@ -7,8 +7,10 @@ import {
   Copy,
   Edit3,
   KeyRound,
+  Link2,
   Lock,
   Mail,
+  MessageCircle,
   PauseCircle,
   PlayCircle,
   RefreshCw,
@@ -44,6 +46,7 @@ import {
   type AdminActor,
 } from '../../lib/cmsService';
 import { reauthenticateWithGoogle } from '../../lib/firebase';
+import { sendAdminInviteEmail } from '../../lib/inviteEmailService';
 
 type UsersSubTab = 'all' | 'admin' | 'editor' | 'viewer' | 'invites' | 'transfer';
 
@@ -86,6 +89,29 @@ export function AdminUsersPanel({
   );
   const [formCanPublish, setFormCanPublish] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [sendingInviteId, setSendingInviteId] = useState<string | null>(null);
+  const [lastCreatedInvite, setLastCreatedInvite] = useState<AdminInviteRecord | null>(null);
+
+  const buildInviteShareUrl = (invite: AdminInviteRecord): string => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return `${origin}/admin?invite=${encodeURIComponent(invite.id)}`;
+  };
+
+  const buildInviteMessage = (invite: AdminInviteRecord): string => {
+    const url = buildInviteShareUrl(invite);
+    const roleAr = ROLE_LABELS_AR[invite.role];
+    return `تمت دعوتك للانضمام إلى فريق إدارة «مكتبة الأثر» بصلاحية: ${roleAr}.\n\nافتح الرابط التالي وسجّل الدخول بحساب Google (${invite.email}) لقبول الدعوة:\n${url}`;
+  };
+
+  const buildMailtoHref = (invite: AdminInviteRecord): string => {
+    const subject = encodeURIComponent('دعوة لإدارة منصة مكتبة الأثر');
+    const body = encodeURIComponent(buildInviteMessage(invite));
+    return `mailto:${encodeURIComponent(invite.email)}?subject=${subject}&body=${body}`;
+  };
+
+  const buildWhatsAppHref = (invite: AdminInviteRecord): string => {
+    return `https://wa.me/?text=${encodeURIComponent(buildInviteMessage(invite))}`;
+  };
 
   // Edit member modal
   const [editingMember, setEditingMember] = useState<AdminRoleRecord | null>(null);
@@ -163,18 +189,26 @@ export function AdminUsersPanel({
     setSubmitting(true);
     try {
       if (addMode === 'invite') {
-        await createAdminInvite(actor, {
+        const created = await createAdminInvite(actor, {
           email: formEmail,
           displayName: formDisplayName,
           role: formRole,
           canPublish: formRole === 'admin' ? true : formCanPublish,
           expiresInDays: 7,
         });
+        setLastCreatedInvite(created);
+        setSubTab('invites');
         setFormEmail('');
         setFormDisplayName('');
         setFormCanPublish(false);
         await onRefresh();
-        onToast('تم إنشاء الدعوة بنجاح. لن تُمنح الصلاحية إلا بعد تسجيل دخول المستخدم بحساب Google الموثّق وقبول الدعوة.', 'success');
+        const emailRes = await sendAdminInviteEmail(created.id);
+        onToast(
+          emailRes.ok
+            ? 'تم إنشاء الدعوة وإرسالها عبر البريد الإلكتروني تلقائياً.'
+            : `تم إنشاء الدعوة. ${emailRes.message}`,
+          emailRes.ok ? 'success' : 'info'
+        );
       } else {
         const exists = roles.some((r) => r.uid === formUid.trim());
         await saveAdminRole(
@@ -433,10 +467,10 @@ export function AdminUsersPanel({
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs leading-relaxed text-[var(--ink)]">
             <div className="flex items-center gap-2 font-bold text-amber-700 dark:text-amber-300">
               <AlertTriangle className="h-4 w-4" />
-              تنبيه مهم بشأن ملفات Firebase Storage
+              ملاحظة بشأن تخزين الملفات (Supabase Storage)
             </div>
             <p className="mt-1.5 text-[var(--ink-muted)]">
-              بما أن قاعدة البيانات مسماة (Named Firestore Database)، فإن قواعد Storage تتحقق من Custom Claims أو UID المالك داخل <code dir="ltr">storage.rules</code>. بعد إتمام نقل ملكية Firestore هنا، يجب تحديث Custom Claim أو UID المالك في Storage Rules من بيئة موثوقة إذا كان مشروعك يعتمد عليها.
+              يعتمد رفع الملفات وحذفها وتوقيع روابطها على Supabase Storage عبر دالة <code dir="ltr">library-storage</code> التي تتحقق مباشرة في كل طلب من مستند الملكية <code dir="ltr">/systemConfig/ownership</code> داخل Firestore؛ لذلك تنتقل صلاحية المالك تلقائياً بعد إتمام النقل هنا دون الحاجة لتعديل أسرار التخزين أو Custom Claims.
             </p>
           </div>
 
@@ -606,9 +640,14 @@ export function AdminUsersPanel({
 
             <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
               {addMode === 'invite'
-                ? 'لا تُمنح أي صلاحية بمجرد إدخال البريد؛ يجب على المستخدم تسجيل الدخول بحساب Google الموثّق وقبول الدعوة ليُربط دوره بـ UID الحقيقي.'
+                ? 'لا تُمنح أي صلاحية بمجرد إدخال البريد؛ يجب على المستخدم فتح رابط الدعوة وتسجيل الدخول بحساب Google الموثّق ثم قبولها ليُربط دوره بـ UID الحقيقي.'
                 : 'استخدم هذا الخيار فقط إذا كنت قد نسخت UID الموثّق للمستخدم من Firebase Authentication.'}
             </p>
+            {addMode === 'invite' && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
+                <strong>ملاحظة مهمة:</strong> لا يوجد مزوّد بريد إلكتروني تلقائي (SMTP / Resend) مربوط حالياً، لذا لا تصل الدعوة تلقائياً إلى صندوق بريد المدعو. بعد الإنشاء يمكنك نسخ الرابط وإرساله فوراً عبر البريد أو واتساب.
+              </div>
+            )}
 
             {addMode === 'uid' && (
               <input
@@ -679,6 +718,39 @@ export function AdminUsersPanel({
                 <h3 className="text-sm font-bold text-[var(--ink)]">
                   الدعوات المرسلة ({invites.length})
                 </h3>
+                {lastCreatedInvite && (
+                  <div className="space-y-2 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/35 p-3.5 text-xs">
+                    <div className="font-bold text-[var(--ink)]">
+                      تم تجهيز دعوة <span dir="ltr">{lastCreatedInvite.email}</span> — أرسل الرابط الآن:
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void copyText(`invite-banner-${lastCreatedInvite.id}`, buildInviteShareUrl(lastCreatedInvite))}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[11px] font-semibold text-white"
+                      >
+                        {copiedId === `invite-banner-${lastCreatedInvite.id}` ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
+                        {copiedId === `invite-banner-${lastCreatedInvite.id}` ? 'تم نسخ الرابط' : 'نسخ رابط الدعوة'}
+                      </button>
+                      <a
+                        href={buildMailtoHref(lastCreatedInvite)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                        فتح البريد وإرسال
+                      </a>
+                      <a
+                        href={buildWhatsAppHref(lastCreatedInvite)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/35 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        واتساب
+                      </a>
+                    </div>
+                  </div>
+                )}
                 {invites.length === 0 ? (
                   <div className="py-10 text-center text-xs text-[var(--ink-muted)]">
                     لا توجد دعوات حالياً.
@@ -726,21 +798,70 @@ export function AdminUsersPanel({
                               {inv.acceptedByUid ? ` • UID: ${inv.acceptedByUid}` : ''}
                             </div>
                           </div>
-                          {canAct && (
-                            <div className="flex items-center gap-1.5">
-                              {inv.status === 'pending' && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {inv.status === 'pending' && !expired && (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    await revokeAdminInvite(actor, inv);
-                                    await onRefresh();
-                                    onToast('تم إلغاء الدعوة.', 'success');
-                                  }}
-                                  className="rounded-lg border border-amber-500/30 px-2.5 py-1 text-[11px] text-amber-700 dark:text-amber-300"
+                                  onClick={() => void copyText(`inv-${inv.id}`, buildInviteShareUrl(inv))}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+                                  title="نسخ رابط الدعوة المباشر"
                                 >
-                                  إلغاء
+                                  {copiedId === `inv-${inv.id}` ? <Check className="h-3 w-3 text-emerald-600" /> : <Link2 className="h-3 w-3" />}
+                                  نسخ الرابط
                                 </button>
-                              )}
+                                {canAct && (
+                                  <button
+                                    type="button"
+                                    disabled={sendingInviteId === inv.id}
+                                    onClick={async () => {
+                                      setSendingInviteId(inv.id);
+                                      try {
+                                        const res = await sendAdminInviteEmail(inv.id);
+                                        onToast(res.message, res.ok ? 'success' : 'info');
+                                      } finally {
+                                        setSendingInviteId(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                                    title="إرسال الدعوة عبر خادم البريد (Resend)"
+                                  >
+                                    <Mail className="h-3 w-3" />
+                                    {sendingInviteId === inv.id ? 'جارٍ الإرسال...' : 'إرسال بالبريد'}
+                                  </button>
+                                )}
+                                <a
+                                  href={buildMailtoHref(inv)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2 py-1 text-[11px] text-[var(--ink)] hover:border-[var(--accent)]"
+                                  title="إرسال الدعوة عبر تطبيق البريد"
+                                >
+                                  <Mail className="h-3 w-3" />
+                                </a>
+                                <a
+                                  href={buildWhatsAppHref(inv)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-800 dark:text-emerald-300"
+                                  title="إرسال الدعوة عبر واتساب"
+                                >
+                                  <MessageCircle className="h-3 w-3" />
+                                </a>
+                              </>
+                            )}
+                            {canAct && inv.status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await revokeAdminInvite(actor, inv);
+                                  await onRefresh();
+                                  onToast('تم إلغاء الدعوة.', 'success');
+                                }}
+                                className="rounded-lg border border-amber-500/30 px-2.5 py-1 text-[11px] text-amber-700 dark:text-amber-300"
+                              >
+                                إلغاء
+                              </button>
+                            )}
+                            {canAct && (
                               <button
                                 type="button"
                                 onClick={async () => {
@@ -753,8 +874,8 @@ export function AdminUsersPanel({
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </div>
                       );
                     })}

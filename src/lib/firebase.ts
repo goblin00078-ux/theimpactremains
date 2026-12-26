@@ -25,7 +25,6 @@ import {
   type Firestore,
   type Timestamp,
 } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { BookmarkItem, ReaderPreferences, ThemeMode, ViewMode } from '../types';
@@ -72,7 +71,6 @@ function initDb(): Firestore {
 
 export const db = initDb();
 export const auth = getAuth(app);
-export const storage = getStorage(app);
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -131,8 +129,8 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('[Firestore diagnostic]', errInfo);
+  throw new Error('تعذر إتمام العملية. يرجى المحاولة مرة أخرى.');
 }
 
 let connectionTested = false;
@@ -164,6 +162,140 @@ export async function reauthenticateWithGoogle(user: User): Promise<User> {
 export async function signOutReader(): Promise<void> {
   existingBookProgressDocs.clear();
   await firebaseSignOut(auth);
+}
+
+export type FirebaseTokenErrorCode =
+  | 'auth/not-signed-in'
+  | 'auth/email-not-verified'
+  | 'auth/token-refresh-failed';
+
+export class FirebaseAuthTokenError extends Error {
+  code: FirebaseTokenErrorCode;
+
+  constructor(code: FirebaseTokenErrorCode, message: string) {
+    super(message);
+    this.name = 'FirebaseAuthTokenError';
+    this.code = code;
+  }
+}
+
+let authReadyPromise: Promise<User | null> | null = null;
+
+/**
+ * Waits once for Firebase Auth to finish restoring persisted browser session
+ * before checking `auth.currentUser`. Never clears or mutates the session.
+ */
+export function waitForAuthReady(timeoutMs: number = 8000): Promise<User | null> {
+  if (auth.currentUser) {
+    return Promise.resolve(auth.currentUser);
+  }
+  if (!authReadyPromise) {
+    authReadyPromise = new Promise<User | null>((resolve) => {
+      let settled = false;
+      const done = (u: User | null) => {
+        if (settled) return;
+        settled = true;
+        resolve(u);
+      };
+
+      const timer =
+        typeof window !== 'undefined'
+          ? window.setTimeout(() => done(auth.currentUser), timeoutMs)
+          : null;
+
+      if (typeof auth.authStateReady === 'function') {
+        auth
+          .authStateReady()
+          .then(() => {
+            if (timer !== null && typeof window !== 'undefined') {
+              window.clearTimeout(timer);
+            }
+            done(auth.currentUser);
+          })
+          .catch(() => {
+            if (timer !== null && typeof window !== 'undefined') {
+              window.clearTimeout(timer);
+            }
+            done(auth.currentUser);
+          });
+      } else {
+        const unsub = auth.onAuthStateChanged(
+          (u) => {
+            if (timer !== null && typeof window !== 'undefined') {
+              window.clearTimeout(timer);
+            }
+            unsub();
+            done(u);
+          },
+          () => {
+            if (timer !== null && typeof window !== 'undefined') {
+              window.clearTimeout(timer);
+            }
+            unsub();
+            done(auth.currentUser);
+          }
+        );
+      }
+    }).finally(() => {
+      // Allow re-awaiting if currentUser becomes null later before signing in again
+      if (!auth.currentUser) {
+        authReadyPromise = null;
+      }
+    });
+  }
+  return authReadyPromise;
+}
+
+/**
+ * Unified Firebase ID Token getter for all privileged Storage and Worker API calls.
+ * - Waits for Auth initialization (`authStateReady` / `onAuthStateChanged`).
+ * - Always asks Firebase SDK directly (no manual token variable cache).
+ * - Never signs out the user automatically on failure.
+ */
+export async function getFreshFirebaseIdToken(options?: {
+  forceRefresh?: boolean;
+  required?: boolean;
+}): Promise<{ token: string | null; user: User | null }> {
+  const required = options?.required ?? true;
+  const forceRefresh = options?.forceRefresh ?? false;
+
+  const user = (await waitForAuthReady()) || auth.currentUser;
+  if (!user) {
+    if (required) {
+      throw new FirebaseAuthTokenError(
+        'auth/not-signed-in',
+        'لا يوجد حساب Google مسجل الدخول حالياً. يرجى تسجيل الدخول أولاً.'
+      );
+    }
+    return { token: null, user: null };
+  }
+
+  if (required && !user.emailVerified) {
+    throw new FirebaseAuthTokenError(
+      'auth/email-not-verified',
+      'يجب أن يكون حساب Google موثّقاً بالبريد الإلكتروني قبل تنفيذ هذه العملية.'
+    );
+  }
+
+  try {
+    const token = await user.getIdToken(forceRefresh);
+    if (!token && required) {
+      throw new FirebaseAuthTokenError(
+        'auth/token-refresh-failed',
+        'تعذر الحصول على رمز التحقق من Firebase Auth.'
+      );
+    }
+    return { token: token || null, user };
+  } catch (err) {
+    if (err instanceof FirebaseAuthTokenError) throw err;
+    if (required) {
+      throw new FirebaseAuthTokenError(
+        'auth/token-refresh-failed',
+        'تعذر تجديد رمز التحقق من Firebase Auth. تحقق من الاتصال بالإنترنت ثم أعد المحاولة.'
+      );
+    }
+    return { token: null, user };
+  }
 }
 
 function clampPage(page: number, maxPage: number = FIELD_LIMITS.maxPage): number {
