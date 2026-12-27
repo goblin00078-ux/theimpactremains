@@ -303,7 +303,13 @@ function ReaderApp() {
       if (rawUrlBook) {
         const matched = getBookById(rawUrlBook, merged);
         if (matched && matched.status === 'available') {
-          setActiveBookId((prev) => prev ?? matched.id);
+          if (matched.isPaid) {
+            setPurchaseGateBook(matched);
+            setActiveBookId(null);
+            syncUrlToLibrary();
+          } else {
+            setActiveBookId((prev) => prev ?? matched.id);
+          }
         }
       }
     } catch (error) {
@@ -516,6 +522,15 @@ function ReaderApp() {
     },
     [catalogBooks, user, cloudReady, showToast]
   );
+
+  // Hard guard: never keep a paid book open outside admin preview mode
+  useEffect(() => {
+    if (!adminView && activeBook && activeBook.isPaid && !previewBook) {
+      setPurchaseGateBook(activeBook);
+      setActiveBookId(null);
+      syncUrlToLibrary();
+    }
+  }, [adminView, activeBook, previewBook]);
 
   const handleBackToLibrary = useCallback(() => {
     if (document.fullscreenElement) {
@@ -1715,7 +1730,14 @@ setAuthLoading(false);
               zoom={zoom}
               bookmarkedPages={bookmarkedPages}
               hideSideArrows={useSideRails}
-              showWatermark={Boolean(prefs.watermarkEnabled)}
+              showWatermark={Boolean(prefs.watermarkEnabled || activeBook?.isPaid)}
+              watermarkText={
+                activeBook?.isPaid
+                  ? user?.email
+                    ? `مكتبة الأثر · ${user.email}`
+                    : 'مكتبة الأثر · إصدار مدفوع'
+                  : undefined
+              }
               onPageChange={setCurrentPage}
               onFlipSound={handleFlipSound}
               onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}

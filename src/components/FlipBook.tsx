@@ -108,6 +108,7 @@ interface FlipBookProps {
   onEnterFullscreenWithRails?: () => void;
   hideSideArrows?: boolean;
   showWatermark?: boolean;
+  watermarkText?: string;
 }
 
 const SWIPE_HINT_STORAGE_KEY = 'yabqa_athar_swipe_hint_seen_v1';
@@ -689,6 +690,7 @@ export function FlipBook({
   onEnterFullscreenWithRails,
   hideSideArrows = false,
   showWatermark = false,
+  watermarkText,
 }: FlipBookProps) {
   const activeBook = book ?? getBookById(DEFAULT_BOOK_ID);
   const activeBookId = activeBook?.id ?? DEFAULT_BOOK_ID;
@@ -1964,16 +1966,34 @@ export function FlipBook({
           </motion.button>
         )}
       </AnimatePresence>
-      {/* Optional ultra-light copyright preservation watermark */}
+      {/* Optional ultra-light copyright preservation / traceable anti-leak watermark */}
       {showWatermark && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex select-none justify-center"
-        >
-          <span className="rounded px-2 py-0.5 text-[10px] font-medium tracking-wide text-[var(--ink)] opacity-25">
-            مكتبة الأثر · نسخة رقمية محفوظة الحقوق
-          </span>
-        </div>
+        <>
+          {watermarkText && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-20 flex select-none flex-wrap items-center justify-center gap-x-16 gap-y-12 overflow-hidden opacity-[0.07]"
+            >
+              {Array.from({ length: 6 }).map((_, i) => (
+                <span
+                  key={i}
+                  dir="ltr"
+                  className="-rotate-24 whitespace-nowrap font-mono text-xs font-semibold tracking-wider text-[var(--ink)] sm:text-sm"
+                >
+                  {watermarkText}
+                </span>
+              ))}
+            </div>
+          )}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex select-none justify-center"
+          >
+            <span className="rounded px-2 py-0.5 text-[10px] font-medium tracking-wide text-[var(--ink)] opacity-25">
+              مكتبة الأثر · نسخة رقمية محفوظة الحقوق
+            </span>
+          </div>
+        </>
       )}
     </div>
   );
