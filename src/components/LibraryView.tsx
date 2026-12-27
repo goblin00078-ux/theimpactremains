@@ -73,12 +73,14 @@ interface LibraryViewProps {
   onOpenAdmin?: () => void;
 }
 
-function UpcomingBookCover({
+export function UpcomingBookCover({
   book,
   theme,
+  className = "relative flex aspect-[1043/1451] w-full flex-col justify-between overflow-hidden rounded-r-[4px] rounded-l-[2px] p-2 text-white sm:p-3",
 }: {
   book: LibraryBookEntry;
   theme: ThemeMode;
+  className?: string;
 }) {
   const bg = theme === 'dark' ? book.coverVisual.bgDark : book.coverVisual.bgLight;
   const foilTop = book.coverVisual.foilTop;
@@ -86,7 +88,7 @@ function UpcomingBookCover({
 
   return (
     <div
-      className="relative flex aspect-[1043/1451] w-full flex-col justify-between overflow-hidden rounded-r-[4px] rounded-l-[2px] p-2 text-white sm:p-3"
+      className={className}
       style={{
         background: `radial-gradient(ellipse 90% 60% at 50% 0%, rgba(255,255,255,0.12) 0%, transparent 62%), ${bg}`,
       }}

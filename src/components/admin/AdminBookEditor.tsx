@@ -124,6 +124,7 @@ export function createEmptyBook(nextOrder: number): CmsBookRecord {
     isPaid: false,
     price: 0,
     currency: DEFAULT_CURRENCY,
+    whatsappNumber: '',
     title: '',
     subtitle: '',
     author: 'خالد بن محمد البلاهدي',
@@ -1486,6 +1487,16 @@ export function AdminBookEditor({
                   }
                   return null;
                 })()}
+                {(() => {
+                  const author = authors.find(
+                    (a) => a.name.trim() === form.author.trim()
+                  );
+                  return author?.whatsappNumber ? (
+                    <p dir="ltr" className="mt-2 text-[11px] text-[var(--ink-muted)] text-right">
+                      رقم واتساب المؤلف الافتراضي: {author.whatsappNumber}
+                    </p>
+                  ) : null;
+                })()}
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
@@ -1822,7 +1833,8 @@ export function AdminBookEditor({
                 </div>
 
                 {form.isPaid && (
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <>
+                    <div className="grid grid-cols-2 gap-2.5 pt-1">
                     <div>
                       <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
                         السعر
@@ -1862,7 +1874,29 @@ export function AdminBookEditor({
                       </select>
                     </div>
                   </div>
-                )}
+                  <div className="pt-2">
+                    <label className="mb-1.5 block text-[11px] font-semibold text-[var(--ink-muted)]">
+                      رقم واتساب مخصص لهذا الكتاب (اختياري)
+                    </label>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      dir="ltr"
+                      disabled={!canEdit}
+                      value={form.whatsappNumber || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, whatsappNumber: e.target.value })
+                      }
+                      placeholder="اتركه فارغًا لاستخدام رقم المؤلف"
+                      className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
+                    />
+                    <p className="mt-1 text-[10px] text-[var(--ink-muted)]">
+                      عند تركه فارغًا يُستخدم رقم المؤلف، ثم رقم المطور كاحتياطي.
+                      أدخل الرقم مع مفتاح الدولة.
+                    </p>
+                  </div>
+                </>
+                  )}
               </div>
 
               <label className="flex items-center gap-2.5 text-xs text-[var(--ink)]">

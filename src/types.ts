@@ -79,6 +79,7 @@ export interface LibraryBookEntry {
   isPaid?: boolean;
   price?: number;
   currency?: string;
+  whatsappNumber?: string;
   title: string;
   subtitle: string;
   author: string;
@@ -133,6 +134,7 @@ export interface CmsBookRecord {
   isPaid?: boolean;
   price?: number;
   currency?: string;
+  whatsappNumber?: string;
   title: string;
   subtitle: string;
   author: string;
@@ -214,6 +216,7 @@ export interface CmsAuthorRecord {
   name: string;
   bio: string;
   photoUrl: string;
+  whatsappNumber?: string;
   createdAtMs: number;
   updatedAtMs: number;
 }

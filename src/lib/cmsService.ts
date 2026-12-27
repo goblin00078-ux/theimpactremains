@@ -1466,6 +1466,10 @@ function mapDocToCmsBook(id: string, data: Record<string, unknown>): CmsBookReco
         ? Math.max(0, Math.min(100000, Math.round(data.price * 100) / 100))
         : 0,
     currency: String(data.currency || 'SAR').trim().toUpperCase().slice(0, 12) || 'SAR',
+    whatsappNumber: (() => {
+      const digits = String(data.whatsappNumber || '').replace(/\D/g, '');
+      return digits.length >= 8 && digits.length <= 15 ? digits : '';
+    })(),
     title: String(data.title || ''),
     subtitle: String(data.subtitle || ''),
     author: String(data.author || ''),
@@ -1587,6 +1591,7 @@ const CATALOG_BOOK_ALLOWED_KEYS = new Set<string>([
   'isPaid',
   'price',
   'currency',
+  'whatsappNumber',
   'isbnBarcodeUrl',
   'isbnBarcodeStoragePath',
   'customColor',
@@ -1678,6 +1683,14 @@ function logCatalogBookRuleDiagnostics(
     }
     if ('currency' in merged && (typeof merged.currency !== 'string' || merged.currency.length > 12)) {
       failedChecks.push(`currency:${typeof merged.currency}`);
+    }
+    if (
+      'whatsappNumber' in merged &&
+      (typeof merged.whatsappNumber !== 'string' ||
+        merged.whatsappNumber.length > 20 ||
+        (merged.whatsappNumber !== '' && !/^\d{8,15}$/.test(merged.whatsappNumber)))
+    ) {
+      failedChecks.push('whatsappNumber:invalid');
     }
     if (typeof merged.title !== 'string' || merged.title.length < 1 || merged.title.length > 180) {
       failedChecks.push(`title:len=${typeof merged.title === 'string' ? merged.title.length : typeof merged.title}`);
@@ -1842,6 +1855,10 @@ export async function saveCatalogBook(
       : 0,
     currency:
       sanitizePlainText(String(book.currency || 'SAR').trim().toUpperCase(), 12) || 'SAR',
+    whatsappNumber: (() => {
+      const digits = String(book.whatsappNumber || '').replace(/\D/g, '');
+      return digits.length >= 8 && digits.length <= 15 ? digits : '';
+    })(),
     title: cleanTitle,
     subtitle: sanitizePlainText(book.subtitle, 240),
     author: cleanAuthor,
@@ -2498,6 +2515,10 @@ export async function listAuthors(): Promise<CmsAuthorRecord[]> {
           name: String(data.name || ''),
           bio: String(data.bio || ''),
           photoUrl: String(data.photoUrl || ''),
+          whatsappNumber: (() => {
+            const digits = String(data.whatsappNumber || '').replace(/\D/g, '');
+            return digits.length >= 8 && digits.length <= 15 ? digits : '';
+          })(),
           createdAtMs: toMillis(data.createdAt),
           updatedAtMs: toMillis(data.updatedAt),
         };
@@ -2550,7 +2571,7 @@ export async function renameAuthorOnBooks(
 
 export async function saveAuthor(
   actor: AdminActor,
-  author: { id: string; name: string; bio: string; photoUrl: string },
+  author: { id: string; name: string; bio: string; photoUrl: string; whatsappNumber?: string },
   isNew: boolean,
   options?: { previousName?: string; syncBooks?: boolean; books?: CmsBookRecord[] }
 ): Promise<{ syncedBooks: number }> {
@@ -2564,6 +2585,10 @@ export async function saveAuthor(
       name: cleanName,
       bio: sanitizePlainText(author.bio, 1000),
       photoUrl: sanitizeUrl(author.photoUrl),
+      whatsappNumber: (() => {
+        const digits = String(author.whatsappNumber || '').replace(/\D/g, '');
+        return digits.length >= 8 && digits.length <= 15 ? digits : '';
+      })(),
       updatedAt: serverTimestamp(),
     };
     if (isNew) {

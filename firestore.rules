@@ -373,7 +373,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'slug', 'orderNumber', 'sortOrder', 'status', 'featuredOnHome',
           'offlineEnabled', 'showPdfDownload', 'showShareQr',
-          'isPaid', 'price', 'currency',
+          'isPaid', 'price', 'currency', 'whatsappNumber',
           'title', 'subtitle', 'author', 'publisher', 'category',
           'keywords', 'summary', 'year', 'edition', 'city', 'language', 'isbn',
           'isbnBarcodeUrl', 'isbnBarcodeStoragePath',
@@ -402,6 +402,14 @@ service cloud.firestore {
         && (!('isPaid' in data) || data.isPaid is bool)
         && (!('price' in data) || ((data.price is int || data.price is float) && data.price >= 0 && data.price <= 100000))
         && (!('currency' in data) || (data.currency is string && data.currency.size() <= 12))
+        && (!('whatsappNumber' in data) || (
+          data.whatsappNumber is string
+          && data.whatsappNumber.size() <= 20
+          && (
+            data.whatsappNumber == ''
+            || data.whatsappNumber.matches('^[0-9]{8,15}$')
+          )
+        ))
         && data.title is string
         && data.title.size() >= 1
         && data.title.size() <= 180
@@ -558,13 +566,23 @@ service cloud.firestore {
     // Validation Blueprint: Author
     function isValidAuthor(data) {
       return data.keys().hasAll(['name', 'bio', 'photoUrl', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'bio', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'name', 'bio', 'photoUrl', 'whatsappNumber', 'createdAt', 'updatedAt'
+        ])
         && data.name is string
         && data.name.size() >= 1
         && data.name.size() <= 140
         && data.bio is string
         && data.bio.size() <= 1000
         && isSafeUrl(data.photoUrl)
+        && (!('whatsappNumber' in data) || (
+          data.whatsappNumber is string
+          && data.whatsappNumber.size() <= 20
+          && (
+            data.whatsappNumber == ''
+            || data.whatsappNumber.matches('^[0-9]{8,15}$')
+          )
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

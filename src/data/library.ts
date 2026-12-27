@@ -420,6 +420,7 @@ export function convertCmsBookToLibraryEntry(
     isPaid: Boolean(record.isPaid),
     price: record.isPaid ? Math.max(0, Number(record.price) || 0) : 0,
     currency: String(record.currency || 'SAR').trim().toUpperCase().slice(0, 12) || 'SAR',
+    whatsappNumber: record.whatsappNumber || '',
     title: record.title,
     subtitle: record.subtitle,
     author: record.author,

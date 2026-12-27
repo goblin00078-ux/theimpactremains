@@ -56,6 +56,7 @@ export function AdminAuthorsPanel({
   const [name, setName] = useState('');
   const [bio, setBio] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('');
   const [syncBooks, setSyncBooks] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -99,6 +100,7 @@ export function AdminAuthorsPanel({
     setName('');
     setBio('');
     setPhotoUrl('');
+    setWhatsappNumber('');
     setSyncBooks(true);
     setFormError(null);
     setUploadPercent(0);
@@ -109,6 +111,7 @@ export function AdminAuthorsPanel({
     setName(author.name);
     setBio(author.bio);
     setPhotoUrl(author.photoUrl);
+    setWhatsappNumber(author.whatsappNumber || '');
     setSyncBooks(true);
     setFormError(null);
   };
@@ -164,6 +167,11 @@ export function AdminAuthorsPanel({
       setFormError('رابط الصورة يجب أن يبدأ بـ https:// أو يكون رابطًا محليًا آمنًا.');
       return;
     }
+    const cleanWhatsApp = whatsappNumber.replace(/\D/g, '');
+    if (cleanWhatsApp && (cleanWhatsApp.length < 8 || cleanWhatsApp.length > 15)) {
+      setFormError('رقم واتساب يجب أن يحتوي على 8 إلى 15 رقمًا مع مفتاح الدولة.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -176,6 +184,7 @@ export function AdminAuthorsPanel({
           name: cleanName,
           bio: bio.trim(),
           photoUrl: cleanUrl,
+          whatsappNumber: cleanWhatsApp,
         },
         !editing,
         editing
@@ -339,6 +348,25 @@ export function AdminAuthorsPanel({
               placeholder="الاسم الكامل للمؤلف"
               className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
             />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[11px] font-medium text-[var(--ink-muted)]">
+              رقم واتساب المؤلف (اختياري)
+            </label>
+            <input
+              type="tel"
+              inputMode="tel"
+              dir="ltr"
+              value={whatsappNumber}
+              onChange={(e) => setWhatsappNumber(e.target.value)}
+              disabled={!canEdit}
+              placeholder="مثال: 9665XXXXXXXX"
+              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
+            />
+            <p className="text-[10px] text-[var(--ink-muted)]">
+              أدخل الرقم مع مفتاح الدولة، دون الحاجة إلى كتابة علامة +.
+            </p>
           </div>
 
           <div className="space-y-1">

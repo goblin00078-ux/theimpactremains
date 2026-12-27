@@ -2,7 +2,7 @@ import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'rea
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Minimize2, ShieldCheck } from 'lucide-react';
+import { Minimize2, ShieldCheck, MessageCircle, Copy } from 'lucide-react';
 import {
   auth,
   signInWithGoogle,
@@ -38,6 +38,7 @@ import {
   clearAllLocalReaderData,
 } from './lib/localStore';
 import { triggerHaptic } from './lib/haptics';
+import { DEVELOPER_INFO } from './lib/developerInfo';
 import {
   DEFAULT_BOOK_ID,
   LIBRARY_BOOKS,
@@ -94,7 +95,7 @@ import { BookInfoModal } from './components/BookInfoModal';
 import { ShareQrModal } from './components/ShareQrModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ResumeReadingBanner } from './components/ResumeReadingBanner';
-import { LibraryView } from './components/LibraryView';
+import { LibraryView, UpcomingBookCover } from './components/LibraryView';
 import { PrivacyModal } from './components/PrivacyModal';
 import { ReleaseAlertModal } from './components/ReleaseAlertModal';
 import { CompletionCertificateModal } from './components/CompletionCertificateModal';
@@ -153,6 +154,7 @@ function ReaderApp() {
   const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
   const [catalogAuthors, setCatalogAuthors] = useState<CmsAuthorRecord[]>([]);
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
+  const [purchaseGateBook, setPurchaseGateBook] = useState<LibraryBookEntry | null>(null);
   const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
   const [activeBookId, setActiveBookId] = useState<string | null>(initialBookIdRef.current);
   const [lastBookId, setLastBookId] = useState<string>(() => loadLastOpenedBookId());
@@ -234,6 +236,46 @@ function ReaderApp() {
     if (previewBook && activeBookId === previewBook.id) return previewBook;
     return getBookById(activeBookId, catalogBooks);
   }, [activeBookId, catalogBooks, previewBook]);
+
+  // إيقاف فتح الكتب المدفوعة حتى يطلب القارئ الشراء.
+  useEffect(() => {
+    if (adminView || previewBook || !activeBookId || !activeBook?.isPaid) return;
+    setPurchaseGateBook(activeBook);
+    setActiveBookId(null);
+    syncUrlToLibrary();
+  }, [activeBook, activeBookId, adminView, previewBook]);
+
+  const purchaseGateDisplayBook =
+    purchaseGateBook ?? (activeBook?.isPaid && !previewBook ? activeBook : null);
+
+  const purchaseGateAuthor = purchaseGateDisplayBook
+    ? catalogAuthors.find(
+        (a) => a.name.trim() === purchaseGateDisplayBook.author?.trim()
+      ) ?? null
+    : null;
+
+  const normalizeWhatsAppNumber = (value?: string | null) =>
+    String(value ?? '').replace(/\D/g, '');
+
+  const purchaseWhatsAppNumber =
+    normalizeWhatsAppNumber(purchaseGateDisplayBook?.whatsappNumber) ||
+    normalizeWhatsAppNumber(purchaseGateAuthor?.whatsappNumber) ||
+    normalizeWhatsAppNumber(DEVELOPER_INFO.whatsappNumber);
+
+  const purchaseMessage = purchaseGateDisplayBook
+    ? [
+        'السلام عليكم، أرغب في طلب شراء الكتاب التالي:',
+        `عنوان الكتاب: ${purchaseGateDisplayBook.title}`,
+        `المؤلف: ${purchaseGateDisplayBook.author || 'غير محدد'}`,
+        `السعر: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(purchaseGateDisplayBook.price || 0))} \u20C1`, 
+        `معرّف الكتاب: ${purchaseGateDisplayBook.id}`,
+        'يرجى توضيح خطوات إتمام الشراء وتفعيل الوصول.',
+      ].join('\n')
+    : '';
+
+  const purchaseWhatsAppHref = purchaseWhatsAppNumber
+    ? `https://wa.me/${purchaseWhatsAppNumber}?text=${encodeURIComponent(purchaseMessage)}`
+    : '';
 
   const activeTotalPages = useMemo(() => getBookTotalPages(activeBook), [activeBook]);
 
@@ -375,7 +417,14 @@ function ReaderApp() {
         setAdminView(false);
         const raw = getRawBookIdFromUrl();
         const matched = raw ? getBookById(raw, catalogBooks) : null;
-        setActiveBookId(matched && matched.status === 'available' ? matched.id : null);
+        if (matched && matched.status === 'available' && matched.isPaid) {
+          setPurchaseGateBook(matched);
+          setActiveBookId(null);
+          syncUrlToLibrary();
+        } else {
+          setPurchaseGateBook(null);
+          setActiveBookId(matched && matched.status === 'available' ? matched.id : null);
+        }
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -387,6 +436,7 @@ function ReaderApp() {
   }, [catalogBooks]);
 
   const handleOpenAdmin = useCallback(() => {
+    setPurchaseGateBook(null);
     registerPreviewBook(null);
     setPreviewBook(null);
     setActiveBookId(null);
@@ -395,6 +445,7 @@ function ReaderApp() {
   }, []);
 
   const handleExitAdmin = useCallback(() => {
+    setPurchaseGateBook(null);
     registerPreviewBook(null);
     setPreviewBook(null);
     setAdminView(false);
@@ -403,6 +454,7 @@ function ReaderApp() {
   }, []);
 
   const handlePreviewBookFromAdmin = useCallback((entry: LibraryBookEntry) => {
+    setPurchaseGateBook(null);
     registerPreviewBook(entry);
     setPreviewBook(entry);
     setAdminView(false);
@@ -416,6 +468,15 @@ function ReaderApp() {
     (bookId: string) => {
       const target = getBookById(bookId, catalogBooks);
       if (!target || target.status !== 'available') return;
+
+      if (target.isPaid) {
+        setPurchaseGateBook(target);
+        setActiveBookId(null);
+        syncUrlToLibrary();
+        return;
+      }
+
+      setPurchaseGateBook(null);
       const openSeq = ++openBookSeqRef.current;
       registerPreviewBook(null);
       setPreviewBook(null);
@@ -470,6 +531,7 @@ function ReaderApp() {
     setShareOpen(false);
     setCertificateOpen(false);
     setResumeBannerOpen(false);
+    setPurchaseGateBook(null);
     setActiveBookId(null);
     if (previewBook) {
       registerPreviewBook(null);
@@ -1244,6 +1306,228 @@ setAuthLoading(false);
           onSignOut={handleSignOut}
           onOpenAdmin={handleOpenAdmin}
         />
+        {purchaseGateDisplayBook && (
+          <div
+            dir="rtl"
+            className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/55 px-3 py-5 backdrop-blur-sm sm:px-6"
+            aria-label="نافذة شراء الكتاب"
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="purchase-modal-title"
+              className="luxury-panel relative my-auto flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl text-[var(--ink)] sm:max-h-[90vh]"
+            >
+              <div className="brass-hairline-top h-[1.5px] w-full shrink-0" />
+
+              <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3 sm:px-6 sm:py-4">
+                <h2 className="font-display text-xl font-bold leading-normal sm:text-2xl">
+                  طلب اقتناء الكتاب
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPurchaseGateBook(null);
+                    setActiveBookId(null);
+                    syncUrlToLibrary();
+                  }}
+                  aria-label="إغلاق نافذة الشراء"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ink-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              <div className="quiet-scroll flex-1 overflow-y-auto">
+                
+<div className="flex flex-col gap-3 p-4 sm:gap-4 sm:p-6">
+  <div className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[116px_minmax(0,1fr)] sm:gap-5">
+    <div className="flex items-start justify-center pt-1 sm:pt-0">
+                  <div
+                    className="relative h-[145px] w-[96px] sm:h-[170px] sm:w-[116px]"
+                    style={{ perspective: "900px" }}
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-x-3 bottom-0 h-6 rounded-full bg-black/30 blur-xl"
+                    />
+
+                    <div
+                      className="absolute left-[8%] top-[4%] h-[91%] w-[88%]"
+                      style={{
+                        transformStyle: "preserve-3d",
+                        transform: "rotateY(-22deg) rotateX(4deg)",
+                        filter: "drop-shadow(12px 16px 12px rgba(0,0,0,.30))",
+                      }}
+                    >
+                      <div
+                        aria-hidden="true"
+                        className="absolute"
+                        style={{
+                          top: "2%",
+                          right: "-10px",
+                          width: "12px",
+                          height: "96%",
+                          transform: "translateZ(-2px)",
+                          background: `repeating-linear-gradient(to bottom,color-mix(in srgb,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 24%,#ffffff) 0px,color-mix(in srgb,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 10%,#ffffff) 2px,color-mix(in srgb,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 38%,#ffffff) 3px,color-mix(in srgb,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 16%,#ffffff) 4px)`,
+                          borderTop: `1px solid color-mix(in srgb,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 35%,#ffffff)`,
+                          borderBottom: `1px solid color-mix(in srgb,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 55%,#000000)`,
+                        }}
+                      />
+
+                      <div
+                        aria-hidden="true"
+                        className="absolute left-[-10px] top-0 h-full w-[12px]"
+                        style={{
+                          transform: "rotateY(-90deg) translateZ(1px)",
+                          transformOrigin: "right center",
+                          background: `linear-gradient(90deg,color-mix(in srgb,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 38%,#17120f),color-mix(in srgb,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 88%,#ffffff) 35%,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 75%,color-mix(in srgb,${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 42%,#17120f))`,
+                          boxShadow: "inset -2px 0 4px rgba(255,255,255,.2), inset 2px 0 5px rgba(0,0,0,.22)",
+                        }}
+                      />
+
+                      <div
+                        className="absolute inset-0 overflow-hidden rounded-[3px]"
+                        style={{
+                          transform: "translateZ(8px)",
+                          backfaceVisibility: "hidden",
+                          boxShadow:
+                            "inset 2px 0 4px rgba(255,255,255,.15), inset -4px 0 8px rgba(0,0,0,.16)",
+                        }}
+                      >
+                        {purchaseGateDisplayBook.coverThumbUrl ? (
+                          <img
+                            src={purchaseGateDisplayBook.coverThumbUrl}
+                            alt={`غلاف كتاب ${purchaseGateDisplayBook.title}`}
+                            className="h-full w-full object-cover"
+                            loading="eager"
+                            draggable={false}
+                          />
+                        ) : (
+                          <UpcomingBookCover
+                            book={purchaseGateDisplayBook}
+                            theme={prefs.theme}
+                            className="relative flex h-full w-full flex-col justify-between overflow-hidden rounded-[3px] p-2 text-white sm:p-3"
+                          />
+                        )}
+
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0"
+                          style={{
+                            background:
+                              "linear-gradient(110deg,rgba(255,255,255,.18),transparent 25%,transparent 75%,rgba(0,0,0,.20))",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+    <div className="min-w-0">
+      <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/10 px-3 py-1 text-[11px] font-bold text-[var(--accent)]">
+        <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+        كتاب مدفوع
+      </div>
+      <h2
+        id="purchase-modal-title"
+        className="text-lg font-extrabold leading-relaxed text-[var(--ink)] sm:text-xl"
+      >
+        {purchaseGateDisplayBook.title}
+      </h2>
+      <p className="mt-1 text-xs leading-6 text-[var(--ink-muted)] sm:text-sm">
+        {purchaseGateDisplayBook.author
+          ? `تأليف: ${purchaseGateDisplayBook.author}`
+          : "إصدار من مكتبة الأثر"}
+      </p>
+    </div>
+  </div>
+
+  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-3 sm:p-3.5">
+    <div className="mb-1.5 flex items-center gap-2">
+      <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+      <h3 className="text-xs font-extrabold text-[var(--ink)] sm:text-sm">
+        المحتوى مغلق حتى إتمام الشراء
+      </h3>
+    </div>
+    <p className="text-[11px] leading-6 text-[var(--ink-muted)] sm:text-xs">
+      هذا الإصدار مدفوع ولا يمكن فتحه أو قراءة صفحاته إلا بعد الشراء وتفعيل صلاحية الوصول. تواصل مباشرةً لإتمام الطلب وتأكيد النسخة الخاصة بك.
+    </p>
+  </div>
+
+  <div className="flex items-center justify-between gap-3 border-y border-[var(--border)] py-2.5">
+    <span className="text-xs text-[var(--ink-muted)]">سعر الكتاب</span>
+    <strong className="text-xl font-black text-[var(--accent)] sm:text-2xl">
+      <span dir="ltr">
+        {new Intl.NumberFormat("en-US", {
+          maximumFractionDigits: 2,
+        }).format(Number(purchaseGateDisplayBook.price || 0))}
+      </span>{" "}
+      <span className="text-xl font-bold sm:text-2xl" aria-label="ريال سعودي">
+        {"\u20C1"}
+      </span>
+    </strong>
+  </div>
+
+  <div className="flex flex-col gap-2">
+    {purchaseWhatsAppHref ? (
+      <a
+        href={purchaseWhatsAppHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="btn-brass flex min-h-12 w-full items-center justify-center gap-2.5 rounded-xl px-4 py-2.5 text-center text-sm font-extrabold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2"
+      >
+        <MessageCircle className="h-5 w-5 shrink-0" />
+        طلب الشراء عبر واتساب
+      </a>
+    ) : (
+      <p className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-center text-xs text-red-500">
+        لا يتوفر رقم تواصل صالح حاليًا.
+      </p>
+    )}
+
+    <div className="grid grid-cols-2 gap-2">
+      <button
+        type="button"
+        onClick={() => {
+          void navigator.clipboard.writeText(purchaseMessage)
+            .then(() => sonnerToast.success("تم نسخ تفاصيل طلب الشراء"))
+            .catch(() => sonnerToast.error("تعذر نسخ التفاصيل"));
+        }}
+        className="admin-btn min-h-11 !px-3 !py-2.5 text-xs sm:text-sm"
+      >
+        <Copy className="h-4 w-4 shrink-0" />
+        نسخ التفاصيل
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setPurchaseGateBook(null);
+          setActiveBookId(null);
+          syncUrlToLibrary();
+        }}
+        className="admin-btn min-h-11 !px-3 !py-2.5 text-xs sm:text-sm"
+      >
+        <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M19 12H5M12 19l-7-7 7-7" />
+        </svg>
+        العودة
+      </button>
+    </div>
+  </div>
+
+  <p className="pt-0.5 text-center text-[10px] leading-5 text-[var(--ink-muted)]">
+    يتم تفعيل الوصول بعد إتمام الشراء وتأكيده من إدارة المكتبة.
+  </p>
+</div>
+
+              </div>
+            </section>
+          </div>
+        )}
+
         <ShareQrModal
           open={libraryShareBookId !== null}
           bookId={libraryShareBookId ?? DEFAULT_BOOK_ID}
