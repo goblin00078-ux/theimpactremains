@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Download, QrCode, WifiOff, CheckCircle2, Trash2, Award, ShieldCheck } from 'lucide-react';
+import { X, Download, QrCode, WifiOff, CheckCircle2, Trash2, Award, ShieldCheck, User as UserIcon, ChevronDown } from 'lucide-react';
 import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
+import type { CmsAuthorRecord } from '../types';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useOfflinePack } from '../hooks/useOfflinePack';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -10,6 +11,7 @@ import { IsbnBarcode } from './IsbnBarcode';
 interface BookInfoModalProps {
   open: boolean;
   bookId?: string;
+  authorProfile?: CmsAuthorRecord | null;
   watermarkEnabled?: boolean;
   onToggleWatermark?: () => void;
   onOpenCertificate?: () => void;
@@ -21,6 +23,7 @@ interface BookInfoModalProps {
 export function BookInfoModal({
   open,
   bookId = DEFAULT_BOOK_ID,
+  authorProfile = null,
   watermarkEnabled = false,
   onToggleWatermark,
   onOpenCertificate,
@@ -30,6 +33,10 @@ export function BookInfoModal({
 }: BookInfoModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
+  const [authorBioOpen, setAuthorBioOpen] = useState(false);
+  useEffect(() => {
+    if (!open) setAuthorBioOpen(false);
+  }, [open, bookId]);
   const offline = useOfflinePack(bookId);
   const book = getBookById(bookId);
   if (!book) return null;
@@ -124,7 +131,7 @@ export function BookInfoModal({
                   </p>
 
                   <div className="mt-4 flex flex-col gap-2.5 sm:mt-5 sm:flex-row sm:flex-wrap sm:items-center">
-                    {book.pdfDownloadUrl && (
+                    {book.showPdfDownload !== false && book.pdfDownloadUrl && (
                       <motion.a
                         whileTap={{ scale: 0.96 }}
                         href={book.pdfDownloadUrl}
@@ -137,17 +144,19 @@ export function BookInfoModal({
                         تحميل النسخة الكاملة (PDF)
                       </motion.a>
                     )}
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.95 }}
-                      onClick={onOpenShare}
-                      aria-label="مشاركة الكتاب ورمز QR"
-                      title="مشاركة الرابط أو رمز QR"
-                      className="inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] sm:w-auto"
-                    >
-                      <QrCode className="h-4 w-4 shrink-0" />
-                      مشاركة / QR
-                    </motion.button>
+                    {book.showShareQr !== false && (
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.95 }}
+                        onClick={onOpenShare}
+                        aria-label="مشاركة الكتاب ورمز QR"
+                        title="مشاركة الرابط أو رمز QR"
+                        className="inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] sm:w-auto"
+                      >
+                        <QrCode className="h-4 w-4 shrink-0" />
+                        مشاركة / QR
+                      </motion.button>
+                    )}
                     <PWAInstallButton variant="button" />
                   </div>
 
@@ -277,9 +286,74 @@ export function BookInfoModal({
                 </div>
               )}
 
+              {authorProfile && (authorProfile.bio.trim() || authorProfile.photoUrl.trim()) && (
+                <div className="mt-4 flex flex-col items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-4 text-center sm:flex-row sm:items-start sm:text-right">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--border-hairline)] bg-[var(--surface-solid)]">
+                    {authorProfile.photoUrl.trim() ? (
+                      <img
+                        src={authorProfile.photoUrl}
+                        alt={authorProfile.name || book.author}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <UserIcon className="h-6 w-6 text-[var(--ink-muted)]" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-semibold text-[var(--accent)]">عن المؤلف</div>
+                    {authorProfile.bio.trim() ? (
+                      <>
+                        {/* Mobile: collapsible toggle on author name */}
+                        <button
+                          type="button"
+                          onClick={() => setAuthorBioOpen((prev) => !prev)}
+                          aria-expanded={authorBioOpen}
+                          className="mt-0.5 inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-0.5 text-sm font-bold text-[var(--ink)] transition-colors hover:bg-[var(--accent-soft)] sm:hidden"
+                        >
+                          <span>{authorProfile.name || book.author}</span>
+                          <ChevronDown
+                            className={`h-4 w-4 text-[var(--accent)] transition-transform duration-200 ${
+                              authorBioOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        {/* Desktop/tablet: static name */}
+                        <div className="mt-0.5 hidden text-sm font-bold text-[var(--ink)] sm:block">
+                          {authorProfile.name || book.author}
+                        </div>
+                        {/* Mobile collapsible bio */}
+                        <AnimatePresence initial={false}>
+                          {authorBioOpen && (
+                            <motion.p
+                              key="author-bio-mobile"
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.2 }}
+                              className="mt-1.5 overflow-hidden text-xs leading-relaxed text-[var(--ink-muted)] sm:hidden"
+                            >
+                              {authorProfile.bio}
+                            </motion.p>
+                          )}
+                        </AnimatePresence>
+                        {/* Desktop/tablet always-visible bio */}
+                        <p className="mt-1 hidden text-xs leading-relaxed text-[var(--ink-muted)] sm:block">
+                          {authorProfile.bio}
+                        </p>
+                      </>
+                    ) : (
+                      <div className="mt-0.5 text-sm font-bold text-[var(--ink)]">
+                        {authorProfile.name || book.author}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Quick reader options: completion certificate, subtle watermark, privacy */}
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4">
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="mt-4 flex flex-col items-center justify-center gap-2 border-t border-[var(--border-hairline)] pt-4 sm:flex-row sm:flex-wrap sm:justify-between">
+                <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
                   {onOpenCertificate && (
                     <button
                       type="button"

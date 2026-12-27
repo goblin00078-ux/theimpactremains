@@ -74,6 +74,8 @@ export interface LibraryBookEntry {
   sortOrder?: number;
   featuredOnHome?: boolean;
   offlineEnabled?: boolean;
+  showPdfDownload?: boolean;
+  showShareQr?: boolean;
   title: string;
   subtitle: string;
   author: string;
@@ -123,6 +125,8 @@ export interface CmsBookRecord {
   status: CmsBookStatus;
   featuredOnHome: boolean;
   offlineEnabled: boolean;
+  showPdfDownload: boolean;
+  showShareQr: boolean;
   title: string;
   subtitle: string;
   author: string;

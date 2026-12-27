@@ -415,6 +415,8 @@ export function convertCmsBookToLibraryEntry(
     sortOrder: record.sortOrder,
     featuredOnHome: record.featuredOnHome,
     offlineEnabled: record.offlineEnabled,
+    showPdfDownload: record.showPdfDownload !== false,
+    showShareQr: record.showShareQr !== false,
     title: record.title,
     subtitle: record.subtitle,
     author: record.author,

@@ -38,6 +38,7 @@ import type { LibraryBookEntry, ReleaseAlertRecord, ThemeMode } from '../types';
 import { applyBookThemePalette } from '../lib/applyBookTheme';
 import { PublisherCrest } from './PublisherCrest';
 import { ReleaseAlertBanner } from './ReleaseAlertBanner';
+import { DeveloperContactModal } from './DeveloperContactModal';
 import { cn } from '../lib/cn';
 import { sanitizeSearchQuery } from '../lib/sanitize';
 import {
@@ -51,6 +52,7 @@ import {
 interface LibraryViewProps {
   books?: LibraryBookEntry[];
   featuredLimit?: number;
+  featuredConfigLoaded?: boolean;
   releaseAlerts?: ReleaseAlertRecord[];
   user: User | null;
   authLoading: boolean;
@@ -179,6 +181,7 @@ function UpcomingBookCover({
 export function LibraryView({
   books,
   featuredLimit = 3,
+  featuredConfigLoaded = true,
   releaseAlerts = [],
   user,
   authLoading,
@@ -207,6 +210,7 @@ export function LibraryView({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [sortMenuAlign, setSortMenuAlign] = useState<'left' | 'right'>('right');
+  const [devContactOpen, setDevContactOpen] = useState(false);
   const [shelfPage, setShelfPage] = useState(0);
   const [shelfContainerWidth, setShelfContainerWidth] = useState(960);
   const accountMenuRef = useRef<HTMLDivElement>(null);
@@ -664,14 +668,16 @@ export function LibraryView({
                 {primaryPage > 1 ? 'متابعة القراءة' : 'ابدأ قراءة يبقى الأثر'}
               </motion.button>
 
-              <button
-                type="button"
-                onClick={() => onShareBook(primaryBook.id)}
-                className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-xl border border-[var(--border-strong)] bg-[var(--surface-solid)] px-4 text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                <QrCode className="h-4 w-4" />
-                مشاركة الكتاب
-              </button>
+              {primaryBook.showShareQr !== false && (
+                <button
+                  type="button"
+                  onClick={() => onShareBook(primaryBook.id)}
+                  className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-xl border border-[var(--border-strong)] bg-[var(--surface-solid)] px-4 text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  <QrCode className="h-4 w-4" />
+                  مشاركة الكتاب
+                </button>
+              )}
 
               <button
                 type="button"
@@ -686,7 +692,20 @@ export function LibraryView({
 
           {/* Dominant visual anchor: tiered 3D featured showcase controlled by Admin featuredLimit */}
           <div className="order-1 flex justify-center lg:order-2 lg:col-span-5">
-            {featuredLayout.ordered.length <= 1 ? (
+            {!featuredConfigLoaded ? (
+              <div
+                role="status"
+                aria-label="جاري تجهيز الكتب المميزة"
+                className="flex min-h-[250px] w-full max-w-[430px] items-center justify-center"
+              >
+                <div className="flex items-end justify-center gap-3">
+                  <div className="h-40 w-24 animate-pulse rounded-lg bg-[var(--surface-elevated)] shadow-lg" />
+                  <div className="h-48 w-28 animate-pulse rounded-lg bg-[var(--surface-elevated)] shadow-xl" />
+                  <div className="h-40 w-24 animate-pulse rounded-lg bg-[var(--surface-elevated)] shadow-lg" />
+                </div>
+                <span className="sr-only">جاري تجهيز المكتبة...</span>
+              </div>
+            ) : featuredLayout.ordered.length <= 1 ? (
               <motion.button
                 type="button"
                 whileHover={{ y: -4, rotateY: -3 }}
@@ -1306,16 +1325,18 @@ export function LibraryView({
                                           </span>
                                         )}
                                         <span aria-hidden="true" className="opacity-35">|</span>
-                                        <button
-                                          type="button"
-                                          onClick={() => onShareBook(book.id)}
-                                          aria-label={`مشاركة رابط كتاب ${book.title}`}
-                                          title={`مشاركة كتاب ${book.title} مباشرة`}
-                                          className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-0.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                                        >
-                                          <QrCode className="h-2.5 w-2.5" />
-                                          <span className="hidden sm:inline">مشاركة</span>
-                                        </button>
+                                        {book.showShareQr !== false && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onShareBook(book.id)}
+                                            aria-label={`مشاركة رابط كتاب ${book.title}`}
+                                            title={`مشاركة كتاب ${book.title} مباشرة`}
+                                            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-0.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                          >
+                                            <QrCode className="h-2.5 w-2.5" />
+                                            <span className="hidden sm:inline">مشاركة</span>
+                                          </button>
+                                        )}
                                       </>
                                     ) : (
                                       <>
@@ -1448,13 +1469,23 @@ export function LibraryView({
               <ShieldCheck className="h-3.5 w-3.5" />
               الخصوصية والبيانات
             </button>
-            <span>
+            <button
+              type="button"
+              onClick={() => setDevContactOpen(true)}
+              aria-label="معلومات المطور وطرق التواصل"
+              className="rounded-lg px-2 py-1 transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
+            >
               جميع الحقوق محفوظة ©{' '}
               <span className="font-mono-num">{currentYear}</span>
-            </span>
+            </button>
           </div>
         </footer>
       </main>
+
+      <DeveloperContactModal
+        open={devContactOpen}
+        onClose={() => setDevContactOpen(false)}
+      />
     </div>
   );
 }

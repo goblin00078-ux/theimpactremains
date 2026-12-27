@@ -393,17 +393,19 @@ export function BottomControlBar({
                     {isBookmarked ? 'إزالة الإشارة المرجعية' : 'حفظ إشارة مرجعية'}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenShare();
-                      setMoreOpen(false);
-                    }}
-                    className={mobileMenuItem}
-                  >
-                    <QrCode className="h-4 w-4 text-[var(--accent)]" />
-                    مشاركة / رمز QR
-                  </button>
+                  {activeBook?.showShareQr !== false && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenShare();
+                        setMoreOpen(false);
+                      }}
+                      className={mobileMenuItem}
+                    >
+                      <QrCode className="h-4 w-4 text-[var(--accent)]" />
+                      مشاركة / رمز QR
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -503,16 +505,18 @@ export function BottomControlBar({
               />
             </motion.button>
 
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.92 }}
-              onClick={onOpenShare}
-              aria-label="مشاركة الكتاب ورمز QR"
-              title="مشاركة الرابط ورمز QR"
-              className={iconBtn}
-            >
-              <QrCode className="h-4 w-4" strokeWidth={1.85} />
-            </motion.button>
+            {activeBook?.showShareQr !== false && (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.92 }}
+                onClick={onOpenShare}
+                aria-label="مشاركة الكتاب ورمز QR"
+                title="مشاركة الرابط ورمز QR"
+                className={iconBtn}
+              >
+                <QrCode className="h-4 w-4" strokeWidth={1.85} />
+              </motion.button>
+            )}
 
             <motion.button
               type="button"

@@ -5,10 +5,12 @@ import {
   Edit3,
   FolderOpen,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
+import { LIBRARY_BOOKS } from '../../data/library';
 import type { CmsBookRecord, CmsCategoryRecord } from '../../types';
 import {
   canEditContent,
@@ -56,6 +58,7 @@ export function AdminCategoriesPanel({
   const [moveToName, setMoveToName] = useState('');
   const [moving, setMoving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [syncingMissing, setSyncingMissing] = useState(false);
 
   const booksByCategory = useMemo(() => {
     const map = new Map<string, CmsBookRecord[]>();
@@ -215,6 +218,84 @@ export function AdminCategoriesPanel({
     [books]
   );
 
+  const unregisteredCategories = useMemo(() => {
+    const existingNames = new Set(categories.map((c) => c.name.trim()));
+    const counts = new Map<string, { name: string; cmsCount: number; builtinCount: number }>();
+
+    for (const b of books) {
+      const cat = b.category.trim();
+      if (!cat || existingNames.has(cat)) continue;
+      const entry = counts.get(cat) ?? { name: cat, cmsCount: 0, builtinCount: 0 };
+      entry.cmsCount += 1;
+      counts.set(cat, entry);
+    }
+
+    for (const builtin of LIBRARY_BOOKS) {
+      if (books.some((b) => b.id === builtin.id)) continue;
+      const cat = (builtin.category || '').trim();
+      if (!cat || existingNames.has(cat)) continue;
+      const entry = counts.get(cat) ?? { name: cat, cmsCount: 0, builtinCount: 0 };
+      entry.builtinCount += 1;
+      counts.set(cat, entry);
+    }
+
+    return Array.from(counts.values()).sort(
+      (a, b) =>
+        b.cmsCount + b.builtinCount - (a.cmsCount + a.builtinCount) ||
+        a.name.localeCompare(b.name, 'ar')
+    );
+  }, [books, categories]);
+
+  const handleImportMissingCategories = async (names: string[]) => {
+    if (!canEdit || names.length === 0) return;
+    setSyncingMissing(true);
+    try {
+      const existingNames = new Set(categories.map((c) => c.name.trim()));
+      const baseTime = Date.now();
+      let order = categories.length;
+      let added = 0;
+
+      for (const rawName of names) {
+        const cleanName = rawName.trim();
+        if (!cleanName || existingNames.has(cleanName)) continue;
+        const asciiSlug = cleanName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 40);
+        const id = asciiSlug || `cat-${baseTime}-${added + 1}`;
+        await saveCategory(
+          actor,
+          {
+            id,
+            name: cleanName,
+            slug: id,
+            description: 'تمت مزامنته تلقائياً من بيانات الكتب.',
+            orderIndex: order++,
+          },
+          true
+        );
+        existingNames.add(cleanName);
+        added += 1;
+      }
+
+      if (added > 0) {
+        await onRefresh();
+        onToast(
+          added === 1
+            ? 'تمت إضافة التصنيف إلى الدليل وربطه بالكتب.'
+            : `تمت مزامنة ${added} تصنيف إلى الدليل وربطها بالكتب.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر مزامنة التصنيفات.';
+      onToast(msg, 'error');
+    } finally {
+      setSyncingMissing(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {errorMessage && (
@@ -354,6 +435,58 @@ export function AdminCategoriesPanel({
               )}
             </div>
           </div>
+
+          {unregisteredCategories.length > 0 && (
+            <div className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-amber-800 dark:text-amber-300">
+                    تصنيفات مستخدمة في الكتب وغير مسجّلة في الدليل ({unregisteredCategories.length})
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                    أضفها بضغطة واحدة لتظهر في قائمة التصنيفات ويصبح الربط والفرز موحّداً.
+                  </p>
+                </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={syncingMissing}
+                    onClick={() =>
+                      void handleImportMissingCategories(unregisteredCategories.map((x) => x.name))
+                    }
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncingMissing ? 'animate-spin' : ''}`} />
+                    {syncingMissing ? 'جارٍ المزامنة...' : 'مزامنة الكل إلى الدليل'}
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {unregisteredCategories.map((item) => (
+                  <div
+                    key={item.name}
+                    className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span className="font-semibold text-[var(--ink)]">{item.name}</span>
+                    <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">
+                      {item.cmsCount + item.builtinCount} كتاب
+                    </span>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        disabled={syncingMissing}
+                        onClick={() => void handleImportMissingCategories([item.name])}
+                        className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50"
+                      >
+                        إضافة
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[180px] flex-1">

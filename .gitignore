@@ -1,0 +1,18 @@
+node_modules
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Build and tool caches
+node_modules/
+dist/
+.wrangler/
+supabase/.temp/
+.firebase-deploy-temp.json
+
+# Backups and debug files
+*.bak
+*.backup
+*.debug.bak

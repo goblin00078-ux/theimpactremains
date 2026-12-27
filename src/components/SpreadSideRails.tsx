@@ -392,16 +392,18 @@ export function LeftSpreadRail({
       {/* Middle: Vertically Organized Premium Utility Controls */}
       <div className="quiet-scroll flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto px-1 py-0.5 [@media(min-height:540px)]:py-1">
         <div className="my-auto flex w-full flex-col items-center gap-0 [@media(min-height:420px)]:gap-0.5 [@media(min-height:540px)]:gap-1">
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.92 }}
-          onClick={onOpenShare}
-          aria-label="مشاركة الكتاب ورمز QR"
-          title="مشاركة الرابط ورمز QR"
-          className={cn(railBtn, 'h-7 w-7 [@media(min-height:420px)]:h-8 [@media(min-height:420px)]:w-8 [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9')}
-        >
-          <QrCode className="h-[16px] w-[16px] [@media(min-height:420px)]:h-[17px] [@media(min-height:420px)]:w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
-        </motion.button>
+        {activeBook?.showShareQr !== false && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.92 }}
+            onClick={onOpenShare}
+            aria-label="مشاركة الكتاب ورمز QR"
+            title="مشاركة الرابط ورمز QR"
+            className={cn(railBtn, 'h-7 w-7 [@media(min-height:420px)]:h-8 [@media(min-height:420px)]:w-8 [@media(min-height:540px)]:h-9 [@media(min-height:540px)]:w-9')}
+          >
+            <QrCode className="h-[16px] w-[16px] [@media(min-height:420px)]:h-[17px] [@media(min-height:420px)]:w-[17px] [@media(min-height:540px)]:h-[18px] [@media(min-height:540px)]:w-[18px]" strokeWidth={1.85} />
+          </motion.button>
+        )}
 
         <motion.button
           type="button"

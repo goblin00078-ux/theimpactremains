@@ -12,7 +12,9 @@ import {
   FolderOpen,
   Grid,
   History,
+  Info,
   LayoutDashboard,
+  Mail,
   List,
   LogOut,
   Menu,
@@ -87,6 +89,8 @@ import { AdminAuthorsPanel } from './AdminAuthorsPanel';
 import { AdminReleaseAlertsPanel } from './AdminReleaseAlertsPanel';
 import { AdminAuditLogsPanel } from './AdminAuditLogsPanel';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
+import { AdminGmailPanel } from './AdminGmailPanel';
+import { AdminAboutPanel } from './AdminAboutPanel';
 
 type AdminSection =
   | 'overview'
@@ -96,7 +100,9 @@ type AdminSection =
   | 'roles'
   | 'subscribers'
   | 'analytics'
-  | 'logs';
+  | 'logs'
+  | 'gmail'
+  | 'about';
 
 interface AdminDashboardProps {
   user: User | null;
@@ -519,6 +525,8 @@ export function AdminDashboard({
       status,
       featuredOnHome: status === 'published' ? Boolean(builtin.featuredOnHome ?? sortIndex === 1) : false,
       offlineEnabled: status === 'published' ? Boolean(builtin.offlineEnabled ?? true) : false,
+      showPdfDownload: builtin.showPdfDownload !== false,
+      showShareQr: builtin.showShareQr !== false,
       title: builtin.title,
       subtitle: builtin.subtitle,
       author: builtin.author,
@@ -1054,6 +1062,8 @@ export function AdminDashboard({
     { id: 'analytics', label: 'سجل المشاهدات', icon: BarChart3, show: canManageAdminActions(role) },
     { id: 'roles', label: 'إدارة المستخدمين والصلاحيات', icon: Shield, show: canManageUsersSection(role) },
     { id: 'logs', label: 'سجل العمليات', icon: History, show: canManageAdminActions(role) },
+    { id: 'gmail', label: 'ربط Gmail', icon: Mail, show: role === 'super_admin' && ownership?.ownerUid === user?.uid },
+    { id: 'about', label: 'حول', icon: Info, show: true },
   ];
 
   const isEditing = editingBook !== null;
@@ -1890,11 +1900,18 @@ export function AdminDashboard({
                   className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
                 >
                   <option value="all">جميع التصنيفات</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))}
+                  {Array.from(
+                    new Set([
+                      ...categories.map((c) => c.name.trim()),
+                      ...books.map((b) => b.category.trim()),
+                    ].filter(Boolean))
+                  )
+                    .sort((a, b) => a.localeCompare(b, 'ar'))
+                    .map((catName) => (
+                      <option key={catName} value={catName}>
+                        {catName}
+                      </option>
+                    ))}
                 </select>
 
                 <select
@@ -2344,6 +2361,10 @@ export function AdminDashboard({
               errorMessage={sectionErrors.analytics}
               onRefresh={loadDashboardData}
             />
+          ) : section === 'gmail' ? (
+            <AdminGmailPanel email={user?.email || ''} />
+          ) : section === 'about' ? (
+            <AdminAboutPanel userEmail={user?.email || ''} onToast={showToast} />
           ) : section === 'roles' ? (
             <AdminUsersPanel
               user={user}

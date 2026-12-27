@@ -372,7 +372,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'slug', 'orderNumber', 'sortOrder', 'status', 'featuredOnHome',
-          'offlineEnabled', 'title', 'subtitle', 'author', 'publisher', 'category',
+          'offlineEnabled', 'showPdfDownload', 'showShareQr',
+          'title', 'subtitle', 'author', 'publisher', 'category',
           'keywords', 'summary', 'year', 'edition', 'city', 'language', 'isbn',
           'isbnBarcodeUrl', 'isbnBarcodeStoragePath',
           'depositNumber', 'totalPages', 'printedPagesCount', 'coverUrl',
@@ -395,6 +396,8 @@ service cloud.firestore {
         && (data.status == 'draft' || data.status == 'published' || data.status == 'coming-soon' || data.status == 'archived')
         && data.featuredOnHome is bool
         && data.offlineEnabled is bool
+        && (!('showPdfDownload' in data) || data.showPdfDownload is bool)
+        && (!('showShareQr' in data) || data.showShareQr is bool)
         && data.title is string
         && data.title.size() >= 1
         && data.title.size() <= 180
@@ -1209,7 +1212,12 @@ service cloud.firestore {
           || isViewer()
         );
 
-      allow list: if resource.data.status == 'published' || isViewer();
+      allow list: if isViewer()
+        || (
+          resource.data.status == 'published'
+          && resource.data.publishAt <= request.time
+          && resource.data.expiresAt > request.time
+        );
 
       allow create: if isValidId(alertId)
         && isAdmin()
