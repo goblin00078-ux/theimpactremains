@@ -77,7 +77,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/oauth\/google\/(?:start|authorize|callback)(?:[/?]|$)/],
           runtimeCaching: [
             {
               urlPattern: /\/book-pages\/.*\.(webp|jpg)$/i,

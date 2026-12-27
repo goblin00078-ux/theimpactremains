@@ -373,7 +373,7 @@ export function TopBar({
                   <Info className="h-4 w-4 text-[var(--accent)]" />
                   عن الكتاب والمؤلف
                 </button>
-                {pdfUrl && (
+                {book?.showPdfDownload !== false && pdfUrl && (
                   <a
                     href={pdfUrl}
                     download={pdfFilename}
@@ -401,17 +401,19 @@ export function TopBar({
                   )}
                   {isSpread ? 'التبديل إلى وضع الجوال (مفردة)' : 'التبديل إلى وضع الصفحتين'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenShare();
-                  }}
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-right text-sm font-medium transition-colors hover:bg-[var(--accent-soft)]"
-                >
-                  <QrCode className="h-4 w-4 text-[var(--accent)]" />
-                  مشاركة الكتاب (QR / رابط)
-                </button>
+                {book?.showShareQr !== false && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenShare();
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-right text-sm font-medium transition-colors hover:bg-[var(--accent-soft)]"
+                  >
+                    <QrCode className="h-4 w-4 text-[var(--accent)]" />
+                    مشاركة الكتاب (QR / رابط)
+                  </button>
+                )}
                 <PWAInstallButton
                   variant="menu-item"
                   onActionComplete={() => setMobileMenuOpen(false)}

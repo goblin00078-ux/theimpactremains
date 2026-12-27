@@ -146,6 +146,7 @@ function ReaderApp() {
   const [adminView, setAdminView] = useState<boolean>(() => isAdminRoute());
   const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => LIBRARY_BOOKS);
   const [featuredLimit, setFeaturedLimit] = useState<number>(DEFAULT_FEATURED_LIMIT);
+  const [featuredConfigLoaded, setFeaturedConfigLoaded] = useState(false);
   const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
@@ -233,21 +234,28 @@ function ReaderApp() {
   const activeTotalPages = useMemo(() => getBookTotalPages(activeBook), [activeBook]);
 
   const refreshPublicCatalog = useCallback(async () => {
-    const [cloudEntries, displayCfg] = await Promise.all([
-      listPublicCatalogBooks(),
-      getLibraryDisplayConfig(),
-    ]);
-    setFeaturedLimit(displayCfg.featuredLimit);
-    const merged = mergeCatalogBooks(cloudEntries);
-    setRuntimeCatalogBooks(merged);
-    setCatalogBooks(merged);
-    // If opened via ?book=<cloudId>, resolve it once catalog finishes loading
-    const rawUrlBook = !isAdminRoute() ? getRawBookIdFromUrl() : null;
-    if (rawUrlBook) {
-      const matched = getBookById(rawUrlBook, merged);
-      if (matched && matched.status === 'available') {
-        setActiveBookId((prev) => prev ?? matched.id);
+    try {
+      const [cloudEntries, displayCfg] = await Promise.all([
+        listPublicCatalogBooks(),
+        getLibraryDisplayConfig(),
+      ]);
+      setFeaturedLimit(displayCfg.featuredLimit);
+      const merged = mergeCatalogBooks(cloudEntries);
+      setRuntimeCatalogBooks(merged);
+      setCatalogBooks(merged);
+
+      // If opened via ?book=<cloudId>, resolve it once catalog finishes loading.
+      const rawUrlBook = !isAdminRoute() ? getRawBookIdFromUrl() : null;
+      if (rawUrlBook) {
+        const matched = getBookById(rawUrlBook, merged);
+        if (matched && matched.status === 'available') {
+          setActiveBookId((prev) => prev ?? matched.id);
+        }
       }
+    } catch (error) {
+      console.error('تعذر تحميل إعدادات وبيانات المكتبة:', error);
+    } finally {
+      setFeaturedConfigLoaded(true);
     }
   }, []);
 
@@ -1194,6 +1202,7 @@ setAuthLoading(false);
         <LibraryView
           books={catalogBooks}
           featuredLimit={featuredLimit}
+          featuredConfigLoaded={featuredConfigLoaded}
           releaseAlerts={releaseAlerts}
           user={user}
           authLoading={authLoading}

@@ -124,7 +124,7 @@ export function BookInfoModal({
                   </p>
 
                   <div className="mt-4 flex flex-col gap-2.5 sm:mt-5 sm:flex-row sm:flex-wrap sm:items-center">
-                    {book.pdfDownloadUrl && (
+                    {book.showPdfDownload !== false && book.pdfDownloadUrl && (
                       <motion.a
                         whileTap={{ scale: 0.96 }}
                         href={book.pdfDownloadUrl}
@@ -137,17 +137,19 @@ export function BookInfoModal({
                         تحميل النسخة الكاملة (PDF)
                       </motion.a>
                     )}
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.95 }}
-                      onClick={onOpenShare}
-                      aria-label="مشاركة الكتاب ورمز QR"
-                      title="مشاركة الرابط أو رمز QR"
-                      className="inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] sm:w-auto"
-                    >
-                      <QrCode className="h-4 w-4 shrink-0" />
-                      مشاركة / QR
-                    </motion.button>
+                    {book.showShareQr !== false && (
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.95 }}
+                        onClick={onOpenShare}
+                        aria-label="مشاركة الكتاب ورمز QR"
+                        title="مشاركة الرابط أو رمز QR"
+                        className="inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-sm font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] sm:w-auto"
+                      >
+                        <QrCode className="h-4 w-4 shrink-0" />
+                        مشاركة / QR
+                      </motion.button>
+                    )}
                     <PWAInstallButton variant="button" />
                   </div>
 

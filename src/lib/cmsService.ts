@@ -1458,6 +1458,8 @@ function mapDocToCmsBook(id: string, data: Record<string, unknown>): CmsBookReco
     status,
     featuredOnHome: Boolean(data.featuredOnHome),
     offlineEnabled: data.offlineEnabled !== false,
+    showPdfDownload: data.showPdfDownload !== false,
+    showShareQr: data.showShareQr !== false,
     title: String(data.title || ''),
     subtitle: String(data.subtitle || ''),
     author: String(data.author || ''),
@@ -1591,6 +1593,8 @@ export async function saveCatalogBook(
     status: book.status,
     featuredOnHome: Boolean(book.featuredOnHome),
     offlineEnabled: Boolean(book.offlineEnabled),
+    showPdfDownload: book.showPdfDownload !== false,
+    showShareQr: book.showShareQr !== false,
     title: cleanTitle,
     subtitle: sanitizePlainText(book.subtitle, 240),
     author: cleanAuthor,
@@ -2374,19 +2378,25 @@ export async function listAllReleaseAlerts(): Promise<ReleaseAlertRecord[]> {
 
 export async function listActivePublicReleaseAlerts(): Promise<ReleaseAlertRecord[]> {
   try {
+    const now = Date.now();
+    const clockToleranceMs = 2 * 60 * 1000;
+    const publishCutoff = Timestamp.fromMillis(now - clockToleranceMs);
+    const expiryCutoff = Timestamp.fromMillis(now);
     const q = query(
       collection(db, 'releaseAlerts'),
       where('status', '==', 'published'),
+      where('publishAt', '<=', publishCutoff),
+      where('expiresAt', '>', expiryCutoff),
       limit(15)
     );
     const snap = await getDocs(q);
     if (snap.empty) return [];
-    const now = Date.now();
     return snap.docs
       .map((d) => mapDocToReleaseAlert(d.id, d.data() as Record<string, unknown>))
       .filter((a) => a.publishAtMs <= now && now < a.expiresAtMs)
       .sort((a, b) => b.publishAtMs - a.publishAtMs);
-  } catch {
+  } catch (error) {
+    console.error('[ReleaseAlerts] Failed to load public alerts:', error);
     return [];
   }
 }

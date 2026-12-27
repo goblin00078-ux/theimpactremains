@@ -116,6 +116,8 @@ export function createEmptyBook(nextOrder: number): CmsBookRecord {
     status: 'draft',
     featuredOnHome: false,
     offlineEnabled: true,
+    showPdfDownload: true,
+    showShareQr: true,
     title: '',
     subtitle: '',
     author: 'خالد بن محمد البلاهدي',
@@ -1712,10 +1714,33 @@ export function AdminBookEditor({
                 <input
                   type="checkbox"
                   checked={form.offlineEnabled}
+                  disabled={!canEdit}
                   onChange={(e) => setForm({ ...form, offlineEnabled: e.target.checked })}
                   className="h-4 w-4 accent-[var(--accent)]"
                 />
                 إتاحة تحميل الكتاب للقراءة بدون إنترنت (Offline)
+              </label>
+
+              <label className="flex items-center gap-2.5 text-xs text-[var(--ink)]">
+                <input
+                  type="checkbox"
+                  checked={form.showPdfDownload !== false}
+                  disabled={!canEdit}
+                  onChange={(e) => setForm({ ...form, showPdfDownload: e.target.checked })}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+                إظهار زر تحميل النسخة الكاملة (PDF) للزوار
+              </label>
+
+              <label className="flex items-center gap-2.5 text-xs text-[var(--ink)]">
+                <input
+                  type="checkbox"
+                  checked={form.showShareQr !== false}
+                  disabled={!canEdit}
+                  onChange={(e) => setForm({ ...form, showShareQr: e.target.checked })}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+                إظهار أزرار المشاركة ورمز QR للزوار
               </label>
             </div>
 

@@ -13,6 +13,7 @@ import {
   Grid,
   History,
   LayoutDashboard,
+  Mail,
   List,
   LogOut,
   Menu,
@@ -87,6 +88,7 @@ import { AdminAuthorsPanel } from './AdminAuthorsPanel';
 import { AdminReleaseAlertsPanel } from './AdminReleaseAlertsPanel';
 import { AdminAuditLogsPanel } from './AdminAuditLogsPanel';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
+import { AdminGmailPanel } from './AdminGmailPanel';
 
 type AdminSection =
   | 'overview'
@@ -96,7 +98,8 @@ type AdminSection =
   | 'roles'
   | 'subscribers'
   | 'analytics'
-  | 'logs';
+  | 'logs'
+  | 'gmail';
 
 interface AdminDashboardProps {
   user: User | null;
@@ -519,6 +522,8 @@ export function AdminDashboard({
       status,
       featuredOnHome: status === 'published' ? Boolean(builtin.featuredOnHome ?? sortIndex === 1) : false,
       offlineEnabled: status === 'published' ? Boolean(builtin.offlineEnabled ?? true) : false,
+      showPdfDownload: builtin.showPdfDownload !== false,
+      showShareQr: builtin.showShareQr !== false,
       title: builtin.title,
       subtitle: builtin.subtitle,
       author: builtin.author,
@@ -1054,6 +1059,7 @@ export function AdminDashboard({
     { id: 'analytics', label: 'سجل المشاهدات', icon: BarChart3, show: canManageAdminActions(role) },
     { id: 'roles', label: 'إدارة المستخدمين والصلاحيات', icon: Shield, show: canManageUsersSection(role) },
     { id: 'logs', label: 'سجل العمليات', icon: History, show: canManageAdminActions(role) },
+    { id: 'gmail', label: 'ربط Gmail', icon: Mail, show: role === 'super_admin' && ownership?.ownerUid === user?.uid },
   ];
 
   const isEditing = editingBook !== null;
@@ -2344,6 +2350,8 @@ export function AdminDashboard({
               errorMessage={sectionErrors.analytics}
               onRefresh={loadDashboardData}
             />
+          ) : section === 'gmail' ? (
+            <AdminGmailPanel email={user?.email || ''} />
           ) : section === 'roles' ? (
             <AdminUsersPanel
               user={user}
