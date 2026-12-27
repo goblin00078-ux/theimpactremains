@@ -12,6 +12,7 @@ import {
   Clock,
   Heart,
   LayoutGrid,
+  Lock,
   LogOut,
   Moon,
   QrCode,
@@ -665,8 +666,17 @@ export function LibraryView({
                 onClick={() => onOpenBook(primaryBook.id)}
                 className="btn-brass inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-xl px-6 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                <BookOpen className="h-4 w-4" />
-                {primaryPage > 1 ? 'متابعة القراءة' : 'ابدأ قراءة يبقى الأثر'}
+                {primaryBook.isPaid ? (
+                  <>
+                    <Lock className="h-4 w-4" />
+                    <span>شراء الكتاب · {formatBookPrice(primaryBook.price, primaryBook.currency)}</span>
+                  </>
+                ) : (
+                  <>
+                    <BookOpen className="h-4 w-4" />
+                    {primaryPage > 1 ? 'متابعة القراءة' : 'ابدأ قراءة يبقى الأثر'}
+                  </>
+                )}
               </motion.button>
 
               {primaryBook.showShareQr !== false && (
@@ -715,7 +725,12 @@ export function LibraryView({
                 onClick={() => onOpenBook(primaryBook.id)}
                 aria-label={`فتح كتاب ${primaryBook.title}`}
                 data-protected-media="true"
-                className="group relative w-[184px] shrink-0 select-none overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] shadow-[0_30px_60px_-18px_rgba(0,0,0,0.28)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] sm:w-[216px]"
+                className={cn(
+                  'group relative w-[184px] shrink-0 select-none overflow-hidden rounded-lg border bg-[var(--surface-solid)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] sm:w-[216px]',
+                  primaryBook.isPaid
+                    ? 'border-[#d4a96a]/75 shadow-[0_30px_60px_-16px_rgba(167,120,57,0.42)] ring-1 ring-[#d4a96a]/45'
+                    : 'border-[var(--border-hairline)] shadow-[0_30px_60px_-18px_rgba(0,0,0,0.28)]'
+                )}
               >
                 {primaryBook.coverThumbUrl ? (
                   <img
@@ -735,7 +750,8 @@ export function LibraryView({
                   className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-black/22 to-transparent"
                 />
                 {primaryBook.isPaid && (
-                  <span className="absolute left-2 top-2 z-20 rounded-md border border-[#e7c687]/70 bg-[#18130d]/88 px-2 py-0.5 text-[10px] font-semibold text-[#f3d494] backdrop-blur-xs">
+                  <span className="absolute left-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-[#e7c687]/80 bg-[#18130d]/92 px-2 py-0.5 text-[10px] font-bold text-[#f3d494] shadow-md backdrop-blur-xs">
+                    <Lock className="h-2.5 w-2.5 shrink-0" />
                     {formatBookPrice(primaryBook.price, primaryBook.currency)}
                   </span>
                 )}
@@ -816,7 +832,9 @@ export function LibraryView({
                         'group relative shrink-0 cursor-pointer select-none overflow-hidden rounded-lg border bg-[var(--surface-solid)] transition-shadow duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]',
                         widthClass,
                         overlapClass,
-                        isCenter
+                        book.isPaid
+                          ? 'border-[#d4a96a]/80 shadow-[0_24px_48px_-14px_rgba(167,120,57,0.44)] ring-1 ring-[#d4a96a]/45'
+                          : isCenter
                           ? 'border-[var(--accent)]/45 shadow-[0_30px_60px_-14px_rgba(0,0,0,0.42)]'
                           : 'border-[var(--border-hairline)] opacity-92 shadow-[0_18px_36px_-14px_rgba(0,0,0,0.34)] hover:opacity-100'
                       )}
@@ -837,7 +855,8 @@ export function LibraryView({
                         className="pointer-events-none absolute inset-y-0 right-0 w-2.5 bg-gradient-to-l from-black/26 to-transparent"
                       />
                       {book.isPaid && (
-                        <span className="absolute left-1.5 top-1.5 z-20 rounded border border-[#e7c687]/70 bg-[#18130d]/88 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#f3d494] backdrop-blur-xs">
+                        <span className="absolute left-1.5 top-1.5 z-20 inline-flex items-center gap-0.5 rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1.5 py-0.5 text-[9px] font-bold leading-none text-[#f3d494] shadow backdrop-blur-xs">
+                          <Lock className="h-2.5 w-2.5 shrink-0" />
                           {formatBookPrice(book.price, book.currency)}
                         </span>
                       )}
@@ -1170,7 +1189,9 @@ export function LibraryView({
                                       className={cn(
                                         'relative z-10 flex-1 select-none overflow-hidden rounded-r-[3px] rounded-l-[1px] border shadow-[-4px_10px_18px_-6px_rgba(0,0,0,0.42)] sm:rounded-r-[4px] sm:shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
                                         isAvailable
-                                          ? 'border-black/15'
+                                          ? book.isPaid
+                                            ? 'border-[#d4a96a]/80 ring-1 ring-[#d4a96a]/45'
+                                            : 'border-black/15'
                                           : 'border-dashed border-white/25',
                                         isPreviewing && 'ring-1 ring-[var(--accent)]/60'
                                       )}
@@ -1200,7 +1221,8 @@ export function LibraryView({
                                           )}
                                         />
                                         {book.isPaid && (
-                                          <span className="absolute left-1 top-1 z-20 rounded border border-[#e7c687]/75 bg-[#18130d]/88 px-1 py-0.5 text-[8px] font-semibold leading-none text-[#f3d494] backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
+                                          <span className="absolute left-1 top-1 z-20 inline-flex items-center gap-0.5 rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1 py-0.5 text-[8px] font-bold leading-none text-[#f3d494] shadow backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
+                                            <Lock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
                                             {formatBookPrice(book.price, book.currency)}
                                           </span>
                                         )}
@@ -1329,8 +1351,9 @@ export function LibraryView({
                                     {isAvailable ? (
                                       <>
                                         {book.isPaid ? (
-                                          <span className="font-mono-num truncate font-semibold text-amber-700 dark:text-amber-300">
-                                            {formatBookPrice(book.price, book.currency)}
+                                          <span className="font-mono-num inline-flex items-center gap-0.5 truncate font-bold text-amber-700 dark:text-amber-300">
+                                            <Lock className="h-2.5 w-2.5 shrink-0" />
+                                            <span>{formatBookPrice(book.price, book.currency)}</span>
                                           </span>
                                         ) : p >= 86 ? (
                                           <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400">

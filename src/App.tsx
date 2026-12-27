@@ -98,6 +98,7 @@ import { LibraryView } from './components/LibraryView';
 import { PrivacyModal } from './components/PrivacyModal';
 import { ReleaseAlertModal } from './components/ReleaseAlertModal';
 import { CompletionCertificateModal } from './components/CompletionCertificateModal';
+import { PaidBookModal } from './components/PaidBookModal';
 import { useContentProtection } from './hooks/useContentProtection';
 
 import { lazyWithRetry } from './lib/lazyWithRetry';
@@ -182,6 +183,7 @@ function ReaderApp() {
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [certificateOpen, setCertificateOpen] = useState(false);
   const [alertBook, setAlertBook] = useState<LibraryBookEntry | null>(null);
+  const [lockedPaidBook, setLockedPaidBook] = useState<LibraryBookEntry | null>(null);
   const [libraryShareBookId, setLibraryShareBookId] = useState<string | null>(null);
   const [wishlistIds, setWishlistIds] = useState<string[]>(() => loadLocalWishlist());
   const [subscribedBookIds, setSubscribedBookIds] = useState<string[]>(() =>
@@ -261,7 +263,12 @@ function ReaderApp() {
       if (rawUrlBook) {
         const matched = getBookById(rawUrlBook, merged);
         if (matched && matched.status === 'available') {
-          setActiveBookId((prev) => prev ?? matched.id);
+          if (matched.isPaid) {
+            setLockedPaidBook(matched);
+            setActiveBookId((prev) => (prev === matched.id ? null : prev));
+          } else {
+            setActiveBookId((prev) => prev ?? matched.id);
+          }
         }
       }
     } catch (error) {
@@ -375,7 +382,12 @@ function ReaderApp() {
         setAdminView(false);
         const raw = getRawBookIdFromUrl();
         const matched = raw ? getBookById(raw, catalogBooks) : null;
-        setActiveBookId(matched && matched.status === 'available' ? matched.id : null);
+        if (matched && matched.status === 'available' && matched.isPaid) {
+          setActiveBookId(null);
+          setLockedPaidBook(matched);
+        } else {
+          setActiveBookId(matched && matched.status === 'available' ? matched.id : null);
+        }
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -416,6 +428,10 @@ function ReaderApp() {
     (bookId: string) => {
       const target = getBookById(bookId, catalogBooks);
       if (!target || target.status !== 'available') return;
+      if (target.isPaid) {
+        setLockedPaidBook(target);
+        return;
+      }
       const openSeq = ++openBookSeqRef.current;
       registerPreviewBook(null);
       setPreviewBook(null);
@@ -455,6 +471,15 @@ function ReaderApp() {
     },
     [catalogBooks, user, cloudReady, showToast]
   );
+
+  // Hard guard: never keep a paid book open outside admin preview mode
+  useEffect(() => {
+    if (!adminView && activeBook && activeBook.isPaid && !previewBook) {
+      setLockedPaidBook(activeBook);
+      setActiveBookId(null);
+      syncUrlToLibrary();
+    }
+  }, [adminView, activeBook, previewBook]);
 
   const handleBackToLibrary = useCallback(() => {
     if (document.fullscreenElement) {
@@ -1268,6 +1293,14 @@ setAuthLoading(false);
           onClose={() => setPrivacyOpen(false)}
           onDeleteAllData={handleDeleteAllData}
         />
+        <PaidBookModal
+          book={lockedPaidBook}
+          userEmail={user?.email}
+          isAdminUser={isAdminUser}
+          onSignIn={handleSignIn}
+          onAdminPreview={handlePreviewBookFromAdmin}
+          onClose={() => setLockedPaidBook(null)}
+        />
         <Toaster
           position="bottom-center"
           dir="rtl"
@@ -1431,7 +1464,14 @@ setAuthLoading(false);
               zoom={zoom}
               bookmarkedPages={bookmarkedPages}
               hideSideArrows={useSideRails}
-              showWatermark={Boolean(prefs.watermarkEnabled)}
+              showWatermark={Boolean(prefs.watermarkEnabled || activeBook?.isPaid)}
+              watermarkText={
+                activeBook?.isPaid
+                  ? user?.email
+                    ? `مكتبة الأثر · ${user.email}`
+                    : 'مكتبة الأثر · إصدار مدفوع'
+                  : undefined
+              }
               onPageChange={setCurrentPage}
               onFlipSound={handleFlipSound}
               onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}
