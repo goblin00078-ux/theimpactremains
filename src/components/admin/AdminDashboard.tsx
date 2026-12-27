@@ -7,9 +7,7 @@ import {
   Bell,
   BookOpen,
   Clock,
-  Download,
   Edit3,
-  ExternalLink,
   Eye,
   FolderOpen,
   Grid,
@@ -21,9 +19,6 @@ import {
   LogOut,
   Menu,
   Moon,
-  MoreHorizontal,
-  PanelRightClose,
-  PanelRightOpen,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -96,7 +91,6 @@ import { AdminAuditLogsPanel } from './AdminAuditLogsPanel';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { AdminGmailPanel } from './AdminGmailPanel';
 import { AdminAboutPanel } from './AdminAboutPanel';
-import { AdminCommandPalette } from './AdminCommandPalette';
 
 type AdminSection =
   | 'overview'
@@ -145,9 +139,6 @@ export function AdminDashboard({
   const [acceptingFlow, setAcceptingFlow] = useState(false);
   const [section, setSection] = useState<AdminSection>('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
 
   const [books, setBooks] = useState<CmsBookRecord[]>([]);
   const [categories, setCategories] = useState<CmsCategoryRecord[]>([]);
@@ -368,7 +359,6 @@ export function AdminDashboard({
       }
 
       setSectionErrors(nextErrors);
-      setLastSyncedAtMs(Date.now());
 
       if (Object.keys(nextErrors).length > 0) {
         showToast('تعذر تحميل بعض أقسام لوحة التحكم. يرجى المحاولة مرة أخرى.', 'error');
@@ -386,75 +376,6 @@ export function AdminDashboard({
       void loadDashboardData();
     }
   }, [actor, loadDashboardData]);
-
-  // Global Ctrl+K / Cmd+K shortcut for quick command palette navigation
-  useEffect(() => {
-    if (!actor) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCommandPaletteOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [actor]);
-
-  const handleExportBooksCsv = useCallback(
-    (rows: CmsBookRecord[]) => {
-      if (rows.length === 0) {
-        showToast('لا توجد كتب لتصديرها في العرض الحالي.', 'info');
-        return;
-      }
-      const escapeCsvCell = (val: string | number | boolean): string => {
-        const raw = String(val ?? '');
-        const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-        return `"${safe.replaceAll('"', '""')}"`;
-      };
-      const headers = [
-        'المعرف',
-        'العنوان',
-        'المؤلف',
-        'التصنيف',
-        'الحالة',
-        'مميز بالواجهة',
-        'عدد الصفحات',
-        'سنة النشر',
-        'الترتيب',
-      ];
-      const lines = [
-        headers.map(escapeCsvCell).join(','),
-        ...rows.map((b) =>
-          [
-            b.id,
-            b.title,
-            b.author,
-            b.category,
-            STATUS_LABELS_AR[b.status],
-            b.featuredOnHome ? 'نعم' : 'لا',
-            b.totalPages || 0,
-            b.year,
-            b.sortOrder,
-          ]
-            .map(escapeCsvCell)
-            .join(',')
-        ),
-      ];
-      const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], {
-        type: 'text/csv;charset=utf-8;',
-      });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `al-athar-books-${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-      showToast(`تم تصدير ${rows.length} كتاب إلى ملف CSV.`, 'success');
-    },
-    [showToast]
-  );
 
   const filteredBooks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1130,40 +1051,20 @@ export function AdminDashboard({
   const navItems: Array<{
     id: AdminSection;
     label: string;
-    shortLabel: string;
-    group: string;
     icon: typeof LayoutDashboard;
-    count?: number;
-    highlightCount?: boolean;
     show: boolean;
   }> = [
-    { id: 'overview', label: 'نظرة عامة', shortLabel: 'الرئيسية', group: 'المكتبة والمحتوى', icon: LayoutDashboard, show: true },
-    { id: 'books', label: 'إدارة الكتب', shortLabel: 'الكتب', group: 'المكتبة والمحتوى', icon: BookOpen, count: stats.liveTotal, show: true },
-    { id: 'categories', label: 'التصنيفات', shortLabel: 'التصنيفات', group: 'المكتبة والمحتوى', icon: FolderOpen, count: categories.length, show: true },
-    { id: 'authors', label: 'المؤلفون', shortLabel: 'المؤلفون', group: 'المكتبة والمحتوى', icon: Users, count: authors.length, show: true },
-    { id: 'subscribers', label: 'تنبيهات الإصدارات', shortLabel: 'التنبيهات', group: 'التفاعل والتحليلات', icon: Bell, count: stats.activeAlertsCount > 0 ? stats.activeAlertsCount : undefined, show: true },
-    { id: 'analytics', label: 'سجل المشاهدات', shortLabel: 'التحليلات', group: 'التفاعل والتحليلات', icon: BarChart3, show: canManageAdminActions(role) },
-    {
-      id: 'roles',
-      label: 'إدارة المستخدمين والصلاحيات',
-      shortLabel: 'الفريق',
-      group: 'الإدارة والنظام',
-      icon: Shield,
-      count: stats.pendingInvitesCount > 0 ? stats.pendingInvitesCount : undefined,
-      highlightCount: stats.pendingInvitesCount > 0,
-      show: canManageUsersSection(role),
-    },
-    { id: 'logs', label: 'سجل العمليات', shortLabel: 'العمليات', group: 'الإدارة والنظام', icon: History, show: canManageAdminActions(role) },
-    { id: 'gmail', label: 'ربط Gmail', shortLabel: 'Gmail', group: 'الإدارة والنظام', icon: Mail, show: role === 'super_admin' && ownership?.ownerUid === user?.uid },
-    { id: 'about', label: 'حول', shortLabel: 'حول', group: 'الإدارة والنظام', icon: Info, show: true },
+    { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard, show: true },
+    { id: 'books', label: 'إدارة الكتب', icon: BookOpen, show: true },
+    { id: 'categories', label: 'التصنيفات', icon: FolderOpen, show: true },
+    { id: 'authors', label: 'المؤلفون', icon: Users, show: true },
+    { id: 'subscribers', label: 'تنبيهات الإصدارات', icon: Bell, show: true },
+    { id: 'analytics', label: 'سجل المشاهدات', icon: BarChart3, show: canManageAdminActions(role) },
+    { id: 'roles', label: 'إدارة المستخدمين والصلاحيات', icon: Shield, show: canManageUsersSection(role) },
+    { id: 'logs', label: 'سجل العمليات', icon: History, show: canManageAdminActions(role) },
+    { id: 'gmail', label: 'ربط Gmail', icon: Mail, show: role === 'super_admin' && ownership?.ownerUid === user?.uid },
+    { id: 'about', label: 'حول', icon: Info, show: true },
   ];
-
-  const visibleNavItems = navItems.filter((i) => i.show);
-  const navGroups = ['المكتبة والمحتوى', 'التفاعل والتحليلات', 'الإدارة والنظام'];
-  const currentNavItem = visibleNavItems.find((n) => n.id === section);
-  const lastSyncedLabel = lastSyncedAtMs
-    ? new Date(lastSyncedAtMs).toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })
-    : null;
 
   const isEditing = editingBook !== null;
 
@@ -1171,118 +1072,62 @@ export function AdminDashboard({
     <div dir="rtl" className="fixed inset-0 flex overflow-hidden bg-[var(--canvas)] text-[var(--ink)]">
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px] lg:hidden"
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 right-0 z-50 flex flex-col border-l border-[var(--border-hairline)] bg-[var(--surface-solid)] transition-all duration-200 lg:static lg:translate-x-0 ${
-          sidebarCollapsed ? 'w-64 lg:w-[74px]' : 'w-64'
-        } ${sidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}
+        className={`fixed inset-y-0 right-0 z-50 flex w-64 flex-col border-l border-[var(--border-hairline)] bg-[var(--surface-solid)] transition-transform lg:static lg:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : 'translate-x-full'
+        }`}
       >
-        <div
-          className={`flex h-16 items-center border-b border-[var(--border-hairline)] ${
-            sidebarCollapsed ? 'justify-between px-5 lg:justify-center lg:px-2' : 'justify-between px-5'
-          }`}
-        >
-          <div className={sidebarCollapsed ? 'lg:hidden' : ''}>
+        <div className="flex h-16 items-center justify-between border-b border-[var(--border-hairline)] px-5">
+          <div>
             <div className="text-sm font-bold text-[var(--ink)]">{LIBRARY_BRAND.title}</div>
             <div className="text-[11px] text-[var(--accent)]">لوحة التحكم الإدارية</div>
           </div>
 
           <button
             type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            aria-label={sidebarCollapsed ? 'توسيع القائمة الجانبية' : 'طي القائمة الجانبية'}
-            title={sidebarCollapsed ? 'توسيع القائمة' : 'طي القائمة'}
-            className="icon-btn hidden h-8 w-8 rounded-lg lg:flex"
-          >
-            {sidebarCollapsed ? (
-              <PanelRightOpen className="h-4 w-4" />
-            ) : (
-              <PanelRightClose className="h-4 w-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
             onClick={() => setSidebarOpen(false)}
             className="icon-btn h-8 w-8 rounded-lg lg:hidden"
-            aria-label="إغلاق القائمة"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <nav className="quiet-scroll flex-1 space-y-4 overflow-y-auto p-3">
-          {navGroups.map((groupName) => {
-            const items = visibleNavItems.filter((i) => i.group === groupName);
-            if (items.length === 0) return null;
-            return (
-              <div key={groupName} className="space-y-1">
-                <div
-                  className={`px-3 pb-1 text-[10px] font-semibold tracking-wide text-[var(--ink-muted)]/85 ${
-                    sidebarCollapsed ? 'lg:hidden' : ''
+        <nav className="flex-1 space-y-1 overflow-y-auto quiet-scroll p-3">
+          {navItems
+            .filter((i) => i.show)
+            .map((item) => {
+              const Icon = item.icon;
+              const active = !isEditing && section === item.id;
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setEditingBook(null);
+                    setSection(item.id);
+                    setSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                    active
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]'
                   }`}
                 >
-                  {groupName}
-                </div>
-                {items.map((item) => {
-                  const Icon = item.icon;
-                  const active = !isEditing && section === item.id;
-
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setEditingBook(null);
-                        setSection(item.id);
-                        setSidebarOpen(false);
-                      }}
-                      title={sidebarCollapsed ? item.label : undefined}
-                      className={`group flex w-full items-center rounded-xl text-sm font-medium transition ${
-                        sidebarCollapsed
-                          ? 'gap-2.5 px-3 py-2.5 lg:justify-center lg:px-0'
-                          : 'justify-between gap-2 px-3 py-2.5'
-                      } ${
-                        active
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon className="h-4 w-4 shrink-0" />
-                        <span className={`truncate ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-                          {item.label}
-                        </span>
-                      </span>
-                      {typeof item.count === 'number' && (
-                        <span
-                          className={`shrink-0 font-mono-num text-[11px] font-semibold ${
-                            sidebarCollapsed ? 'lg:hidden' : ''
-                          } ${
-                            item.highlightCount
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : active
-                              ? 'text-[var(--accent)]'
-                              : 'text-[var(--ink-muted)]/75'
-                          }`}
-                        >
-                          {item.count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
+                  <Icon className="h-4 w-4" />
+                  {item.label}
+                </button>
+              );
+            })}
         </nav>
 
-        <div className="space-y-1.5 border-t border-[var(--border-hairline)] p-3 text-xs">
-          <div className={`rounded-xl bg-[var(--surface-elevated)] px-3 py-2.5 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+        <div className="space-y-2 border-t border-[var(--border-hairline)] p-3 text-xs">
+          <div className="rounded-xl bg-[var(--surface-elevated)] px-3 py-2.5">
             <div className="truncate font-semibold text-[var(--ink)]">
               {user.displayName || user.email}
             </div>
@@ -1294,13 +1139,10 @@ export function AdminDashboard({
           <button
             type="button"
             onClick={onExitToLibrary}
-            title="العودة إلى المكتبة العامة"
-            className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-[var(--ink-muted)] transition hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)] ${
-              sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''
-            }`}
+            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]"
           >
-            <ArrowRight className="h-4 w-4 shrink-0" />
-            <span className={sidebarCollapsed ? 'lg:hidden' : ''}>العودة إلى المكتبة العامة</span>
+            <ArrowRight className="h-4 w-4" />
+            العودة إلى المكتبة العامة
           </button>
 
           <button
@@ -1310,72 +1152,34 @@ export function AdminDashboard({
                 console.error('[AdminDashboard] Sign-out failed:', error);
               });
             }}
-            title="تسجيل الخروج"
-            className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-red-700 transition hover:bg-red-500/8 dark:text-red-400 ${
-              sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''
-            }`}
+            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-red-700 hover:bg-red-500/8 dark:text-red-400"
           >
-            <LogOut className="h-4 w-4 shrink-0" />
-            <span className={sidebarCollapsed ? 'lg:hidden' : ''}>تسجيل الخروج</span>
+            <LogOut className="h-4 w-4" />
+            تسجيل الخروج
           </button>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto quiet-scroll">
-        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--surface)] px-4 backdrop-blur-md sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--surface)] px-4 backdrop-blur-md sm:px-6">
+          <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="icon-btn h-9 w-9 shrink-0 rounded-xl lg:hidden"
+              className="icon-btn h-9 w-9 rounded-xl lg:hidden"
               aria-label="القائمة"
             >
               <Menu className="h-4 w-4" />
             </button>
 
-            <div className="min-w-0">
-              <div className="hidden items-center gap-1.5 text-[11px] text-[var(--ink-muted)] sm:flex">
-                <span>لوحة الإدارة</span>
-                <span aria-hidden="true">/</span>
-                <span className="truncate">{isEditing ? 'إدارة الكتب' : currentNavItem?.group}</span>
-              </div>
-              <h1 className="truncate text-sm font-bold text-[var(--ink)] sm:text-base">
-                {isEditing
-                  ? editingBook === 'new'
-                    ? 'إضافة كتاب جديد'
-                    : 'تحرير الكتاب'
-                  : currentNavItem?.label || 'لوحة الإدارة'}
-              </h1>
-            </div>
+            <h1 className="text-base font-bold text-[var(--ink)] sm:text-lg">
+              {isEditing
+                ? 'محرر الكتاب'
+                : navItems.find((n) => n.id === section)?.label || 'لوحة الإدارة'}
+            </h1>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {/* Command palette trigger */}
-            <button
-              type="button"
-              onClick={() => setCommandPaletteOpen(true)}
-              aria-label="بحث وانتقال سريع"
-              title="بحث وانتقال سريع (Ctrl+K)"
-              className="flex h-9 items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 text-xs text-[var(--ink-muted)] transition hover:border-[var(--accent)] hover:text-[var(--ink)] sm:px-3"
-            >
-              <Search className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden md:inline">بحث سريع...</span>
-              <span className="hidden rounded border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-muted)] lg:inline">
-                ⌘K
-              </span>
-            </button>
-
-            {canEditContent(role) && !isEditing && (
-              <button
-                type="button"
-                onClick={() => setEditingBook('new')}
-                className="btn-brass hidden h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold sm:inline-flex"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                كتاب جديد
-              </button>
-            )}
-
+          <div className="flex items-center gap-2">
             {!isEditing && (
               <button
                 type="button"
@@ -1383,7 +1187,7 @@ export function AdminDashboard({
                 disabled={loading}
                 className="icon-btn h-9 w-9 rounded-xl disabled:opacity-50"
                 aria-label="تحديث البيانات"
-                title={lastSyncedLabel ? `تحديث البيانات (آخر تحديث ${lastSyncedLabel})` : 'تحديث البيانات'}
+                title="تحديث البيانات"
               >
                 <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
@@ -1391,27 +1195,16 @@ export function AdminDashboard({
 
             <button
               type="button"
-              onClick={onExitToLibrary}
-              className="icon-btn hidden h-9 w-9 rounded-xl sm:flex"
-              aria-label="فتح المكتبة العامة"
-              title="فتح المكتبة العامة"
-            >
-              <ExternalLink className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
               onClick={onToggleTheme}
               className="icon-btn h-9 w-9 rounded-xl"
               aria-label="تبديل المظهر"
-              title={theme === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 sm:p-6 lg:pb-8">
+        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6">
           {isEditing ? (
             <AdminBookEditor
               actor={actor}
@@ -1442,55 +1235,6 @@ export function AdminDashboard({
                   ))}
                 </div>
               )}
-
-              {/* Executive greeting & quick actions strip */}
-              <div className="flex flex-col gap-3 border-b border-[var(--border-hairline)] pb-4 sm:flex-row sm:items-end sm:justify-between">
-                <div className="min-w-0">
-                  <h2 className="truncate text-lg font-bold text-[var(--ink)] sm:text-xl">
-                    مرحباً، {user.displayName?.split(' ')[0] || 'مدير المكتبة'}
-                  </h2>
-                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[var(--ink-muted)]">
-                    <span>{ROLE_LABELS_AR[role]}</span>
-                    {lastSyncedLabel && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>آخر تحديث {lastSyncedLabel}</span>
-                      </>
-                    )}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {canEditContent(role) && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setEditingBook('new')}
-                        className="btn-brass inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        إضافة كتاب
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCreateUpcomingDraft}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                      >
-                        <Clock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                        إصدار قريباً
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleExportBooksCsv(books)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-medium text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    تصدير CSV
-                  </button>
-                </div>
-              </div>
 
               {/* Primary Library Catalog KPIs (CMS + unimported core editions) */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
@@ -2127,57 +1871,6 @@ export function AdminDashboard({
             </div>
           ) : section === 'books' ? (
             <div className="space-y-5">
-              {/* Status Segmented Tabs + Quick Count */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] p-1">
-                  {[
-                    { id: 'all' as const, label: 'الكل', count: stats.cmsTotal },
-                    { id: 'published' as const, label: 'منشورة', count: stats.cmsPublished },
-                    { id: 'coming-soon' as const, label: 'قريباً', count: stats.cmsComingSoon },
-                    { id: 'draft' as const, label: 'مسودات', count: stats.drafts },
-                    { id: 'archived' as const, label: 'مؤرشفة', count: stats.archived },
-                  ].map((tab) => {
-                    const active = statusFilter === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setStatusFilter(tab.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                          active
-                            ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
-                            : 'text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        <span>{tab.label}</span>
-                        <span className="font-mono-num text-[10px] opacity-80">{tab.count}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
-                  <span>
-                    عرض <strong className="font-mono-num text-[var(--ink)]">{filteredBooks.length}</strong> من{' '}
-                    <span className="font-mono-num">{books.length}</span>
-                  </span>
-                  {(searchQuery.trim() || statusFilter !== 'all' || categoryFilter !== 'all') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setStatusFilter('all');
-                        setCategoryFilter('all');
-                      }}
-                      className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      مسح التصفية
-                    </button>
-                  )}
-                </div>
-              </div>
-
               <div className="luxury-panel flex flex-wrap items-center gap-3 rounded-2xl p-4">
                 <div className="relative min-w-[200px] flex-1">
                   <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
@@ -2188,6 +1881,18 @@ export function AdminDashboard({
                     className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] py-2 pl-3 pr-9 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
+
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as 'all' | CmsBookStatus)}
+                  className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+                >
+                  <option value="all">جميع الحالات</option>
+                  <option value="published">منشور</option>
+                  <option value="draft">مسودة</option>
+                  <option value="coming-soon">قريباً</option>
+                  <option value="archived">مؤرشف</option>
+                </select>
 
                 <select
                   value={categoryFilter}
@@ -2246,16 +1951,6 @@ export function AdminDashboard({
                     <Grid className="h-3.5 w-3.5" />
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleExportBooksCsv(filteredBooks)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-medium text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                  title="تصدير الكتب المعروضة إلى CSV"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  CSV
-                </button>
 
                 {canEditContent(role) && (
                   <button
@@ -2710,78 +2405,15 @@ export function AdminDashboard({
         />
       )}
 
-      {/* Mobile Bottom Quick Navigation */}
-      <nav
-        aria-label="التنقل السريع"
-        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--border-hairline)] bg-[var(--surface-solid)]/95 px-2 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-md lg:hidden"
-      >
-        {(
-          [
-            { id: 'overview' as const, label: 'الرئيسية', icon: LayoutDashboard },
-            { id: 'books' as const, label: 'الكتب', icon: BookOpen },
-            { id: 'categories' as const, label: 'التصنيفات', icon: FolderOpen },
-            { id: 'about' as const, label: 'حول', icon: Info },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = !isEditing && section === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setEditingBook(null);
-                setSection(tab.id);
-              }}
-              className={`flex min-w-[56px] flex-col items-center gap-0.5 rounded-xl px-2 py-1 text-[10px] font-semibold transition ${
-                active ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setSidebarOpen(true)}
-          className="flex min-w-[56px] flex-col items-center gap-0.5 rounded-xl px-2 py-1 text-[10px] font-semibold text-[var(--ink-muted)] transition hover:text-[var(--ink)]"
-        >
-          <MoreHorizontal className="h-4 w-4" />
-          <span>المزيد</span>
-        </button>
-      </nav>
-
-      <AdminCommandPalette
-        open={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-        navItems={visibleNavItems}
-        books={books}
-        categories={categories}
-        authors={authors}
-        canEdit={canEditContent(role)}
-        theme={theme}
-        onSelectSection={(id) => {
-          setEditingBook(null);
-          setSection(id as AdminSection);
-        }}
-        onEditBook={(book) => setEditingBook(book)}
-        onNewBook={() => setEditingBook('new')}
-        onNewUpcoming={handleCreateUpcomingDraft}
-        onRefresh={() => void loadDashboardData()}
-        onToggleTheme={onToggleTheme}
-        onExitToLibrary={onExitToLibrary}
-      />
-
       {canEditContent(role) && !isEditing && (
         <button
           type="button"
           onClick={() => setEditingBook('new')}
           aria-label="إضافة كتاب جديد"
           title="إضافة كتاب جديد"
-          className="btn-brass fixed bottom-20 left-4 z-40 flex h-12 w-12 items-center justify-center rounded-2xl shadow-2xl transition-transform hover:scale-105 active:scale-95 sm:h-14 sm:w-14 lg:bottom-6 lg:left-6"
+          className="btn-brass fixed bottom-5 left-5 z-40 flex h-14 w-14 items-center justify-center rounded-2xl shadow-2xl transition-transform hover:scale-105 active:scale-95"
         >
-          <BookOpen className="h-5 w-5 sm:h-6 sm:w-6" />
+          <BookOpen className="h-6 w-6" />
           <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--canvas)] bg-white text-[var(--accent)] shadow-sm">
             <Plus className="h-3 w-3 stroke-[3]" />
           </span>
@@ -2791,7 +2423,7 @@ export function AdminDashboard({
       {toast && (
         <div
           dir="rtl"
-          className={`fixed bottom-36 left-4 z-[100] max-w-[calc(100vw-2rem)] rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xl lg:bottom-24 lg:left-6 ${
+          className={`fixed bottom-24 left-5 z-[100] rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xl ${
             toast.kind === 'success'
               ? 'bg-emerald-700'
               : toast.kind === 'error'
