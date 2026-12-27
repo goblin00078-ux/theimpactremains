@@ -372,7 +372,7 @@ export function AdminAuthorsPanel({
               type="button"
               disabled={!canEdit || saving || uploadingPhoto}
               onClick={() => void handleSave()}
-              className="btn-brass flex-1 rounded-xl py-2.5 text-xs font-semibold disabled:opacity-50"
+              className="admin-btn-primary flex-1 !py-2"
             >
               {saving ? 'جارٍ الحفظ...' : editing ? 'حفظ التعديلات' : 'إضافة المؤلف'}
             </button>
@@ -380,7 +380,7 @@ export function AdminAuthorsPanel({
               <button
                 type="button"
                 onClick={resetForm}
-                className="rounded-xl border border-[var(--border-hairline)] px-3 py-2.5 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                className="admin-btn !py-2"
               >
                 إلغاء
               </button>

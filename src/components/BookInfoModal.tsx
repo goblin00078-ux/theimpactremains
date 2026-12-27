@@ -7,6 +7,7 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useOfflinePack } from '../hooks/useOfflinePack';
 import { PWAInstallButton } from './PWAInstallButton';
 import { IsbnBarcode } from './IsbnBarcode';
+import { formatBookPrice } from '../lib/bookPricing';
 
 interface BookInfoModalProps {
   open: boolean;
@@ -126,6 +127,21 @@ export function BookInfoModal({
                   <p className="mt-1 text-xs text-[var(--ink-muted)] sm:text-sm">
                     المؤلف: {book.author}
                   </p>
+                  {book.isPaid && (
+                    <div className="mt-2 flex justify-center sm:justify-start">
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-600/35 bg-amber-500/12 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
+                        <span>إصدار مدفوع</span>
+                        {typeof book.price === 'number' && book.price > 0 && (
+                          <>
+                            <span aria-hidden="true">•</span>
+                            <span className="font-mono-num">
+                              {formatBookPrice(book.price, book.currency)}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                  )}
                   <p className="mt-3 text-[13px] leading-relaxed text-[var(--ink)]/90 sm:mt-4 sm:text-sm">
                     {book.summary}
                   </p>

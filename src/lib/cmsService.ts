@@ -140,7 +140,7 @@ function toMillis(val: unknown): number {
 }
 
 function sanitizeUrl(url: string): string {
-  const trimmed = (url || '').trim().slice(0, 1000);
+  const trimmed = (url || '').replace(/[\r\n]+/g, '').trim().slice(0, 1000);
   if (
     trimmed === '' ||
     trimmed.startsWith('https://') ||
@@ -1460,6 +1460,12 @@ function mapDocToCmsBook(id: string, data: Record<string, unknown>): CmsBookReco
     offlineEnabled: data.offlineEnabled !== false,
     showPdfDownload: data.showPdfDownload !== false,
     showShareQr: data.showShareQr !== false,
+    isPaid: Boolean(data.isPaid),
+    price:
+      typeof data.price === 'number' && Number.isFinite(data.price)
+        ? Math.max(0, Math.min(100000, Math.round(data.price * 100) / 100))
+        : 0,
+    currency: String(data.currency || 'SAR').trim().toUpperCase().slice(0, 12) || 'SAR',
     title: String(data.title || ''),
     subtitle: String(data.subtitle || ''),
     author: String(data.author || ''),
@@ -1564,6 +1570,235 @@ export async function getCatalogBook(bookId: string): Promise<CmsBookRecord | nu
   }
 }
 
+const CATALOG_BOOK_REQUIRED_KEYS = [
+  'id', 'slug', 'orderNumber', 'sortOrder', 'status', 'featuredOnHome',
+  'offlineEnabled', 'title', 'subtitle', 'author', 'publisher', 'category',
+  'keywords', 'summary', 'year', 'edition', 'city', 'language', 'isbn',
+  'depositNumber', 'totalPages', 'printedPagesCount', 'coverUrl',
+  'coverThumbUrl', 'coverStoragePath', 'coverThumbStoragePath', 'pdfUrl',
+  'pdfStoragePath', 'pdfFilename', 'wordmarkDarkUrl', 'wordmarkLightUrl',
+  'themeKey', 'scheduledPublishAt', 'createdBy', 'createdAt', 'updatedAt',
+] as const;
+
+const CATALOG_BOOK_ALLOWED_KEYS = new Set<string>([
+  ...CATALOG_BOOK_REQUIRED_KEYS,
+  'showPdfDownload',
+  'showShareQr',
+  'isPaid',
+  'price',
+  'currency',
+  'isbnBarcodeUrl',
+  'isbnBarcodeStoragePath',
+  'customColor',
+]);
+
+function isFirestoreTimestampLike(val: unknown): boolean {
+  return (
+    val instanceof Timestamp ||
+    (typeof val === 'object' && val !== null && typeof (val as { toMillis?: unknown }).toMillis === 'function')
+  );
+}
+
+function checkSafeUrlRule(val: unknown): boolean {
+  return (
+    typeof val === 'string' &&
+    val.length <= 1000 &&
+    (val === '' || /^https:\/\/.*$/.test(val) || /^\.\/.*$/.test(val) || /^\/.*$/.test(val))
+  );
+}
+
+/**
+ * Logs non-sensitive rule-check diagnostics (key names, types, lengths, predicate booleans only)
+ * when a CatalogBook update fails, without ever logging emails, UIDs, URLs, or text content.
+ */
+function logCatalogBookRuleDiagnostics(
+  source: 'saveCatalogBook' | 'updateCatalogBookStatus' | 'updateCatalogBookFeatured',
+  bookId: string,
+  actor: AdminActor,
+  existingData: Record<string, unknown> | null,
+  patch: Record<string, unknown>,
+  rawError?: unknown
+): void {
+  try {
+    const merged: Record<string, unknown> = { ...(existingData ?? {}), ...patch };
+    const failedChecks: string[] = [];
+    const addedKeys = Object.keys(patch).filter(
+      (k) => !existingData || !(k in existingData)
+    );
+    const errorCode = String((rawError as { code?: unknown } | null)?.code || 'unknown');
+
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(bookId)) failedChecks.push('bookId:invalid');
+    if (!['super_admin', 'admin', 'editor'].includes(actor.role)) {
+      failedChecks.push(`actorRole:${actor.role}`);
+    }
+
+    const keys = Object.keys(merged);
+    const missingRequired = CATALOG_BOOK_REQUIRED_KEYS.filter((k) => !(k in merged));
+    const extraKeys = keys.filter((k) => !CATALOG_BOOK_ALLOWED_KEYS.has(k));
+    if (missingRequired.length > 0) failedChecks.push(`hasAll:missing(${missingRequired.join(',')})`);
+    if (extraKeys.length > 0) failedChecks.push(`hasOnly:extra(${extraKeys.join(',')})`);
+
+    if (merged.id !== bookId) failedChecks.push('id:mismatch');
+    if (typeof merged.slug !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(merged.slug)) {
+      failedChecks.push(`slug:${typeof merged.slug}`);
+    }
+    if (typeof merged.orderNumber !== 'string' || merged.orderNumber.length > 12) {
+      failedChecks.push(`orderNumber:${typeof merged.orderNumber}`);
+    }
+    if (
+      typeof merged.sortOrder !== 'number' ||
+      !Number.isInteger(merged.sortOrder) ||
+      merged.sortOrder < 0 ||
+      merged.sortOrder > 10000
+    ) {
+      failedChecks.push(`sortOrder:${typeof merged.sortOrder}:${String(merged.sortOrder)}`);
+    }
+    if (
+      typeof merged.status !== 'string' ||
+      !['draft', 'published', 'coming-soon', 'archived'].includes(merged.status)
+    ) {
+      failedChecks.push(`status:${String(merged.status)}`);
+    }
+    if (typeof merged.featuredOnHome !== 'boolean') failedChecks.push('featuredOnHome:notBool');
+    if (typeof merged.offlineEnabled !== 'boolean') failedChecks.push('offlineEnabled:notBool');
+    if ('showPdfDownload' in merged && typeof merged.showPdfDownload !== 'boolean') {
+      failedChecks.push(`showPdfDownload:${typeof merged.showPdfDownload}`);
+    }
+    if ('showShareQr' in merged && typeof merged.showShareQr !== 'boolean') {
+      failedChecks.push(`showShareQr:${typeof merged.showShareQr}`);
+    }
+    if ('isPaid' in merged && typeof merged.isPaid !== 'boolean') {
+      failedChecks.push(`isPaid:${typeof merged.isPaid}`);
+    }
+    if (
+      'price' in merged &&
+      (typeof merged.price !== 'number' || !Number.isFinite(merged.price) || merged.price < 0 || merged.price > 100000)
+    ) {
+      failedChecks.push(`price:${typeof merged.price}:${String(merged.price)}`);
+    }
+    if ('currency' in merged && (typeof merged.currency !== 'string' || merged.currency.length > 12)) {
+      failedChecks.push(`currency:${typeof merged.currency}`);
+    }
+    if (typeof merged.title !== 'string' || merged.title.length < 1 || merged.title.length > 180) {
+      failedChecks.push(`title:len=${typeof merged.title === 'string' ? merged.title.length : typeof merged.title}`);
+    }
+    if (typeof merged.subtitle !== 'string' || merged.subtitle.length > 240) {
+      failedChecks.push(`subtitle:len=${typeof merged.subtitle === 'string' ? merged.subtitle.length : typeof merged.subtitle}`);
+    }
+    if (typeof merged.author !== 'string' || merged.author.length < 1 || merged.author.length > 140) {
+      failedChecks.push(`author:len=${typeof merged.author === 'string' ? merged.author.length : typeof merged.author}`);
+    }
+    if (typeof merged.publisher !== 'string' || merged.publisher.length > 140) {
+      failedChecks.push('publisher:invalid');
+    }
+    if (typeof merged.category !== 'string' || merged.category.length > 120) {
+      failedChecks.push('category:invalid');
+    }
+    if (!Array.isArray(merged.keywords) || merged.keywords.length > 20) {
+      failedChecks.push('keywords:invalid');
+    } else if (
+      merged.keywords.length > 0 &&
+      (typeof merged.keywords[0] !== 'string' || merged.keywords[0].length > 60)
+    ) {
+      failedChecks.push('keywords[0]:invalid');
+    }
+    if (typeof merged.summary !== 'string' || merged.summary.length > 2000) {
+      failedChecks.push(`summary:len=${typeof merged.summary === 'string' ? merged.summary.length : typeof merged.summary}`);
+    }
+    for (const [k, max] of [
+      ['year', 40],
+      ['edition', 60],
+      ['city', 80],
+      ['language', 32],
+      ['isbn', 40],
+      ['depositNumber', 60],
+      ['coverStoragePath', 400],
+      ['coverThumbStoragePath', 400],
+      ['pdfStoragePath', 400],
+      ['pdfFilename', 180],
+      ['scheduledPublishAt', 64],
+      ['createdBy', 128],
+    ] as const) {
+      const v = merged[k];
+      if (typeof v !== 'string' || v.length > max) {
+        failedChecks.push(`${k}:${typeof v === 'string' ? `len=${v.length}` : typeof v}`);
+      }
+    }
+    for (const k of ['totalPages', 'printedPagesCount'] as const) {
+      const v = merged[k];
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 2000) {
+        failedChecks.push(`${k}:${typeof v}:${String(v)}`);
+      }
+    }
+    for (const k of ['coverUrl', 'coverThumbUrl', 'pdfUrl', 'wordmarkDarkUrl', 'wordmarkLightUrl'] as const) {
+      if (!checkSafeUrlRule(merged[k])) {
+        const v = merged[k];
+        failedChecks.push(`${k}:isSafeUrl(type=${typeof v},len=${typeof v === 'string' ? v.length : -1})`);
+      }
+    }
+    if ('isbnBarcodeUrl' in merged && !checkSafeUrlRule(merged.isbnBarcodeUrl)) {
+      const v = merged.isbnBarcodeUrl;
+      failedChecks.push(`isbnBarcodeUrl:isSafeUrl(type=${typeof v},len=${typeof v === 'string' ? v.length : -1})`);
+    }
+    if (
+      'isbnBarcodeStoragePath' in merged &&
+      (typeof merged.isbnBarcodeStoragePath !== 'string' || merged.isbnBarcodeStoragePath.length > 400)
+    ) {
+      failedChecks.push('isbnBarcodeStoragePath:invalid');
+    }
+    if (
+      typeof merged.themeKey !== 'string' ||
+      !['brass', 'lapis', 'cedar'].includes(merged.themeKey)
+    ) {
+      failedChecks.push(`themeKey:${String(merged.themeKey)}`);
+    }
+    if (
+      'customColor' in merged &&
+      (typeof merged.customColor !== 'string' || !/^$|^#[0-9a-fA-F]{6}$/.test(merged.customColor))
+    ) {
+      failedChecks.push('customColor:invalid');
+    }
+    if (!existingData) {
+      failedChecks.push('existingDoc:missingOrUnloaded');
+    } else {
+      if (existingData.id !== merged.id) failedChecks.push('immutable:id');
+      if (existingData.createdBy !== merged.createdBy) failedChecks.push('immutable:createdBy');
+      if (!isFirestoreTimestampLike(existingData.createdAt)) {
+        failedChecks.push(`createdAt:${typeof existingData.createdAt}`);
+      }
+      if (actor.role === 'editor' && (existingData.status === 'archived' || merged.status === 'archived')) {
+        failedChecks.push('editor:archivedTransition');
+      }
+      if (
+        actor.role === 'editor' &&
+        !actor.canPublish &&
+        existingData.status !== merged.status &&
+        !(
+          ['draft', 'coming-soon'].includes(String(existingData.status)) &&
+          ['draft', 'coming-soon'].includes(String(merged.status))
+        )
+      ) {
+        failedChecks.push('editor:cannotPublishStatusChange');
+      }
+    }
+
+    console.error('[Firestore CatalogBook rule check]', {
+      source,
+      bookId,
+      databaseId: firebaseConfig.firestoreDatabaseId,
+      errorCode,
+      actorRole: actor.role,
+      actorCanPublish: Boolean(actor.canPublish),
+      actorIsSoleOwner: Boolean(actor.isSoleOwner),
+      existingKeyCount: existingData ? Object.keys(existingData).length : null,
+      addedKeys,
+      failedChecks,
+    });
+  } catch {
+    // Never let diagnostics mask the original Firestore error
+  }
+}
+
 export async function saveCatalogBook(
   actor: AdminActor,
   book: Omit<CmsBookRecord, 'createdBy' | 'createdAtMs' | 'updatedAtMs'> & {
@@ -1595,6 +1830,18 @@ export async function saveCatalogBook(
     offlineEnabled: Boolean(book.offlineEnabled),
     showPdfDownload: book.showPdfDownload !== false,
     showShareQr: book.showShareQr !== false,
+    isPaid: Boolean(book.isPaid),
+    price: book.isPaid
+      ? Math.max(
+          0,
+          Math.min(
+            100000,
+            Math.round((Number.isFinite(Number(book.price)) ? Number(book.price) : 0) * 100) / 100
+          )
+        )
+      : 0,
+    currency:
+      sanitizePlainText(String(book.currency || 'SAR').trim().toUpperCase(), 12) || 'SAR',
     title: cleanTitle,
     subtitle: sanitizePlainText(book.subtitle, 240),
     author: cleanAuthor,
@@ -1630,6 +1877,8 @@ export async function saveCatalogBook(
 
   const path = `books/${safeId}`;
   const docRef = doc(db, 'books', safeId);
+  let loadedExistingData: Record<string, unknown> | null = null;
+  let effectivePatch: Record<string, unknown> = payload;
   try {
     if (isNew) {
       const existingNew = await getDoc(docRef);
@@ -1649,10 +1898,15 @@ export async function saveCatalogBook(
           createdAt: serverTimestamp(),
         });
       } else {
-        await updateDoc(docRef, {
+        const existingData = existing.data() as Record<string, unknown>;
+        loadedExistingData = existingData;
+        const preservedCreatedBy =
+          typeof existingData.createdBy === 'string' ? existingData.createdBy : actor.uid;
+        effectivePatch = {
           ...payload,
-          createdBy: String(existing.data().createdBy || actor.uid),
-        });
+          createdBy: preservedCreatedBy,
+        };
+        await updateDoc(docRef, effectivePatch);
       }
     }
     await writeAuditLog(
@@ -1669,6 +1923,9 @@ export async function saveCatalogBook(
       updatedAtMs: Date.now(),
     };
   } catch (error) {
+    if (!isNew && loadedExistingData) {
+      logCatalogBookRuleDiagnostics('saveCatalogBook', safeId, actor, loadedExistingData, effectivePatch, error);
+    }
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
@@ -1679,11 +1936,12 @@ export async function updateCatalogBookStatus(
   newStatus: CmsBookStatus
 ): Promise<void> {
   const path = `books/${book.id}`;
+  const patch = {
+    status: newStatus,
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await updateDoc(doc(db, 'books', book.id), {
-      status: newStatus,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'books', book.id), patch);
     await writeAuditLog(
       actor,
       `book_${newStatus}`,
@@ -1694,6 +1952,19 @@ export async function updateCatalogBookStatus(
       { result: 'success', previousValue: book.status, nextValue: newStatus }
     );
   } catch (error) {
+    try {
+      const snap = await getDoc(doc(db, 'books', book.id));
+      logCatalogBookRuleDiagnostics(
+        'updateCatalogBookStatus',
+        book.id,
+        actor,
+        snap.exists() ? (snap.data() as Record<string, unknown>) : null,
+        patch,
+        error
+      );
+    } catch {
+      // Ignore diagnostic read failure
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -1704,11 +1975,12 @@ export async function updateCatalogBookFeatured(
   featured: boolean
 ): Promise<void> {
   const path = `books/${book.id}`;
+  const patch = {
+    featuredOnHome: featured,
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await updateDoc(doc(db, 'books', book.id), {
-      featuredOnHome: featured,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'books', book.id), patch);
     await writeAuditLog(
       actor,
       featured ? 'book_featured' : 'book_unfeatured',
@@ -1719,6 +1991,19 @@ export async function updateCatalogBookFeatured(
       { result: 'success', previousValue: String(book.featuredOnHome), nextValue: String(featured) }
     );
   } catch (error) {
+    try {
+      const snap = await getDoc(doc(db, 'books', book.id));
+      logCatalogBookRuleDiagnostics(
+        'updateCatalogBookFeatured',
+        book.id,
+        actor,
+        snap.exists() ? (snap.data() as Record<string, unknown>) : null,
+        patch,
+        error
+      );
+    } catch {
+      // Ignore diagnostic read failure
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

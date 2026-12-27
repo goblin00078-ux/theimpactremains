@@ -416,7 +416,10 @@ const PageImage = memo(function PageImage({
   };
 
   return (
-    <div className="book-page-image relative h-full w-full bg-[#fbfaf7]">
+    <div
+      data-protected-media="true"
+      className="book-page-image relative h-full w-full select-none bg-[#fbfaf7]"
+    >
       {/* Lightweight blurred thumbnail preview avoids white flash while full page decodes */}
       {!effectiveLoaded && thumbSrc && (
         <img
@@ -438,9 +441,14 @@ const PageImage = memo(function PageImage({
         draggable={false}
         onLoad={(e) => handleLoad(e.currentTarget)}
         onError={handleError}
-        className={`relative h-full w-full select-none object-contain transition-opacity duration-150 ${
+        className={`pointer-events-none relative h-full w-full select-none object-contain transition-opacity duration-150 ${
           effectiveLoaded ? 'opacity-100' : 'opacity-0'
         } ${className}`}
+      />
+      {/* Transparent interaction shield so right-click / long-press never targets the raw image */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 z-[5] select-none bg-transparent"
       />
     </div>
   );
@@ -598,7 +606,7 @@ function FoldedLeafOverlay({
                   decoding="sync"
                   draggable={false}
                   referrerPolicy="no-referrer"
-                  className="h-full w-full select-none object-contain opacity-[0.14]"
+                  className="pointer-events-none h-full w-full select-none object-contain opacity-[0.14]"
                   style={{ transform: 'scaleX(-1)' }}
                 />
               )}
@@ -610,7 +618,7 @@ function FoldedLeafOverlay({
               decoding="sync"
               draggable={false}
               referrerPolicy="no-referrer"
-              className="h-full w-full select-none object-contain"
+              className="pointer-events-none h-full w-full select-none object-contain"
               style={{ transform: 'scaleX(-1)' }}
             />
           ) : (
@@ -1869,6 +1877,7 @@ export function FlipBook({
           }
         }
       }}
+      data-protected-media="true"
       className="reading-stage relative flex h-full min-h-0 w-full flex-1 items-center justify-center overflow-hidden select-none"
     >
       {/* Floating desk side arrow: Previous (RIGHT side in Arabic RTL) */}

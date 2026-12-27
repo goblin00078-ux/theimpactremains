@@ -127,9 +127,9 @@ export function AdminGmailPanel({ email }: { email: string }) {
             type="button"
             disabled={loading}
             onClick={() => void connectGmail()}
-            className="btn-brass inline-flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-bold disabled:opacity-50"
+            className="admin-btn-primary !py-2"
           >
-            <ShieldCheck className="h-4 w-4" />
+            <ShieldCheck className="h-3.5 w-3.5" />
             {loading ? 'جارٍ التنفيذ...' : 'ربط حساب Gmail'}
           </button>
 
@@ -137,9 +137,9 @@ export function AdminGmailPanel({ email }: { email: string }) {
             type="button"
             disabled={loading}
             onClick={() => void refreshStatus()}
-            className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] px-4 py-3 text-sm font-semibold disabled:opacity-50"
+            className="admin-btn !py-2"
           >
-            <RefreshCw className="h-4 w-4" />
+            <RefreshCw className="h-3.5 w-3.5" />
             تحديث الحالة
           </button>
 

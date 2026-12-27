@@ -405,24 +405,26 @@ export function AdminUsersPanel({
   return (
     <div className="space-y-6">
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
         {[
-          { label: 'المالك الأساسي', value: ownership ? 1 : 1 },
+          { label: 'المالك الأساسي', value: ownership ? 1 : 0 },
           { label: 'المديرون', value: counts.admins },
           { label: 'المحررون', value: counts.editors },
           { label: 'المشاهدون', value: counts.viewers },
           { label: 'دعوات معلقة', value: counts.pendingInvites },
           { label: 'حسابات موقوفة', value: counts.suspended },
         ].map((item) => (
-          <div key={item.label} className="luxury-panel rounded-2xl p-4">
+          <div key={item.label} className="luxury-panel rounded-xl p-3 sm:rounded-2xl sm:p-4">
             <div className="text-[11px] text-[var(--ink-muted)]">{item.label}</div>
-            <div className="mt-1 text-2xl font-bold text-[var(--ink)]">{item.value}</div>
+            <div className="font-mono-num mt-1 text-xl font-bold text-[var(--ink)] sm:text-2xl">
+              {item.value}
+            </div>
           </div>
         ))}
       </div>
 
       {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-hairline)] pb-2">
+      <div className="quiet-scroll -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-[var(--border-hairline)] px-1 pb-2.5 sm:mx-0 sm:flex-wrap sm:px-0">
         {(
           [
             { id: 'all', label: `الكل (${roles.length})`, show: true },
@@ -439,10 +441,8 @@ export function AdminUsersPanel({
               key={t.id}
               type="button"
               onClick={() => setSubTab(t.id)}
-              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                subTab === t.id
-                  ? 'bg-[var(--accent)] text-white shadow-sm'
-                  : 'text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]'
+              className={`h-8 shrink-0 ${
+                subTab === t.id ? 'admin-btn-primary' : 'admin-btn-ghost'
               }`}
             >
               {t.label}
@@ -451,12 +451,12 @@ export function AdminUsersPanel({
       </div>
 
       {subTab === 'transfer' && isSoleOwner ? (
-        <div className="luxury-panel brass-hairline-top space-y-5 rounded-2xl p-6">
+        <div className="luxury-panel brass-hairline-top space-y-5 rounded-2xl p-4 sm:p-6">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600">
               <ArrowLeftRight className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className="text-base font-bold text-[var(--ink)]">نقل ملكية مكتبة الأثر بالكامل</h3>
               <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
                 إجراء أمني من ثلاث خطوات يتطلب إعادة التحقق من هويتك الحالية وموافقة الحساب الجديد بعد تسجيل دخوله الموثّق بـ Google. بعد النقل تُلغى صلاحيتك تلقائياً ويمكن للمالك الجديد دعوتك كمدير لاحقاً إن رغب.
@@ -464,9 +464,9 @@ export function AdminUsersPanel({
             </div>
           </div>
 
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs leading-relaxed text-[var(--ink)]">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-[var(--ink)] sm:p-4">
             <div className="flex items-center gap-2 font-bold text-amber-700 dark:text-amber-300">
-              <AlertTriangle className="h-4 w-4" />
+              <AlertTriangle className="h-4 w-4 shrink-0" />
               ملاحظة بشأن تخزين الملفات (Supabase Storage)
             </div>
             <p className="mt-1.5 text-[var(--ink-muted)]">
@@ -475,22 +475,22 @@ export function AdminUsersPanel({
           </div>
 
           {ownership && (
-            <div className="grid gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-4 text-xs sm:grid-cols-3">
-              <div>
+            <div className="grid gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 text-xs sm:grid-cols-3 sm:p-4">
+              <div className="min-w-0">
                 <div className="text-[11px] text-[var(--ink-muted)]">المالك الحالي</div>
-                <div className="mt-0.5 font-semibold text-[var(--ink)]" dir="ltr">
+                <div className="mt-0.5 break-all font-semibold text-[var(--ink)]" dir="ltr">
                   {ownership.ownerEmail}
                 </div>
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="text-[11px] text-[var(--ink-muted)]">معرّف المالك (UID)</div>
-                <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ink)]" dir="ltr">
+                <div className="mt-0.5 break-all font-mono text-[11px] text-[var(--ink)]" dir="ltr">
                   {ownership.ownerUid}
                 </div>
               </div>
               <div>
                 <div className="text-[11px] text-[var(--ink-muted)]">إصدار الملكية</div>
-                <div className="mt-0.5 font-semibold text-[var(--ink)]">v{ownership.transferVersion}</div>
+                <div className="font-mono-num mt-0.5 font-semibold text-[var(--ink)]">v{ownership.transferVersion}</div>
               </div>
             </div>
           )}
@@ -535,14 +535,14 @@ export function AdminUsersPanel({
                     value={transferConfirmText}
                     onChange={(e) => setTransferConfirmText(e.target.value)}
                     placeholder="اكتب عبارة: نقل الملكية"
-                    className="w-full max-w-xs rounded-xl border border-red-500/40 bg-[var(--surface-solid)] px-3.5 py-2 text-xs text-[var(--ink)]"
+                    className="w-full max-w-xs rounded-lg border border-red-500/40 bg-[var(--surface-solid)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-red-500"
                   />
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                     <button
                       type="button"
                       disabled={transferBusy || transferConfirmText.trim() !== 'نقل الملكية'}
                       onClick={() => void handleFinalizeTransfer()}
-                      className="rounded-xl bg-red-700 px-5 py-2.5 text-xs font-bold text-white transition hover:bg-red-800 disabled:opacity-50"
+                      className="admin-btn h-9 w-full !border-red-700 !bg-red-700 !text-white hover:!bg-red-800 sm:w-auto"
                     >
                       {transferBusy ? 'جارٍ التنفيذ...' : 'إعادة التحقق وتأكيد النقل النهائي'}
                     </button>
@@ -550,7 +550,7 @@ export function AdminUsersPanel({
                       type="button"
                       disabled={transferBusy}
                       onClick={() => void handleCancelTransfer()}
-                      className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-4 py-2.5 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                      className="admin-btn h-9 w-full sm:w-auto"
                     >
                       إلغاء الطلب
                     </button>
@@ -559,12 +559,12 @@ export function AdminUsersPanel({
               )}
 
               {pendingTransfer.status === 'pending_recipient' && (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:items-center">
                   <button
                     type="button"
                     disabled={transferBusy}
                     onClick={() => void onRefresh()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3.5 py-2 text-xs font-medium text-[var(--ink)]"
+                    className="admin-btn h-8 w-full sm:w-auto"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     تحديث الحالة
@@ -573,7 +573,7 @@ export function AdminUsersPanel({
                     type="button"
                     disabled={transferBusy}
                     onClick={() => void handleCancelTransfer()}
-                    className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-700 dark:text-red-300"
+                    className="admin-btn-danger h-8 w-full !border-red-500/30 sm:w-auto"
                   >
                     إلغاء الطلب
                   </button>
@@ -581,25 +581,25 @@ export function AdminUsersPanel({
               )}
             </div>
           ) : (
-            <div className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-5">
+            <div className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-4 sm:p-5">
               <h4 className="text-sm font-bold text-[var(--ink)]">الخطوة 1: بدء طلب نقل الملكية</h4>
               <p className="text-xs text-[var(--ink-muted)]">
                 أدخل البريد الإلكتروني لحساب Google الذي سيستلم ملكية المكتبة. صالح لمدة 24 ساعة فقط.
               </p>
-              <div className="flex flex-wrap gap-2.5">
+              <div className="flex flex-col gap-2.5 sm:flex-row">
                 <input
                   dir="ltr"
                   type="email"
                   value={transferTargetEmail}
                   onChange={(e) => setTransferTargetEmail(e.target.value)}
                   placeholder="new-owner@gmail.com"
-                  className="min-w-[240px] flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3.5 py-2.5 text-xs text-[var(--ink)]"
+                  className="w-full flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="button"
                   disabled={transferBusy || !transferTargetEmail.trim()}
                   onClick={() => void handleStartTransfer()}
-                  className="btn-brass inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-semibold disabled:opacity-50"
+                  className="admin-btn-primary h-9 w-full shrink-0 sm:w-auto"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
                   {transferBusy ? 'جارٍ الإعداد...' : 'إعادة التحقق وبدء الطلب'}
@@ -609,20 +609,20 @@ export function AdminUsersPanel({
           )}
         </div>
       ) : (
-        <div className="grid gap-5 lg:grid-cols-3">
+        <div className="grid gap-4 lg:grid-cols-3 lg:gap-5">
           {/* Add User / Invite Form */}
-          <div className="luxury-panel space-y-3.5 rounded-2xl p-5">
+          <div className="luxury-panel space-y-3.5 rounded-2xl p-4 sm:p-5">
             <div className="flex items-center gap-2">
               <UserPlus className="h-4 w-4 text-[var(--accent)]" />
               <h3 className="text-sm font-bold text-[var(--ink)]">إضافة عضو لفريق الإدارة</h3>
             </div>
 
-            <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1 text-[11px] font-semibold">
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1 text-[11px] font-semibold">
               <button
                 type="button"
                 onClick={() => setAddMode('invite')}
-                className={`rounded-lg py-1.5 transition ${
-                  addMode === 'invite' ? 'bg-[var(--accent)] text-white' : 'text-[var(--ink-muted)]'
+                className={`h-8 w-full ${
+                  addMode === 'invite' ? 'admin-btn-primary !px-2 !text-[11px]' : 'admin-btn-ghost !px-2 !text-[11px]'
                 }`}
               >
                 دعوة موثّقة (آمن)
@@ -630,8 +630,8 @@ export function AdminUsersPanel({
               <button
                 type="button"
                 onClick={() => setAddMode('uid')}
-                className={`rounded-lg py-1.5 transition ${
-                  addMode === 'uid' ? 'bg-[var(--accent)] text-white' : 'text-[var(--ink-muted)]'
+                className={`h-8 w-full ${
+                  addMode === 'uid' ? 'admin-btn-primary !px-2 !text-[11px]' : 'admin-btn-ghost !px-2 !text-[11px]'
                 }`}
               >
                 ربط بـ UID مباشر
@@ -655,7 +655,7 @@ export function AdminUsersPanel({
                 value={formUid}
                 onChange={(e) => setFormUid(e.target.value)}
                 placeholder="Firebase Auth UID"
-                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
             )}
 
@@ -665,18 +665,18 @@ export function AdminUsersPanel({
               value={formEmail}
               onChange={(e) => setFormEmail(e.target.value)}
               placeholder="member@gmail.com"
-              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             />
             <input
               value={formDisplayName}
               onChange={(e) => setFormDisplayName(e.target.value)}
               placeholder="الاسم الظاهر"
-              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             />
             <select
               value={formRole}
               onChange={(e) => setFormRole(e.target.value as Exclude<AdminRole, 'super_admin'>)}
-              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             >
               {assignableRoles.map((r) => (
                 <option key={r} value={r}>
@@ -701,7 +701,7 @@ export function AdminUsersPanel({
               type="button"
               disabled={submitting || !formEmail.trim() || (addMode === 'uid' && !formUid.trim())}
               onClick={() => void handleAddMember()}
-              className="btn-brass w-full rounded-xl py-2.5 text-xs font-semibold disabled:opacity-50"
+              className="admin-btn-primary w-full !py-2"
             >
               {submitting
                 ? 'جارٍ التنفيذ...'
@@ -712,38 +712,38 @@ export function AdminUsersPanel({
           </div>
 
           {/* Right Panel: Members or Invites */}
-          <div className="luxury-panel space-y-3 rounded-2xl p-5 lg:col-span-2">
+          <div className="luxury-panel space-y-3 rounded-2xl p-4 sm:p-5 lg:col-span-2">
             {subTab === 'invites' ? (
               <>
                 <h3 className="text-sm font-bold text-[var(--ink)]">
                   الدعوات المرسلة ({invites.length})
                 </h3>
                 {lastCreatedInvite && (
-                  <div className="space-y-2 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/35 p-3.5 text-xs">
-                    <div className="font-bold text-[var(--ink)]">
+                  <div className="space-y-2.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/35 p-3.5 text-xs">
+                    <div className="break-all font-bold text-[var(--ink)]">
                       تم تجهيز دعوة <span dir="ltr">{lastCreatedInvite.email}</span> — أرسل الرابط الآن:
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void copyText(`invite-banner-${lastCreatedInvite.id}`, buildInviteShareUrl(lastCreatedInvite))}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[11px] font-semibold text-white"
+                        className="admin-btn-primary h-8 flex-1 sm:flex-none"
                       >
                         {copiedId === `invite-banner-${lastCreatedInvite.id}` ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
                         {copiedId === `invite-banner-${lastCreatedInvite.id}` ? 'تم نسخ الرابط' : 'نسخ رابط الدعوة'}
                       </button>
                       <a
                         href={buildMailtoHref(lastCreatedInvite)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
+                        className="admin-btn h-8 flex-1 sm:flex-none"
                       >
                         <Mail className="h-3.5 w-3.5" />
-                        فتح البريد وإرسال
+                        فتح البريد
                       </a>
                       <a
                         href={buildWhatsAppHref(lastCreatedInvite)}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/35 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300"
+                        className="admin-btn h-8 flex-1 !border-emerald-600/35 !bg-emerald-500/10 !text-emerald-800 hover:!border-emerald-600 dark:!text-emerald-300 sm:flex-none"
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
                         واتساب
@@ -763,12 +763,12 @@ export function AdminUsersPanel({
                       return (
                         <div
                           key={inv.id}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 text-xs"
+                          className="flex flex-col gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between"
                         >
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Mail className="h-3.5 w-3.5 text-[var(--accent)]" />
-                              <span className="font-semibold text-[var(--ink)]" dir="ltr">
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                              <Mail className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                              <span className="break-all font-semibold text-[var(--ink)]" dir="ltr">
                                 {inv.email}
                               </span>
                               <span className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
@@ -792,22 +792,22 @@ export function AdminUsersPanel({
                                   : 'بانتظار قبول المستخدم'}
                               </span>
                             </div>
-                            <div className="text-[11px] text-[var(--ink-muted)]">
+                            <div className="break-all text-[11px] leading-relaxed text-[var(--ink-muted)]">
                               تاريخ الدعوة: {new Date(inv.createdAtMs).toLocaleDateString('ar-SA')} • تنتهي:{' '}
                               {new Date(inv.expiresAtMs).toLocaleDateString('ar-SA')}
                               {inv.acceptedByUid ? ` • UID: ${inv.acceptedByUid}` : ''}
                             </div>
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-hairline)] pt-2.5 sm:shrink-0 sm:justify-end sm:border-t-0 sm:pt-0">
                             {inv.status === 'pending' && !expired && (
                               <>
                                 <button
                                   type="button"
                                   onClick={() => void copyText(`inv-${inv.id}`, buildInviteShareUrl(inv))}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+                                  className="admin-btn h-8 !px-2.5"
                                   title="نسخ رابط الدعوة المباشر"
                                 >
-                                  {copiedId === `inv-${inv.id}` ? <Check className="h-3 w-3 text-emerald-600" /> : <Link2 className="h-3 w-3" />}
+                                  {copiedId === `inv-${inv.id}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Link2 className="h-3.5 w-3.5" />}
                                   نسخ الرابط
                                 </button>
                                 {canAct && (
@@ -823,29 +823,33 @@ export function AdminUsersPanel({
                                         setSendingInviteId(null);
                                       }
                                     }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                                    className="admin-btn-primary h-8 !px-2.5"
                                     title="إرسال الدعوة عبر خادم البريد (Resend)"
                                   >
-                                    <Mail className="h-3 w-3" />
+                                    <Mail className="h-3.5 w-3.5" />
                                     {sendingInviteId === inv.id ? 'جارٍ الإرسال...' : 'إرسال بالبريد'}
                                   </button>
                                 )}
-                                <a
-                                  href={buildMailtoHref(inv)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2 py-1 text-[11px] text-[var(--ink)] hover:border-[var(--accent)]"
-                                  title="إرسال الدعوة عبر تطبيق البريد"
-                                >
-                                  <Mail className="h-3 w-3" />
-                                </a>
-                                <a
-                                  href={buildWhatsAppHref(inv)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-800 dark:text-emerald-300"
-                                  title="إرسال الدعوة عبر واتساب"
-                                >
-                                  <MessageCircle className="h-3 w-3" />
-                                </a>
+                                <div className="inline-flex items-center overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)]">
+                                  <a
+                                    href={buildMailtoHref(inv)}
+                                    className="flex h-8 w-8 items-center justify-center text-[var(--ink-muted)] transition hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                                    title="إرسال الدعوة عبر تطبيق البريد"
+                                    aria-label="إرسال الدعوة عبر تطبيق البريد"
+                                  >
+                                    <Mail className="h-3.5 w-3.5" />
+                                  </a>
+                                  <a
+                                    href={buildWhatsAppHref(inv)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="flex h-8 w-8 items-center justify-center border-r border-[var(--border-hairline)] text-emerald-700 transition hover:bg-emerald-500/10 dark:text-emerald-300"
+                                    title="إرسال الدعوة عبر واتساب"
+                                    aria-label="إرسال الدعوة عبر واتساب"
+                                  >
+                                    <MessageCircle className="h-3.5 w-3.5" />
+                                  </a>
+                                </div>
                               </>
                             )}
                             {canAct && inv.status === 'pending' && (
@@ -856,7 +860,7 @@ export function AdminUsersPanel({
                                   await onRefresh();
                                   onToast('تم إلغاء الدعوة.', 'success');
                                 }}
-                                className="rounded-lg border border-amber-500/30 px-2.5 py-1 text-[11px] text-amber-700 dark:text-amber-300"
+                                className="admin-btn h-8 !border-amber-500/35 !px-2.5 !text-amber-700 hover:!border-amber-500 dark:!text-amber-300"
                               >
                                 إلغاء
                               </button>
@@ -869,8 +873,9 @@ export function AdminUsersPanel({
                                   await onRefresh();
                                   onToast('تم حذف سجل الدعوة.', 'success');
                                 }}
-                                className="rounded-lg p-1.5 text-red-600 hover:bg-red-500/10"
+                                className="admin-btn-danger h-8 w-8 !p-0"
                                 title="حذف السجل"
+                                aria-label="حذف السجل"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -890,28 +895,29 @@ export function AdminUsersPanel({
 
                 {/* Pinned read-only sole owner card */}
                 {ownership && subTab === 'all' && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/35 p-3.5 text-xs">
-                    <div className="space-y-1">
+                  <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/35 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2 font-bold text-[var(--ink)]">
-                        <Lock className="h-3.5 w-3.5 text-[var(--accent)]" />
-                        <span dir="ltr">{ownership.ownerEmail}</span>
-                        <span className="rounded-md bg-[var(--accent)] px-2 py-0.5 text-[10px] text-white">
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                        <span dir="ltr" className="break-all">{ownership.ownerEmail}</span>
+                        <span className="rounded-md bg-[var(--accent)] px-2 py-0.5 text-[10px] font-semibold text-[#fffdf9] dark:text-[#111316]">
                           المالك الوحيد
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--ink-muted)]" dir="ltr">
-                        <span>UID: {ownership.ownerUid}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--ink-muted)]" dir="ltr">
+                        <span className="break-all">UID: {ownership.ownerUid}</span>
                         <button
                           type="button"
                           onClick={() => void copyText('owner', ownership.ownerUid)}
-                          className="rounded p-0.5 hover:text-[var(--ink)]"
+                          className="admin-btn-ghost !h-6 !w-6 !p-0"
                           title="نسخ UID"
+                          aria-label="نسخ UID"
                         >
                           {copiedId === 'owner' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                         </button>
                       </div>
                     </div>
-                    <span className="rounded-lg border border-[var(--accent)]/30 bg-[var(--surface-solid)] px-2.5 py-1 text-[10px] font-semibold text-[var(--accent)]">
+                    <span className="self-start rounded-lg border border-[var(--accent)]/30 bg-[var(--surface-solid)] px-2.5 py-1 text-[10px] font-semibold text-[var(--accent)] sm:shrink-0 sm:self-center">
                       محمي — يتغير عبر نقل الملكية فقط
                     </span>
                   </div>
@@ -939,12 +945,12 @@ export function AdminUsersPanel({
                         return (
                           <div
                             key={member.uid}
-                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 text-xs"
+                            className="flex flex-col gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between"
                           >
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
-                                <span className="font-bold text-[var(--ink)]">
+                            <div className="min-w-0 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                                <span className="break-words font-bold text-[var(--ink)]">
                                   {member.displayName || member.email}
                                 </span>
                                 <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
@@ -965,24 +971,27 @@ export function AdminUsersPanel({
                                   </span>
                                 )}
                               </div>
-                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-muted)]" dir="ltr">
-                                <span>{member.email}</span>
-                                <span>•</span>
-                                <span className="font-mono">{member.uid}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => void copyText(member.uid, member.uid)}
-                                  className="rounded p-0.5 hover:text-[var(--ink)]"
-                                  title="نسخ UID"
-                                >
-                                  {copiedId === member.uid ? (
-                                    <Check className="h-3 w-3 text-emerald-600" />
-                                  ) : (
-                                    <Copy className="h-3 w-3" />
-                                  )}
-                                </button>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--ink-muted)]" dir="ltr">
+                                <span className="break-all">{member.email}</span>
+                                <span className="hidden sm:inline">•</span>
+                                <span className="inline-flex items-center gap-1 font-mono break-all">
+                                  {member.uid}
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyText(member.uid, member.uid)}
+                                    className="admin-btn-ghost !h-6 !w-6 !p-0"
+                                    title="نسخ UID"
+                                    aria-label="نسخ UID"
+                                  >
+                                    {copiedId === member.uid ? (
+                                      <Check className="h-3 w-3 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="h-3 w-3" />
+                                    )}
+                                  </button>
+                                </span>
                               </div>
-                              <div className="text-[11px] text-[var(--ink-muted)]">
+                              <div className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
                                 تاريخ الإضافة: {new Date(member.createdAtMs).toLocaleDateString('ar-SA')}
                                 {lastActive
                                   ? ` • آخر نشاط إداري: ${new Date(lastActive).toLocaleString('ar-SA')}`
@@ -991,69 +1000,76 @@ export function AdminUsersPanel({
                             </div>
 
                             {isProtectedOwner ? (
-                              <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/30 px-2.5 py-1 text-[10px] font-semibold text-[var(--accent)]">
+                              <span className="inline-flex shrink-0 items-center gap-1 self-start rounded-lg border border-[var(--accent)]/30 bg-[var(--surface-solid)] px-2.5 py-1 text-[10px] font-semibold text-[var(--accent)] sm:self-center">
                                 <Lock className="h-3 w-3" />
                                 محمي
                               </span>
                             ) : canManage ? (
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-hairline)] pt-2.5 sm:shrink-0 sm:flex-nowrap sm:border-t-0 sm:pt-0">
                                 <button
                                   type="button"
                                   onClick={() => openEditMember(member)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+                                  className="admin-btn-primary h-8 !px-2.5"
                                   title="تعديل الدور والصلاحيات"
                                 >
-                                  <Edit3 className="h-3 w-3" />
+                                  <Edit3 className="h-3.5 w-3.5" />
                                   تعديل
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setReplacingMember(member);
-                                    setReplaceEmail('');
-                                    setReplaceName('');
-                                    setReplaceRole(member.role === 'super_admin' ? 'admin' : member.role);
-                                    setReplaceCanPublish(member.canPublish);
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--accent)]"
-                                  title="استبدال بحساب جديد"
-                                >
-                                  <ArrowLeftRight className="h-3 w-3" />
-                                  تغيير
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleToggleStatus(member)}
-                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
-                                    member.status === 'suspended'
-                                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                                      : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                                  }`}
-                                  title={member.status === 'suspended' ? 'إعادة تفعيل' : 'إيقاف الحساب'}
-                                >
-                                  {member.status === 'suspended' ? (
-                                    <>
-                                      <PlayCircle className="h-3 w-3" />
-                                      تفعيل
-                                    </>
-                                  ) : (
-                                    <>
-                                      <PauseCircle className="h-3 w-3" />
-                                      إيقاف
-                                    </>
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleRevokeMember(member)}
-                                  className="rounded-lg border border-red-500/30 bg-red-500/10 p-1.5 text-red-700 dark:text-red-300"
-                                  title="سحب الصلاحية وحذف الارتباط"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                <div className="inline-flex items-center overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)]">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReplacingMember(member);
+                                      setReplaceEmail('');
+                                      setReplaceName('');
+                                      setReplaceRole(member.role === 'super_admin' ? 'admin' : member.role);
+                                      setReplaceCanPublish(member.canPublish);
+                                    }}
+                                    className="flex h-8 items-center gap-1 px-2.5 text-[11px] font-medium text-[var(--ink-muted)] transition hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                                    title="استبدال بحساب جديد"
+                                    aria-label="استبدال بحساب جديد"
+                                  >
+                                    <ArrowLeftRight className="h-3.5 w-3.5" />
+                                    <span className="sm:hidden">تغيير</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleToggleStatus(member)}
+                                    className={`flex h-8 items-center gap-1 border-r border-[var(--border-hairline)] px-2.5 text-[11px] font-medium transition ${
+                                      member.status === 'suspended'
+                                        ? 'text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300'
+                                        : 'text-amber-700 hover:bg-amber-500/10 dark:text-amber-300'
+                                    }`}
+                                    title={member.status === 'suspended' ? 'إعادة تفعيل الحساب' : 'إيقاف الحساب مؤقتاً'}
+                                    aria-label={member.status === 'suspended' ? 'إعادة تفعيل الحساب' : 'إيقاف الحساب مؤقتاً'}
+                                  >
+                                    {member.status === 'suspended' ? (
+                                      <>
+                                        <PlayCircle className="h-3.5 w-3.5" />
+                                        <span className="sm:hidden">تفعيل</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <PauseCircle className="h-3.5 w-3.5" />
+                                        <span className="sm:hidden">إيقاف</span>
+                                      </>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRevokeMember(member)}
+                                    className="flex h-8 w-8 items-center justify-center border-r border-[var(--border-hairline)] text-red-600 transition hover:bg-red-500/10 dark:text-red-400"
+                                    title="سحب الصلاحية وحذف الارتباط"
+                                    aria-label="سحب الصلاحية وحذف الارتباط"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
                               </div>
                             ) : (
-                              <span className="text-[11px] text-[var(--ink-muted)]">للاطلاع فقط</span>
+                              <span className="self-start text-[11px] text-[var(--ink-muted)] sm:shrink-0 sm:self-center">
+                                للاطلاع فقط
+                              </span>
                             )}
                           </div>
                         );
@@ -1073,32 +1089,33 @@ export function AdminUsersPanel({
           onClick={() => setEditingMember(null)}
         >
           <div
-            className="luxury-panel brass-hairline-top w-full max-w-md space-y-4 rounded-2xl p-6"
+            className="luxury-panel brass-hairline-top w-full max-w-md space-y-4 rounded-2xl p-4 sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-[var(--ink)]">تعديل صلاحيات العضو</h3>
               <button
                 type="button"
                 onClick={() => setEditingMember(null)}
-                className="icon-btn h-8 w-8 rounded-lg"
+                className="admin-btn-icon"
+                aria-label="إغلاق"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="text-xs text-[var(--ink-muted)]" dir="ltr">
+            <div className="break-all text-xs text-[var(--ink-muted)]" dir="ltr">
               {editingMember.email}
             </div>
             <input
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
               placeholder="الاسم الظاهر"
-              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             />
             <select
               value={editRole}
               onChange={(e) => setEditRole(e.target.value as Exclude<AdminRole, 'super_admin'>)}
-              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             >
               {assignableRoles.map((r) => (
                 <option key={r} value={r}>
@@ -1117,11 +1134,11 @@ export function AdminUsersPanel({
                 السماح بنشر الكتب وإلغاء نشرها
               </label>
             )}
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={() => setEditingMember(null)}
-                className="rounded-xl border border-[var(--border-hairline)] px-4 py-2 text-xs"
+                className="admin-btn h-9 w-full sm:w-auto"
               >
                 إلغاء
               </button>
@@ -1129,7 +1146,7 @@ export function AdminUsersPanel({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleSaveEditMember()}
-                className="btn-brass rounded-xl px-5 py-2 text-xs font-semibold disabled:opacity-50"
+                className="admin-btn-primary h-9 w-full sm:w-auto"
               >
                 حفظ التغييرات
               </button>
@@ -1145,21 +1162,22 @@ export function AdminUsersPanel({
           onClick={() => setReplacingMember(null)}
         >
           <div
-            className="luxury-panel brass-hairline-top w-full max-w-md space-y-4 rounded-2xl p-6"
+            className="luxury-panel brass-hairline-top w-full max-w-md space-y-4 rounded-2xl p-4 sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-[var(--ink)]">تغيير / استبدال عضو إداري</h3>
               <button
                 type="button"
                 onClick={() => setReplacingMember(null)}
-                className="icon-btn h-8 w-8 rounded-lg"
+                className="admin-btn-icon"
+                aria-label="إغلاق"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
-              سيتم سحب صلاحية <strong dir="ltr">{replacingMember.email}</strong> فوراً وإنشاء دعوة موثّقة للحساب البديل، دون حذف أي كتب أو صفحات أو بيانات قراء.
+              سيتم سحب صلاحية <strong dir="ltr" className="break-all">{replacingMember.email}</strong> فوراً وإنشاء دعوة موثّقة للحساب البديل، دون حذف أي كتب أو صفحات أو بيانات قراء.
             </p>
             <input
               dir="ltr"
@@ -1167,18 +1185,18 @@ export function AdminUsersPanel({
               value={replaceEmail}
               onChange={(e) => setReplaceEmail(e.target.value)}
               placeholder="replacement@gmail.com"
-              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             />
             <input
               value={replaceName}
               onChange={(e) => setReplaceName(e.target.value)}
               placeholder="اسم البديل"
-              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             />
             <select
               value={replaceRole}
               onChange={(e) => setReplaceRole(e.target.value as Exclude<AdminRole, 'super_admin'>)}
-              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
             >
               {assignableRoles.map((r) => (
                 <option key={r} value={r}>
@@ -1197,11 +1215,11 @@ export function AdminUsersPanel({
                 منح صلاحية نشر الكتب
               </label>
             )}
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={() => setReplacingMember(null)}
-                className="rounded-xl border border-[var(--border-hairline)] px-4 py-2 text-xs"
+                className="admin-btn h-9 w-full sm:w-auto"
               >
                 إلغاء
               </button>
@@ -1209,7 +1227,7 @@ export function AdminUsersPanel({
                 type="button"
                 disabled={submitting || !replaceEmail.trim()}
                 onClick={() => void handleReplaceSubmit()}
-                className="btn-brass rounded-xl px-5 py-2 text-xs font-semibold disabled:opacity-50"
+                className="admin-btn-primary h-9 w-full sm:w-auto"
               >
                 إعادة التحقق وتنفيذ الاستبدال
               </button>

@@ -2,7 +2,7 @@ import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'rea
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Minimize2 } from 'lucide-react';
+import { Minimize2, ShieldCheck } from 'lucide-react';
 import {
   auth,
   signInWithGoogle,
@@ -98,6 +98,7 @@ import { LibraryView } from './components/LibraryView';
 import { PrivacyModal } from './components/PrivacyModal';
 import { ReleaseAlertModal } from './components/ReleaseAlertModal';
 import { CompletionCertificateModal } from './components/CompletionCertificateModal';
+import { useContentProtection } from './hooks/useContentProtection';
 
 import { lazyWithRetry } from './lib/lazyWithRetry';
 
@@ -346,6 +347,12 @@ function ReaderApp() {
       className: 'luxury-toast',
     });
   }, []);
+
+  const { isScreenShielded, dismissShield } = useContentProtection({
+    protectImages: !adminView,
+    protectReader: !adminView && Boolean(activeBookId),
+    onNotify: showToast,
+  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1278,6 +1285,7 @@ setAuthLoading(false);
     <div
       ref={rootContainerRef}
       dir="rtl"
+      data-reader-protected="true"
       onMouseMove={isFullscreen ? wakeFullscreenChrome : undefined}
       onTouchStart={isFullscreen ? wakeFullscreenChrome : undefined}
       className={`fixed inset-0 flex w-full overflow-hidden bg-[var(--canvas)] text-[var(--ink)] ${
@@ -1401,37 +1409,72 @@ setAuthLoading(false);
       )}
 
       <main className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <Suspense
-          fallback={
-            <div className="flex flex-1 items-center justify-center text-sm text-[var(--ink-muted)]">
-              جارٍ فتح الكتاب...
-            </div>
-          }
+        <div
+          aria-hidden={isScreenShielded}
+          className={`flex h-full min-h-0 w-full flex-1 ${
+            isScreenShielded ? 'pointer-events-none invisible opacity-0' : ''
+          }`}
         >
-          <FlipBook
-            book={activeBook}
-            currentPage={currentPage}
-            isSpread={isSpread}
-            isFullscreen={isFullscreen}
-            showChrome={fsChromeVisible}
-            zoom={zoom}
-            bookmarkedPages={bookmarkedPages}
-            hideSideArrows={useSideRails}
-            showWatermark={Boolean(prefs.watermarkEnabled)}
-            onPageChange={setCurrentPage}
-            onFlipSound={handleFlipSound}
-            onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}
-            onZoomChange={setZoom}
-            onToggleChrome={
-              !isFullscreen || fsWithRails ? () => setChromeHidden((v) => !v) : undefined
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center text-sm text-[var(--ink-muted)]">
+                جارٍ فتح الكتاب...
+              </div>
             }
-            onEnterFullscreenWithRails={
-              isSpread && isLandscape && isCompactHeight && !isFullscreen && !isStandalonePwa
-                ? handleEnterFullscreenWithRails
-                : undefined
-            }
-          />
-        </Suspense>
+          >
+            <FlipBook
+              book={activeBook}
+              currentPage={currentPage}
+              isSpread={isSpread}
+              isFullscreen={isFullscreen}
+              showChrome={fsChromeVisible}
+              zoom={zoom}
+              bookmarkedPages={bookmarkedPages}
+              hideSideArrows={useSideRails}
+              showWatermark={Boolean(prefs.watermarkEnabled)}
+              onPageChange={setCurrentPage}
+              onFlipSound={handleFlipSound}
+              onToggleZoom={() => setZoom((z) => (z > 1 ? 1 : 1.75))}
+              onZoomChange={setZoom}
+              onToggleChrome={
+                !isFullscreen || fsWithRails ? () => setChromeHidden((v) => !v) : undefined
+              }
+              onEnterFullscreenWithRails={
+                isSpread && isLandscape && isCompactHeight && !isFullscreen && !isStandalonePwa
+                  ? handleEnterFullscreenWithRails
+                  : undefined
+              }
+            />
+          </Suspense>
+        </div>
+
+        {/* Instant privacy shield overlay when focus is lost, tab is hidden, or screenshot shortcut is triggered */}
+        {isScreenShielded && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute inset-0 z-[55] flex flex-col items-center justify-center gap-4 bg-[var(--canvas)] px-6 text-center select-none"
+          >
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] text-[var(--accent)]">
+              <ShieldCheck className="h-7 w-7" strokeWidth={1.9} />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="font-display text-lg font-bold text-[var(--ink)]">
+                صفحات الكتاب محمية
+              </h2>
+              <p className="max-w-sm text-xs leading-relaxed text-[var(--ink-muted)]">
+                تم إخفاء الصفحات تلقائياً لحماية حقوق النشر عند مغادرة النافذة أو محاولة تصوير الشاشة.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={dismissShield}
+              className="admin-btn-primary h-9 px-5"
+            >
+              العودة للقراءة
+            </button>
+          </div>
+        )}
 
         {/* Ultra-minimal floating Exit Fullscreen button (appears ONLY on hover/tap in pure fullscreen without rails!) */}
         <AnimatePresence>
@@ -1572,6 +1615,7 @@ setAuthLoading(false);
         book={activeBook}
         currentPage={currentPage}
         bookmarkedPages={bookmarkedPages}
+        isScreenShielded={isScreenShielded}
         onClose={() => setThumbnailsOpen(false)}
         onSelectPage={handleJumpToPage}
       />
@@ -1608,6 +1652,12 @@ setAuthLoading(false);
         onClose={() => setPrivacyOpen(false)}
         onDeleteAllData={handleDeleteAllData}
       />
+    </div>
+    <div dir="rtl" className="print-protection-notice">
+      <p className="font-display text-xl font-bold">صفحات الكتاب محمية</p>
+      <p className="max-w-md text-sm">
+        لا يُسمح بطباعة أو حفظ صفحات «مكتبة الأثر» بصيغة PDF حفاظاً على حقوق النشر.
+      </p>
     </div>
     </MotionConfig>
   );

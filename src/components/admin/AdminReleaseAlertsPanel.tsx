@@ -29,6 +29,7 @@ import {
   updateReleaseAlertStatus,
   type AdminActor,
 } from '../../lib/cmsService';
+import { AdminDateTimePicker } from './AdminDateTimePicker';
 
 function toDateTimeLocal(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '';
@@ -367,25 +368,25 @@ export function AdminReleaseAlertsPanel({
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-[var(--ink-muted)]">تاريخ النشر</label>
-                  <input
-                    type="datetime-local"
-                    dir="ltr"
+                  <label className="text-[11px] font-medium text-[var(--ink-muted)]">تاريخ ووقت النشر</label>
+                  <AdminDateTimePicker
+                    mode="datetime"
                     value={publishAtLocal}
-                    onChange={(e) => setPublishAtLocal(e.target.value)}
+                    onChange={setPublishAtLocal}
                     disabled={!canManage}
-                    className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+                    label="تاريخ ووقت النشر"
+                    placeholder="اختر موعد النشر"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-[var(--ink-muted)]">تاريخ الانتهاء</label>
-                  <input
-                    type="datetime-local"
-                    dir="ltr"
+                  <label className="text-[11px] font-medium text-[var(--ink-muted)]">تاريخ ووقت الانتهاء</label>
+                  <AdminDateTimePicker
+                    mode="datetime"
                     value={expiresAtLocal}
-                    onChange={(e) => setExpiresAtLocal(e.target.value)}
+                    onChange={setExpiresAtLocal}
                     disabled={!canManage}
-                    className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+                    label="تاريخ ووقت الانتهاء"
+                    placeholder="اختر موعد الانتهاء"
                   />
                 </div>
               </div>
@@ -409,7 +410,7 @@ export function AdminReleaseAlertsPanel({
                 type="button"
                 disabled={!canManage || saving}
                 onClick={() => void handleSave()}
-                className="btn-brass w-full rounded-xl py-2.5 text-xs font-semibold disabled:opacity-50"
+                className="admin-btn-primary w-full !py-2"
               >
                 {saving ? 'جارٍ الحفظ...' : editing ? 'حفظ التعديلات' : 'إنشاء التنبيه'}
               </button>

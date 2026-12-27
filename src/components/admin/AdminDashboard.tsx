@@ -81,6 +81,7 @@ import {
   type ResolvedAdminAccess,
 } from '../../lib/cmsService';
 import { convertCmsBookToLibraryEntry, LIBRARY_BRAND, LIBRARY_BOOKS } from '../../data/library';
+import { formatBookPrice } from '../../lib/bookPricing';
 import { AdminBookEditor, createEmptyBook } from './AdminBookEditor';
 import { AdminDeleteBookModal } from './AdminDeleteBookModal';
 import { AdminUsersPanel } from './AdminUsersPanel';
@@ -120,6 +121,122 @@ interface AdminDashboardProps {
 interface ToastState {
   message: string;
   kind: 'success' | 'error' | 'info';
+}
+
+interface BookActionsBarProps {
+  book: CmsBookRecord;
+  canEdit: boolean;
+  canDelete: boolean;
+  onPreview: () => void;
+  onEdit: () => void;
+  onToggleFeatured: () => void;
+  onToggleArchive: () => void;
+  onDelete: () => void;
+  fullWidth?: boolean;
+}
+
+function BookActionsBar({
+  book,
+  canEdit,
+  canDelete,
+  onPreview,
+  onEdit,
+  onToggleFeatured,
+  onToggleArchive,
+  onDelete,
+  fullWidth = false,
+}: BookActionsBarProps) {
+  const isArchived = book.status === 'archived';
+  const featuredLabel = book.featuredOnHome ? 'إزالة من التميّز' : 'تمييز أعلى المكتبة';
+  const archiveLabel = isArchived ? 'استعادة كمسودة' : 'أرشفة الكتاب';
+
+  return (
+    <div
+      className={`flex items-center gap-1.5 whitespace-nowrap ${
+        fullWidth ? 'w-full justify-between' : 'justify-end'
+      }`}
+    >
+      {canEdit && (
+        <button
+          type="button"
+          onClick={onEdit}
+          className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent)] transition hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-white dark:hover:text-[#111316]"
+          title="تحرير الكتاب"
+          aria-label={`تحرير ${book.title}`}
+        >
+          <Edit3 className="h-3.5 w-3.5" />
+          <span>تحرير</span>
+        </button>
+      )}
+
+      <div
+        className="inline-flex shrink-0 items-center divide-x divide-x-reverse divide-[var(--border-hairline)] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)]"
+        role="group"
+        aria-label={`إجراءات ${book.title}`}
+      >
+        <button
+          type="button"
+          onClick={onPreview}
+          className="inline-flex h-8 w-8 items-center justify-center text-[var(--ink-muted)] transition hover:bg-[var(--canvas-mid)] hover:text-[var(--ink)]"
+          title="معاينة الكتاب"
+          aria-label={`معاينة ${book.title}`}
+        >
+          <Eye className="h-3.5 w-3.5" />
+        </button>
+
+        {canEdit && (
+          <button
+            type="button"
+            onClick={onToggleFeatured}
+            className={`inline-flex h-8 w-8 items-center justify-center transition ${
+              book.featuredOnHome
+                ? 'bg-amber-500/12 text-amber-600 hover:bg-amber-500/20 dark:text-amber-400'
+                : 'text-[var(--ink-muted)] hover:bg-[var(--canvas-mid)] hover:text-amber-600 dark:hover:text-amber-400'
+            }`}
+            title={featuredLabel}
+            aria-label={featuredLabel}
+          >
+            <Star
+              className="h-3.5 w-3.5"
+              fill={book.featuredOnHome ? 'currentColor' : 'none'}
+            />
+          </button>
+        )}
+
+        {canEdit && (
+          <button
+            type="button"
+            onClick={onToggleArchive}
+            className={`inline-flex h-8 w-8 items-center justify-center transition ${
+              isArchived
+                ? 'text-emerald-700 hover:bg-emerald-500/12 dark:text-emerald-400'
+                : 'text-[var(--ink-muted)] hover:bg-[var(--canvas-mid)] hover:text-[var(--ink)]'
+            }`}
+            title={archiveLabel}
+            aria-label={archiveLabel}
+          >
+            {isArchived ? (
+              <RotateCcw className="h-3.5 w-3.5" />
+            ) : (
+              <Archive className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
+
+        {canDelete && (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="inline-flex h-8 w-8 items-center justify-center text-red-600/80 transition hover:bg-red-500/12 hover:text-red-700 dark:text-red-400/85 dark:hover:text-red-300"
+            title="حذف الكتاب"
+            aria-label={`حذف ${book.title}`}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function AdminDashboard({
@@ -165,6 +282,7 @@ export function AdminDashboard({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CmsBookStatus>('all');
+  const [pricingFilter, setPricingFilter] = useState<'all' | 'free' | 'paid'>('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'order' | 'updated' | 'title'>('order');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
@@ -383,6 +501,8 @@ export function AdminDashboard({
     return books
       .filter((b) => {
         if (statusFilter !== 'all' && b.status !== statusFilter) return false;
+        if (pricingFilter === 'paid' && !b.isPaid) return false;
+        if (pricingFilter === 'free' && b.isPaid) return false;
         if (categoryFilter !== 'all' && b.category !== categoryFilter) return false;
         if (!q) return true;
 
@@ -399,7 +519,7 @@ export function AdminDashboard({
         if (sortBy === 'updated') return b.updatedAtMs - a.updatedAtMs;
         return a.sortOrder - b.sortOrder;
       });
-  }, [books, searchQuery, statusFilter, categoryFilter, sortBy]);
+  }, [books, searchQuery, statusFilter, pricingFilter, categoryFilter, sortBy]);
 
   const unseededBuiltinBooks = useMemo(
     () => LIBRARY_BOOKS.filter((b) => !books.some((c) => c.id === b.id)),
@@ -527,6 +647,9 @@ export function AdminDashboard({
       offlineEnabled: status === 'published' ? Boolean(builtin.offlineEnabled ?? true) : false,
       showPdfDownload: builtin.showPdfDownload !== false,
       showShareQr: builtin.showShareQr !== false,
+      isPaid: Boolean(builtin.isPaid),
+      price: typeof builtin.price === 'number' && Number.isFinite(builtin.price) ? builtin.price : 0,
+      currency: builtin.currency || 'SAR',
       title: builtin.title,
       subtitle: builtin.subtitle,
       author: builtin.author,
@@ -800,7 +923,7 @@ export function AdminDashboard({
                   showToast('تعذر تسجيل الدخول. يرجى المحاولة مرة أخرى.', 'error');
                 });
               }}
-              className="btn-brass w-full rounded-xl py-3 text-sm font-semibold"
+              className="admin-btn-primary w-full !py-2.5 !text-sm"
             >
               تسجيل الدخول عبر Google
             </button>
@@ -808,7 +931,7 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={onExitToLibrary}
-              className="w-full rounded-xl border border-[var(--border-hairline)] py-2.5 text-xs font-medium text-[var(--ink-muted)] transition hover:text-[var(--ink)]"
+              className="admin-btn w-full !py-2"
             >
               العودة إلى المكتبة العامة
             </button>
@@ -869,7 +992,7 @@ export function AdminDashboard({
                         setAcceptingFlow(false);
                       }
                     }}
-                    className="btn-brass w-full rounded-xl py-2.5 text-sm font-semibold disabled:opacity-50"
+                    className="admin-btn-primary w-full !py-2.5"
                   >
                     {acceptingFlow ? 'جارٍ التأكيد...' : 'أوافق على استلام الملكية'}
                   </button>
@@ -891,7 +1014,7 @@ export function AdminDashboard({
                         setAcceptingFlow(false);
                       }
                     }}
-                    className="w-full rounded-xl border border-red-500/30 bg-red-500/10 py-2.5 text-xs font-semibold text-red-700 dark:text-red-300"
+                    className="admin-btn-danger w-full border border-red-500/25 !py-2"
                   >
                     رفض الطلب
                   </button>
@@ -901,7 +1024,7 @@ export function AdminDashboard({
               <button
                 type="button"
                 onClick={onExitToLibrary}
-                className="w-full rounded-xl border border-[var(--border-hairline)] py-2.5 text-xs text-[var(--ink-muted)]"
+                className="admin-btn w-full !py-2"
               >
                 العودة إلى المكتبة العامة
               </button>
@@ -954,7 +1077,7 @@ export function AdminDashboard({
                     setAcceptingFlow(false);
                   }
                 }}
-                className="btn-brass w-full rounded-xl py-2.5 text-sm font-semibold disabled:opacity-50"
+                className="admin-btn-primary w-full !py-2.5"
               >
                 {acceptingFlow ? 'جارٍ التفعيل...' : 'قبول الدعوة وتفعيل الصلاحية'}
               </button>
@@ -962,7 +1085,7 @@ export function AdminDashboard({
               <button
                 type="button"
                 onClick={onExitToLibrary}
-                className="w-full rounded-xl border border-[var(--border-hairline)] py-2.5 text-xs text-[var(--ink-muted)]"
+                className="admin-btn w-full !py-2"
               >
                 العودة إلى المكتبة العامة
               </button>
@@ -1002,7 +1125,7 @@ export function AdminDashboard({
 
                 setAccessRefreshKey((k) => k + 1);
               }}
-              className="btn-brass w-full rounded-xl py-2.5 text-sm font-semibold"
+              className="admin-btn-primary w-full !py-2.5"
             >
               إعادة التحقق
             </button>
@@ -1161,46 +1284,60 @@ export function AdminDashboard({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto quiet-scroll">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--surface)] px-4 backdrop-blur-md sm:px-6">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--surface)] px-4 backdrop-blur-md sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="icon-btn h-9 w-9 rounded-xl lg:hidden"
+              className="admin-btn-icon lg:hidden"
               aria-label="القائمة"
             >
               <Menu className="h-4 w-4" />
             </button>
 
-            <h1 className="text-base font-bold text-[var(--ink)] sm:text-lg">
+            <h1 className="truncate text-sm font-bold text-[var(--ink)] sm:text-base">
               {isEditing
                 ? 'محرر الكتاب'
                 : navItems.find((n) => n.id === section)?.label || 'لوحة الإدارة'}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {!isEditing && (
               <button
                 type="button"
                 onClick={() => void loadDashboardData()}
                 disabled={loading}
-                className="icon-btn h-9 w-9 rounded-xl disabled:opacity-50"
+                className="admin-btn-icon"
                 aria-label="تحديث البيانات"
                 title="تحديث البيانات"
               >
-                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               </button>
             )}
 
             <button
               type="button"
               onClick={onToggleTheme}
-              className="icon-btn h-9 w-9 rounded-xl"
+              className="admin-btn-icon"
               aria-label="تبديل المظهر"
+              title="تبديل المظهر"
             >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
+
+            {canEditContent(role) && !isEditing && (
+              <button
+                type="button"
+                onClick={() => setEditingBook('new')}
+                className="admin-btn-primary !gap-1.5 !px-3"
+                aria-label="إضافة كتاب جديد"
+                title="إضافة كتاب جديد"
+              >
+                <BookOpen className="h-4 w-4 shrink-0" strokeWidth={2} />
+                <span className="hidden sm:inline">إضافة كتاب</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -1762,7 +1899,7 @@ export function AdminDashboard({
                       <button
                         type="button"
                         onClick={() => void handleSeedDefaultBook()}
-                        className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-4 py-2 text-xs font-semibold text-[var(--accent)]"
+                        className="admin-btn"
                       >
                         استيراد «يبقى الأثر» إلى CMS
                       </button>
@@ -1770,8 +1907,9 @@ export function AdminDashboard({
                       <button
                         type="button"
                         onClick={() => setEditingBook('new')}
-                        className="btn-brass rounded-xl px-4 py-2 text-xs font-semibold"
+                        className="admin-btn-primary"
                       >
+                        <Plus className="h-3.5 w-3.5" />
                         إضافة كتاب جديد
                       </button>
                     </div>
@@ -1885,13 +2023,23 @@ export function AdminDashboard({
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as 'all' | CmsBookStatus)}
-                  className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
+                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 >
                   <option value="all">جميع الحالات</option>
                   <option value="published">منشور</option>
                   <option value="draft">مسودة</option>
                   <option value="coming-soon">قريباً</option>
                   <option value="archived">مؤرشف</option>
+                </select>
+
+                <select
+                  value={pricingFilter}
+                  onChange={(e) => setPricingFilter(e.target.value as 'all' | 'free' | 'paid')}
+                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                >
+                  <option value="all">الكل (مجاني ومدفوع)</option>
+                  <option value="free">مجاني فقط</option>
+                  <option value="paid">مدفوع فقط</option>
                 </select>
 
                 <select
@@ -1924,31 +2072,35 @@ export function AdminDashboard({
                   <option value="title">أبجدياً</option>
                 </select>
 
-                <div className="flex rounded-xl border border-[var(--border-hairline)] p-0.5">
+                <div className="flex items-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-0.5">
                   <button
                     type="button"
                     onClick={() => setViewMode('table')}
-                    className={`rounded-lg p-1.5 ${
+                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                       viewMode === 'table'
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'text-[var(--ink-muted)]'
+                        ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     }`}
-                    aria-label="عرض جدولي"
+                    aria-label="عرض قائمة"
+                    title="عرض قائمة"
                   >
                     <List className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">قائمة</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setViewMode('grid')}
-                    className={`rounded-lg p-1.5 ${
+                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                       viewMode === 'grid'
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'text-[var(--ink-muted)]'
+                        ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     }`}
                     aria-label="عرض شبكي"
+                    title="عرض شبكي"
                   >
                     <Grid className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">شبكة</span>
                   </button>
                 </div>
 
@@ -1956,7 +2108,7 @@ export function AdminDashboard({
                   <button
                     type="button"
                     onClick={handleCreateUpcomingDraft}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent)] transition hover:border-[var(--accent)]"
+                    className="admin-btn"
                   >
                     <Clock className="h-3.5 w-3.5" />
                     إضافة إصدار قريباً
@@ -2067,7 +2219,7 @@ export function AdminDashboard({
                               type="button"
                               disabled={busy}
                               onClick={() => handleEditBuiltinBook(builtin)}
-                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1.5 font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] disabled:opacity-50"
+                              className="admin-btn flex-1"
                             >
                               <Edit3 className="h-3 w-3" />
                               استيراد وتحرير
@@ -2078,7 +2230,7 @@ export function AdminDashboard({
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handlePublishBuiltinNow(builtin)}
-                                className="btn-brass inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold disabled:opacity-50"
+                                className="admin-btn-primary"
                               >
                                 {busy ? 'جارٍ الإصدار...' : 'إصدار الآن'}
                               </button>
@@ -2118,8 +2270,15 @@ export function AdminDashboard({
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <div className="inline-flex rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-0.5 text-[10px] font-semibold">
-                            {STATUS_LABELS_AR[book.status]}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-0.5 text-[10px] font-semibold">
+                              {STATUS_LABELS_AR[book.status]}
+                            </span>
+                            {book.isPaid && (
+                              <span className="inline-flex rounded-md border border-amber-600/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
+                                {formatBookPrice(book.price, book.currency)}
+                              </span>
+                            )}
                           </div>
 
                           <h3 className="mt-1.5 truncate text-sm font-bold text-[var(--ink)]">
@@ -2136,98 +2295,68 @@ export function AdminDashboard({
                         </div>
                       </div>
 
-                      <div className="mt-auto flex items-center justify-between border-t border-[var(--border-hairline)] px-3 py-2 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => void handlePreviewExistingBook(book)}
-                          className="inline-flex items-center gap-1 text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          معاينة
-                        </button>
-
-                        <div className="flex items-center gap-2">
-                          {canEditContent(role) && (
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleFeatured(book)}
-                              className={`transition ${
-                                book.featuredOnHome
-                                  ? 'text-amber-500 hover:text-amber-600'
-                                  : 'text-[var(--ink-muted)] hover:text-amber-500'
-                              }`}
-                              title={book.featuredOnHome ? 'إزالة من التميّز' : 'تمييز أعلى المكتبة'}
-                              aria-label={book.featuredOnHome ? 'إزالة من التميّز' : 'تمييز أعلى المكتبة'}
-                            >
-                              <Star
-                                className="h-3.5 w-3.5"
-                                fill={book.featuredOnHome ? 'currentColor' : 'none'}
-                              />
-                            </button>
-                          )}
-
-                          {canEditContent(role) && (
-                            <button
-                              type="button"
-                              onClick={() => setEditingBook(book)}
-                              className="inline-flex items-center gap-1 font-medium text-[var(--accent)]"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                              تعديل
-                            </button>
-                          )}
-
-                          {canEditContent(role) && (
-                            <button
-                              type="button"
-                              onClick={() => void handleQuickToggleArchive(book)}
-                              className="text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                              title={book.status === 'archived' ? 'استعادة كمسودة' : 'أرشفة'}
-                            >
-                              {book.status === 'archived' ? (
-                                <RotateCcw className="h-3.5 w-3.5" />
-                              ) : (
-                                <Archive className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                          )}
-
-                          {canManageAdminActions(role) && (
-                            <button
-                              type="button"
-                              onClick={() => void handleOpenDeleteBook(book)}
-                              className="text-red-600"
-                              title="حذف"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
+                      <div className="mt-auto border-t border-[var(--border-hairline)] bg-[var(--surface-elevated)]/40 px-3 py-2.5">
+                        <BookActionsBar
+                          book={book}
+                          canEdit={canEditContent(role)}
+                          canDelete={canManageAdminActions(role)}
+                          onPreview={() => void handlePreviewExistingBook(book)}
+                          onEdit={() => setEditingBook(book)}
+                          onToggleFeatured={() => void handleToggleFeatured(book)}
+                          onToggleArchive={() => void handleQuickToggleArchive(book)}
+                          onDelete={() => void handleOpenDeleteBook(book)}
+                          fullWidth
+                        />
                       </div>
                     </div>
                   ))}
                 </div>
               ) : (
                 <div className="luxury-panel overflow-x-auto rounded-2xl">
-                  <table className="w-full min-w-[680px] text-right text-xs">
+                  <table className="w-full min-w-[780px] text-right text-xs">
                     <thead className="border-b border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink-muted)]">
                       <tr>
                         <th className="px-4 py-3 font-semibold">الكتاب</th>
                         <th className="px-4 py-3 font-semibold">التصنيف</th>
                         <th className="px-4 py-3 font-semibold">الحالة</th>
+                        <th className="px-4 py-3 font-semibold">السعر</th>
                         <th className="px-4 py-3 font-semibold">الصفحات</th>
                         <th className="px-4 py-3 font-semibold">السنة</th>
-                        <th className="px-4 py-3 font-semibold">إجراءات</th>
+                        <th className="px-4 py-3 text-left font-semibold">الإجراءات</th>
                       </tr>
                     </thead>
 
                     <tbody className="divide-y divide-[var(--border-hairline)]">
                       {filteredBooks.map((book) => (
-                        <tr key={book.id} className="hover:bg-[var(--surface-elevated)]/60">
+                        <tr
+                          key={book.id}
+                          className={`transition-colors hover:bg-[var(--surface-elevated)]/70 ${
+                            book.isPaid ? 'bg-amber-500/[0.03]' : ''
+                          }`}
+                        >
                           <td className="px-4 py-3">
-                            <div className="font-semibold text-[var(--ink)]">{book.title}</div>
-                            <div className="text-[11px] text-[var(--ink-muted)]">
-                              {book.author}
+                            <div className="flex items-center gap-3">
+                              <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)]">
+                                {book.coverThumbUrl || book.coverUrl ? (
+                                  <img
+                                    src={book.coverThumbUrl || book.coverUrl}
+                                    alt={book.title}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full items-center justify-center text-[var(--ink-muted)]">
+                                    <BookOpen className="h-3.5 w-3.5" />
+                                  </div>
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold text-[var(--ink)]">
+                                  {book.title}
+                                </div>
+                                <div className="truncate text-[11px] text-[var(--ink-muted)]">
+                                  {book.author}
+                                </div>
+                              </div>
                             </div>
                           </td>
 
@@ -2241,80 +2370,35 @@ export function AdminDashboard({
                             </span>
                           </td>
 
-                          <td className="px-4 py-3 text-[var(--ink-muted)]">
+                          <td className="px-4 py-3">
+                            {book.isPaid ? (
+                              <span className="font-mono-num inline-flex rounded-md border border-amber-600/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
+                                {formatBookPrice(book.price, book.currency)}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-[var(--ink-muted)]">مجاني</span>
+                            )}
+                          </td>
+
+                          <td className="font-mono-num px-4 py-3 text-[var(--ink-muted)]">
                             {book.totalPages}
                           </td>
 
-                          <td className="px-4 py-3 text-[var(--ink-muted)]">
+                          <td className="font-mono-num px-4 py-3 text-[var(--ink-muted)]">
                             {book.year}
                           </td>
 
                           <td className="px-4 py-3">
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => void handlePreviewExistingBook(book)}
-                                className="text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                                title="معاينة"
-                              >
-                                <Eye className="h-4 w-4" />
-                              </button>
-
-                              {canEditContent(role) && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleToggleFeatured(book)}
-                                  className={`transition ${
-                                    book.featuredOnHome
-                                      ? 'text-amber-500 hover:text-amber-600'
-                                      : 'text-[var(--ink-muted)] hover:text-amber-500'
-                                  }`}
-                                  title={book.featuredOnHome ? 'إزالة من التميّز' : 'تمييز أعلى المكتبة'}
-                                  aria-label={book.featuredOnHome ? 'إزالة من التميّز' : 'تمييز أعلى المكتبة'}
-                                >
-                                  <Star
-                                    className="h-4 w-4"
-                                    fill={book.featuredOnHome ? 'currentColor' : 'none'}
-                                  />
-                                </button>
-                              )}
-
-                              {canEditContent(role) && (
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingBook(book)}
-                                  className="font-semibold text-[var(--accent)]"
-                                >
-                                  تحرير
-                                </button>
-                              )}
-
-                              {canEditContent(role) && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleQuickToggleArchive(book)}
-                                  className="text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                                  title={book.status === 'archived' ? 'استعادة كمسودة' : 'أرشفة'}
-                                >
-                                  {book.status === 'archived' ? (
-                                    <RotateCcw className="h-4 w-4" />
-                                  ) : (
-                                    <Archive className="h-4 w-4" />
-                                  )}
-                                </button>
-                              )}
-
-                              {canManageAdminActions(role) && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleOpenDeleteBook(book)}
-                                  className="text-red-600"
-                                  title="حذف"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
-                              )}
-                            </div>
+                            <BookActionsBar
+                              book={book}
+                              canEdit={canEditContent(role)}
+                              canDelete={canManageAdminActions(role)}
+                              onPreview={() => void handlePreviewExistingBook(book)}
+                              onEdit={() => setEditingBook(book)}
+                              onToggleFeatured={() => void handleToggleFeatured(book)}
+                              onToggleArchive={() => void handleQuickToggleArchive(book)}
+                              onDelete={() => void handleOpenDeleteBook(book)}
+                            />
                           </td>
                         </tr>
                       ))}
@@ -2405,25 +2489,10 @@ export function AdminDashboard({
         />
       )}
 
-      {canEditContent(role) && !isEditing && (
-        <button
-          type="button"
-          onClick={() => setEditingBook('new')}
-          aria-label="إضافة كتاب جديد"
-          title="إضافة كتاب جديد"
-          className="btn-brass fixed bottom-5 left-5 z-40 flex h-14 w-14 items-center justify-center rounded-2xl shadow-2xl transition-transform hover:scale-105 active:scale-95"
-        >
-          <BookOpen className="h-6 w-6" />
-          <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--canvas)] bg-white text-[var(--accent)] shadow-sm">
-            <Plus className="h-3 w-3 stroke-[3]" />
-          </span>
-        </button>
-      )}
-
       {toast && (
         <div
           dir="rtl"
-          className={`fixed bottom-24 left-5 z-[100] rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xl ${
+          className={`fixed bottom-5 left-5 z-[100] rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xl ${
             toast.kind === 'success'
               ? 'bg-emerald-700'
               : toast.kind === 'error'

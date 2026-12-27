@@ -400,7 +400,7 @@ export function AdminCategoriesPanel({
               type="button"
               disabled={!canEdit || saving}
               onClick={() => void handleSave()}
-              className="btn-brass flex-1 rounded-xl py-2.5 text-xs font-semibold disabled:opacity-50"
+              className="admin-btn-primary flex-1 !py-2"
             >
               {saving ? 'جارٍ الحفظ...' : editing ? 'حفظ التعديلات' : 'إضافة التصنيف'}
             </button>
@@ -408,7 +408,7 @@ export function AdminCategoriesPanel({
               <button
                 type="button"
                 onClick={resetForm}
-                className="rounded-xl border border-[var(--border-hairline)] px-3 py-2.5 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                className="admin-btn !py-2"
               >
                 إلغاء
               </button>
@@ -642,7 +642,7 @@ export function AdminCategoriesPanel({
               <button
                 type="button"
                 onClick={() => setMoveTarget(null)}
-                className="rounded-xl border border-[var(--border-hairline)] px-4 py-2 text-xs text-[var(--ink-muted)]"
+                className="admin-btn"
               >
                 إلغاء
               </button>
@@ -650,7 +650,7 @@ export function AdminCategoriesPanel({
                 type="button"
                 disabled={moving || !moveToName.trim()}
                 onClick={() => void handleConfirmMove()}
-                className="btn-brass rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                className="admin-btn-primary"
               >
                 {moving ? 'جارٍ النقل...' : 'تأكيد النقل'}
               </button>

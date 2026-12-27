@@ -55,15 +55,22 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
 
   return (
     <div
-      className={`relative flex h-full w-full items-center justify-center overflow-hidden bg-[#fbfaf7] ${className}`}
+      data-protected-media="true"
+      className={`book-page-image relative flex h-full w-full select-none items-center justify-center overflow-hidden bg-[#fbfaf7] ${className}`}
     >
       <canvas
         ref={canvasRef}
         aria-label={`صفحة ${pageNumber} من ملف PDF`}
-        className={`h-full w-full object-contain transition-opacity duration-200 ${
+        className={`pointer-events-none h-full w-full select-none object-contain transition-opacity duration-200 ${
           status === 'ready' ? 'opacity-100' : 'opacity-0'
         }`}
       />
+      {status === 'ready' && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 z-[5] select-none bg-transparent"
+        />
+      )}
       {status === 'loading' && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-[#5d5a55]">
           <Loader2 className="h-6 w-6 animate-spin opacity-70" />

@@ -76,6 +76,9 @@ export interface LibraryBookEntry {
   offlineEnabled?: boolean;
   showPdfDownload?: boolean;
   showShareQr?: boolean;
+  isPaid?: boolean;
+  price?: number;
+  currency?: string;
   title: string;
   subtitle: string;
   author: string;
@@ -127,6 +130,9 @@ export interface CmsBookRecord {
   offlineEnabled: boolean;
   showPdfDownload: boolean;
   showShareQr: boolean;
+  isPaid?: boolean;
+  price?: number;
+  currency?: string;
   title: string;
   subtitle: string;
   author: string;

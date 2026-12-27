@@ -22,6 +22,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
+import { formatBookPrice } from '../lib/bookPricing';
 import {
   DEFAULT_BOOK_ID,
   LIBRARY_BOOKS,
@@ -713,14 +714,16 @@ export function LibraryView({
                 transition={{ type: 'spring', stiffness: 320, damping: 28 }}
                 onClick={() => onOpenBook(primaryBook.id)}
                 aria-label={`فتح كتاب ${primaryBook.title}`}
-                className="group relative w-[184px] shrink-0 overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] shadow-[0_30px_60px_-18px_rgba(0,0,0,0.28)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] sm:w-[216px]"
+                data-protected-media="true"
+                className="group relative w-[184px] shrink-0 select-none overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] shadow-[0_30px_60px_-18px_rgba(0,0,0,0.28)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] sm:w-[216px]"
               >
                 {primaryBook.coverThumbUrl ? (
                   <img
                     src={primaryBook.coverThumbUrl}
                     alt={`غلاف كتاب ${primaryBook.title}`}
+                    draggable={false}
                     referrerPolicy="no-referrer"
-                    className="aspect-[1043/1451] w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
+                    className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
                   />
                 ) : (
                   <div className="flex aspect-[1043/1451] w-full items-center justify-center bg-[var(--surface-elevated)] text-sm text-[var(--ink-muted)]">
@@ -731,6 +734,11 @@ export function LibraryView({
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-black/22 to-transparent"
                 />
+                {primaryBook.isPaid && (
+                  <span className="absolute left-2 top-2 z-20 rounded-md border border-[#e7c687]/70 bg-[#18130d]/88 px-2 py-0.5 text-[10px] font-semibold text-[#f3d494] backdrop-blur-xs">
+                    {formatBookPrice(primaryBook.price, primaryBook.currency)}
+                  </span>
+                )}
               </motion.button>
             ) : (
               <div className="featured-showcase-stage relative flex w-full max-w-[430px] items-end justify-center gap-0 py-3 sm:py-4">
@@ -803,8 +811,9 @@ export function LibraryView({
                           : `${book.title} — يصدر قريباً`
                       }
                       style={{ zIndex }}
+                      data-protected-media="true"
                       className={cn(
-                        'group relative shrink-0 cursor-pointer overflow-hidden rounded-lg border bg-[var(--surface-solid)] transition-shadow duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]',
+                        'group relative shrink-0 cursor-pointer select-none overflow-hidden rounded-lg border bg-[var(--surface-solid)] transition-shadow duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]',
                         widthClass,
                         overlapClass,
                         isCenter
@@ -816,8 +825,9 @@ export function LibraryView({
                         <img
                           src={book.coverThumbUrl}
                           alt={`غلاف كتاب ${book.title}`}
+                          draggable={false}
                           referrerPolicy="no-referrer"
-                          className="aspect-[1043/1451] w-full object-cover"
+                          className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover"
                         />
                       ) : (
                         <UpcomingBookCover book={book} theme={theme} />
@@ -826,6 +836,11 @@ export function LibraryView({
                         aria-hidden="true"
                         className="pointer-events-none absolute inset-y-0 right-0 w-2.5 bg-gradient-to-l from-black/26 to-transparent"
                       />
+                      {book.isPaid && (
+                        <span className="absolute left-1.5 top-1.5 z-20 rounded border border-[#e7c687]/70 bg-[#18130d]/88 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-[#f3d494] backdrop-blur-xs">
+                          {formatBookPrice(book.price, book.currency)}
+                        </span>
+                      )}
                     </motion.button>
                   );
                 })}
@@ -1151,8 +1166,9 @@ export function LibraryView({
                                 >
                                   <div className="relative flex items-stretch">
                                     <div
+                                      data-protected-media="true"
                                       className={cn(
-                                        'relative z-10 flex-1 overflow-hidden rounded-r-[3px] rounded-l-[1px] border shadow-[-4px_10px_18px_-6px_rgba(0,0,0,0.42)] sm:rounded-r-[4px] sm:shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
+                                        'relative z-10 flex-1 select-none overflow-hidden rounded-r-[3px] rounded-l-[1px] border shadow-[-4px_10px_18px_-6px_rgba(0,0,0,0.42)] sm:rounded-r-[4px] sm:shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
                                         isAvailable
                                           ? 'border-black/15'
                                           : 'border-dashed border-white/25',
@@ -1163,8 +1179,9 @@ export function LibraryView({
                                         <img
                                           src={book.coverThumbUrl}
                                           alt={`غلاف كتاب ${book.title}`}
+                                          draggable={false}
                                           referrerPolicy="no-referrer"
-                                          className="aspect-[1043/1451] w-full object-cover"
+                                          className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover"
                                         />
                                       ) : (
                                         <UpcomingBookCover book={book} theme={theme} />
@@ -1173,16 +1190,21 @@ export function LibraryView({
                                         aria-hidden="true"
                                         className="pointer-events-none absolute inset-y-0 right-0 w-2 bg-gradient-to-l from-black/30 via-white/10 to-transparent sm:w-2.5"
                                       />
-                                      <div
-                                        aria-hidden="true"
-                                        className={cn(
-                                          'pointer-events-none absolute inset-0',
-                                          isAvailable
-                                            ? 'bg-gradient-to-br from-white/12 via-transparent to-black/12'
-                                            : 'bg-gradient-to-br from-white/6 via-transparent to-black/20'
+                                        <div
+                                          aria-hidden="true"
+                                          className={cn(
+                                            'pointer-events-none absolute inset-0',
+                                            isAvailable
+                                              ? 'bg-gradient-to-br from-white/12 via-transparent to-black/12'
+                                              : 'bg-gradient-to-br from-white/6 via-transparent to-black/20'
+                                          )}
+                                        />
+                                        {book.isPaid && (
+                                          <span className="absolute left-1 top-1 z-20 rounded border border-[#e7c687]/75 bg-[#18130d]/88 px-1 py-0.5 text-[8px] font-semibold leading-none text-[#f3d494] backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
+                                            {formatBookPrice(book.price, book.currency)}
+                                          </span>
                                         )}
-                                      />
-                                    </div>
+                                      </div>
                                     <div
                                       aria-hidden="true"
                                       className={cn(
@@ -1306,7 +1328,11 @@ export function LibraryView({
                                   <div className="mt-0.5 flex min-w-0 items-center justify-center gap-1 border-t border-[var(--border-hairline)] pt-0.5 text-[8px] text-[var(--ink-muted)] sm:gap-1.5 sm:text-[9.5px]">
                                     {isAvailable ? (
                                       <>
-                                        {p >= 86 ? (
+                                        {book.isPaid ? (
+                                          <span className="font-mono-num truncate font-semibold text-amber-700 dark:text-amber-300">
+                                            {formatBookPrice(book.price, book.currency)}
+                                          </span>
+                                        ) : p >= 86 ? (
                                           <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400">
                                             <CheckCircle2 className="h-2.5 w-2.5" />
                                             <span>مكتمل</span>

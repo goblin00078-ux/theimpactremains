@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Bookmark, FileText } from 'lucide-react';
+import { X, Bookmark, FileText, ShieldCheck } from 'lucide-react';
 import { PAGE_ASPECT_RATIO } from '../data/bookData';
 import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import { useFocusTrap } from '../hooks/useFocusTrap';
@@ -13,6 +13,7 @@ interface ThumbnailsModalProps {
   book?: LibraryBookEntry | null;
   currentPage: number;
   bookmarkedPages: Set<number>;
+  isScreenShielded?: boolean;
   onClose: () => void;
   onSelectPage: (page: number) => void;
 }
@@ -23,6 +24,7 @@ export function ThumbnailsModal({
   book: bookProp,
   currentPage,
   bookmarkedPages,
+  isScreenShielded = false,
   onClose,
   onSelectPage,
 }: ThumbnailsModalProps) {
@@ -77,6 +79,15 @@ export function ThumbnailsModal({
               </button>
             </div>
 
+            {isScreenShielded ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+                <ShieldCheck className="h-9 w-9 text-[var(--accent)]" />
+                <p className="text-sm font-bold text-[var(--ink)]">صفحات الكتاب محمية</p>
+                <p className="max-w-xs text-xs leading-relaxed text-[var(--ink-muted)]">
+                  تم إخفاء معاينة الصفحات مؤقتاً لحماية حقوق النشر عند مغادرة النافذة أو محاولة تصوير الشاشة.
+                </p>
+              </div>
+            ) : (
             <div className="quiet-scroll grid flex-1 grid-cols-3 gap-3 overflow-y-auto p-4 sm:grid-cols-4 sm:gap-4 md:grid-cols-6 lg:grid-cols-7">
               {allPages.map((page) => {
                 const isCurrent = page === currentPage;
@@ -98,7 +109,8 @@ export function ThumbnailsModal({
                     )}
                   >
                     <div
-                      className="relative w-full overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--canvas-mid)] shadow-xs transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-lg"
+                      data-protected-media="true"
+                      className="relative w-full select-none overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--canvas-mid)] shadow-xs transition-all duration-200 group-hover:-translate-y-1 group-hover:shadow-lg"
                       style={{ aspectRatio: String(PAGE_ASPECT_RATIO) }}
                     >
                       {getThumb(page) ? (
@@ -107,8 +119,9 @@ export function ThumbnailsModal({
                           alt={`معاينة صفحة ${page}`}
                           loading="lazy"
                           decoding="async"
+                          draggable={false}
                           referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover"
+                          className="pointer-events-none h-full w-full select-none object-cover"
                         />
                       ) : (
                         <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-[var(--ink-muted)]">
@@ -138,6 +151,7 @@ export function ThumbnailsModal({
                 );
               })}
             </div>
+            )}
           </motion.div>
         </motion.div>
       )}

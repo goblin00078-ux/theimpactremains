@@ -16,6 +16,7 @@ import {
   ROLE_LABELS_AR,
   type AdminActor,
 } from '../../lib/cmsService';
+import { AdminDateTimePicker } from './AdminDateTimePicker';
 
 interface AdminAuditLogsPanelProps {
   actor: AdminActor;
@@ -253,26 +254,29 @@ export function AdminAuditLogsPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-muted)]">
-          <label className="flex items-center gap-1.5">
-            <span>من:</span>
-            <input
-              type="date"
-              dir="ltr"
+          <div className="flex min-w-[168px] flex-1 items-center gap-1.5 sm:flex-none">
+            <span className="shrink-0">من:</span>
+            <AdminDateTimePicker
+              mode="date"
+              compact
               value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-1 text-xs text-[var(--ink)]"
+              onChange={setDateFrom}
+              label="من تاريخ"
+              placeholder="من تاريخ"
             />
-          </label>
-          <label className="flex items-center gap-1.5">
-            <span>إلى:</span>
-            <input
-              type="date"
-              dir="ltr"
+          </div>
+          <div className="flex min-w-[168px] flex-1 items-center gap-1.5 sm:flex-none">
+            <span className="shrink-0">إلى:</span>
+            <AdminDateTimePicker
+              mode="date"
+              compact
+              align="left"
               value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-1 text-xs text-[var(--ink)]"
+              onChange={setDateTo}
+              label="إلى تاريخ"
+              placeholder="إلى تاريخ"
             />
-          </label>
+          </div>
           {(search || actionFilter !== 'all' || actorFilter !== 'all' || resultFilter !== 'all' || dateFrom || dateTo) && (
             <button
               type="button"
@@ -284,7 +288,7 @@ export function AdminAuditLogsPanel({
                 setDateFrom('');
                 setDateTo('');
               }}
-              className="font-semibold text-[var(--accent)] hover:underline"
+              className="admin-btn-ghost text-[var(--accent)]"
             >
               إعادة ضبط التصفية
             </button>

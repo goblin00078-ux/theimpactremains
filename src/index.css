@@ -169,6 +169,114 @@
     0 8px 24px -6px rgba(0, 0, 0, 0.68);
 }
 
+/* Unified calm, flat button identity for the Admin Dashboard */
+.admin-btn,
+.admin-btn-primary,
+.admin-btn-ghost,
+.admin-btn-danger,
+.admin-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.admin-btn:disabled,
+.admin-btn-primary:disabled,
+.admin-btn-ghost:disabled,
+.admin-btn-danger:disabled,
+.admin-btn-icon:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.admin-btn {
+  padding: 0.4375rem 0.75rem;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-elevated);
+  color: var(--ink);
+}
+
+.admin-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.admin-btn-primary {
+  padding: 0.4375rem 0.875rem;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fffdf9;
+  font-weight: 600;
+}
+
+.dark .admin-btn-primary {
+  color: #111316;
+}
+
+.admin-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.admin-btn-ghost {
+  padding: 0.375rem 0.5rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.admin-btn-ghost:hover:not(:disabled) {
+  background: var(--surface-elevated);
+  color: var(--ink);
+}
+
+.admin-btn-danger {
+  padding: 0.375rem 0.5rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #dc2626;
+}
+
+.dark .admin-btn-danger {
+  color: #f87171;
+}
+
+.admin-btn-danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.admin-btn-icon {
+  height: 2rem;
+  width: 2rem;
+  padding: 0;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-elevated);
+  color: var(--ink-muted);
+}
+
+.admin-btn-icon:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.admin-btn:focus-visible,
+.admin-btn-primary:focus-visible,
+.admin-btn-ghost:focus-visible,
+.admin-btn-danger:focus-visible,
+.admin-btn-icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+
 /* Sculptural frosted glass floating surface */
 .glass-dock {
   background: var(--surface);
@@ -706,3 +814,53 @@ input[type='range'].book-slider::-moz-range-thumb {
 .featured-showcase-stage {
   perspective: 1200px;
 }
+
+/* Content & image protection layer (blocks drag, selection, and iOS long-press save menu) */
+[data-protected-media='true'],
+[data-reader-protected='true'] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+[data-protected-media='true'] img,
+[data-protected-media='true'] canvas,
+[data-reader-protected='true'] .book-page-image img,
+[data-reader-protected='true'] .book-page-image canvas {
+  pointer-events: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Hide book pages completely when printing or saving as PDF */
+.print-protection-notice {
+  display: none;
+}
+
+@media print {
+  [data-reader-protected='true'],
+  [data-protected-media='true'] img,
+  [data-protected-media='true'] canvas,
+  .reading-stage {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  .print-protection-notice {
+    display: flex !important;
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 99999 !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    background: #ffffff !important;
+    color: #171614 !important;
+    text-align: center;
+    padding: 2rem;
+  }
+}
+

@@ -81,7 +81,9 @@ import {
   normalizeHexColor,
 } from '../../lib/colorPalette';
 import { normalizeIsbnToEan13 } from '../../lib/isbnBarcode';
+import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from '../../lib/bookPricing';
 import { IsbnBarcode } from '../IsbnBarcode';
+import { AdminDateTimePicker } from './AdminDateTimePicker';
 
 type EditorTab = 'metadata' | 'assets' | 'pages' | 'chapters';
 
@@ -119,6 +121,9 @@ export function createEmptyBook(nextOrder: number): CmsBookRecord {
     offlineEnabled: true,
     showPdfDownload: true,
     showShareQr: true,
+    isPaid: false,
+    price: 0,
+    currency: DEFAULT_CURRENCY,
     title: '',
     subtitle: '',
     author: 'خالد بن محمد البلاهدي',
@@ -1328,7 +1333,7 @@ export function AdminBookEditor({
                 type="button"
                 onClick={() => void handleSaveBook('published')}
                 disabled={saving}
-                className="btn-brass inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60"
+                className="admin-btn-primary"
               >
                 <BookOpen className="h-3.5 w-3.5" />
                 نشر في المكتبة
@@ -1338,7 +1343,7 @@ export function AdminBookEditor({
                 type="button"
                 onClick={() => void handleSaveBook('draft')}
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] px-3.5 py-2 text-xs font-medium text-[var(--ink-muted)] transition hover:text-[var(--ink)]"
+                className="admin-btn"
               >
                 إرجاع لمسودة
               </button>
@@ -1755,12 +1760,109 @@ export function AdminBookEditor({
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
                   جدولة نشر اختيارية (معلوماتي)
                 </label>
-                <input
-                  type="date"
+                <AdminDateTimePicker
+                  mode="date"
                   value={form.scheduledPublishAt}
-                  onChange={(e) => setForm({ ...form, scheduledPublishAt: e.target.value })}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  disabled={!canEdit}
+                  onChange={(next) => setForm({ ...form, scheduledPublishAt: next })}
+                  label="جدولة نشر اختيارية"
+                  placeholder="اختر تاريخ النشر المخطط"
                 />
+              </div>
+
+              {/* Pricing: Free vs Paid */}
+              <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--ink)]">
+                    تسعير الكتاب
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="نوع تسعير الكتاب"
+                    className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          isPaid: false,
+                          price: 0,
+                          currency: form.currency || DEFAULT_CURRENCY,
+                        })
+                      }
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        !form.isPaid
+                          ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      مجاني
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          isPaid: true,
+                          currency: form.currency || DEFAULT_CURRENCY,
+                        })
+                      }
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        form.isPaid
+                          ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      مدفوع
+                    </button>
+                  </div>
+                </div>
+
+                {form.isPaid && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
+                        السعر
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100000}
+                        step="0.01"
+                        disabled={!canEdit}
+                        value={form.price ?? 0}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            price: Math.max(0, Math.min(100000, Number(e.target.value) || 0)),
+                          })
+                        }
+                        placeholder="0.00"
+                        className="font-mono-num w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
+                        العملة
+                      </label>
+                      <select
+                        disabled={!canEdit}
+                        value={form.currency || DEFAULT_CURRENCY}
+                        onChange={(e) => setForm({ ...form, currency: e.target.value })}
+                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                      >
+                        {CURRENCY_OPTIONS.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <label className="flex items-center gap-2.5 text-xs text-[var(--ink)]">
@@ -1967,7 +2069,7 @@ export function AdminBookEditor({
               </div>
               <div className="flex-1 space-y-3">
                 <label
-                  className={`btn-brass inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
+                  className={`admin-btn-primary ${
                     coverUploadPct !== null ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
                   }`}
                 >
@@ -2077,7 +2179,7 @@ export function AdminBookEditor({
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <label
-                  className={`btn-brass inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
+                  className={`admin-btn-primary cursor-pointer ${
                     pdfUploadState === 'uploading' ||
                     pdfUploadState === 'validating' ||
                     pdfUploadState === 'saving' ||
@@ -2352,7 +2454,7 @@ export function AdminBookEditor({
                 />
               </label>
               <label
-                className={`btn-brass inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold ${
+                className={`admin-btn-primary cursor-pointer ${
                   batchUploading ? 'pointer-events-none opacity-60' : ''
                 }`}
               >
@@ -2595,7 +2697,7 @@ export function AdminBookEditor({
                 type="button"
                 onClick={() => void handleSaveChapter()}
                 disabled={savingChapter}
-                className="btn-brass inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold"
+                className="admin-btn-primary flex-1 !py-2"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {editingChapterId ? 'تحديث الفصل' : 'إضافة للفهرس'}
@@ -2609,7 +2711,7 @@ export function AdminBookEditor({
                     setChapterPdfPage(1);
                     setChapterPrintedPage(0);
                   }}
-                  className="rounded-xl border border-[var(--border-hairline)] px-3 py-2.5 text-xs text-[var(--ink-muted)]"
+                  className="admin-btn !py-2"
                 >
                   إلغاء
                 </button>

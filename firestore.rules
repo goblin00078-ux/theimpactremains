@@ -373,6 +373,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'slug', 'orderNumber', 'sortOrder', 'status', 'featuredOnHome',
           'offlineEnabled', 'showPdfDownload', 'showShareQr',
+          'isPaid', 'price', 'currency',
           'title', 'subtitle', 'author', 'publisher', 'category',
           'keywords', 'summary', 'year', 'edition', 'city', 'language', 'isbn',
           'isbnBarcodeUrl', 'isbnBarcodeStoragePath',
@@ -398,6 +399,9 @@ service cloud.firestore {
         && data.offlineEnabled is bool
         && (!('showPdfDownload' in data) || data.showPdfDownload is bool)
         && (!('showShareQr' in data) || data.showShareQr is bool)
+        && (!('isPaid' in data) || data.isPaid is bool)
+        && (!('price' in data) || ((data.price is int || data.price is float) && data.price >= 0 && data.price <= 100000))
+        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 12))
         && data.title is string
         && data.title.size() >= 1
         && data.title.size() <= 180
