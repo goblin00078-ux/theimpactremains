@@ -38,6 +38,7 @@ import type { LibraryBookEntry, ReleaseAlertRecord, ThemeMode } from '../types';
 import { applyBookThemePalette } from '../lib/applyBookTheme';
 import { PublisherCrest } from './PublisherCrest';
 import { ReleaseAlertBanner } from './ReleaseAlertBanner';
+import { DeveloperContactModal } from './DeveloperContactModal';
 import { cn } from '../lib/cn';
 import { sanitizeSearchQuery } from '../lib/sanitize';
 import {
@@ -209,6 +210,7 @@ export function LibraryView({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [sortMenuAlign, setSortMenuAlign] = useState<'left' | 'right'>('right');
+  const [devContactOpen, setDevContactOpen] = useState(false);
   const [shelfPage, setShelfPage] = useState(0);
   const [shelfContainerWidth, setShelfContainerWidth] = useState(960);
   const accountMenuRef = useRef<HTMLDivElement>(null);
@@ -1467,13 +1469,23 @@ export function LibraryView({
               <ShieldCheck className="h-3.5 w-3.5" />
               الخصوصية والبيانات
             </button>
-            <span>
+            <button
+              type="button"
+              onClick={() => setDevContactOpen(true)}
+              aria-label="معلومات المطور وطرق التواصل"
+              className="rounded-lg px-2 py-1 transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
+            >
               جميع الحقوق محفوظة ©{' '}
               <span className="font-mono-num">{currentYear}</span>
-            </span>
+            </button>
           </div>
         </footer>
       </main>
+
+      <DeveloperContactModal
+        open={devContactOpen}
+        onClose={() => setDevContactOpen(false)}
+      />
     </div>
   );
 }

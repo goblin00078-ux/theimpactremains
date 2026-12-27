@@ -50,6 +50,7 @@ import {
   reorderBookPages,
   saveBookChapter,
   saveCatalogBook,
+  saveCategory,
   STATUS_LABELS_AR,
   uploadFileToStorage,
   upsertBookPage,
@@ -360,6 +361,34 @@ export function AdminBookEditor({
       );
       setForm(saved);
       setIsNew(false);
+      const savedCategoryName = (saved.category || '').trim();
+      if (
+        savedCategoryName &&
+        canEdit &&
+        !categories.some((c) => c.name.trim() === savedCategoryName)
+      ) {
+        const asciiSlug = savedCategoryName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 40);
+        const catId = asciiSlug || `cat-${Date.now()}`;
+        try {
+          await saveCategory(
+            actor,
+            {
+              id: catId,
+              name: savedCategoryName,
+              slug: catId,
+              description: '',
+              orderIndex: categories.length,
+            },
+            true
+          );
+        } catch {
+          // Do not block book saving if category auto-registration fails.
+        }
+      }
       onSaved(saved);
       onToast(
         overrideStatus === 'published'
@@ -1431,6 +1460,27 @@ export function AdminBookEditor({
                     <option key={a.id} value={a.name} />
                   ))}
                 </datalist>
+                {(() => {
+                  const matchedAuthor = authors.find(
+                    (a) => a.name.trim() === form.author.trim()
+                  );
+                  if (matchedAuthor) {
+                    return (
+                      <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                        مرتبط بسيرة المؤلف ({matchedAuthor.bio ? 'مع سيرة' : 'بدون سيرة'}
+                        {matchedAuthor.photoUrl ? ' وصورة' : ''}) — تظهر في بيانات الكتاب للقراء.
+                      </p>
+                    );
+                  }
+                  if (form.author.trim()) {
+                    return (
+                      <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                        أضف هذا المؤلف في قسم «المؤلفون» لعرض صورته وسيرته داخل بيانات الكتاب.
+                      </p>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
@@ -1447,6 +1497,19 @@ export function AdminBookEditor({
                     <option key={c.id} value={c.name} />
                   ))}
                 </datalist>
+                {form.category.trim() && (
+                  <p
+                    className={`mt-1 text-[11px] ${
+                      categories.some((c) => c.name.trim() === form.category.trim())
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    {categories.some((c) => c.name.trim() === form.category.trim())
+                      ? 'مرتبط بدليل التصنيفات.'
+                      : 'سيُضاف تلقائياً إلى دليل التصنيفات عند حفظ الكتاب.'}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
