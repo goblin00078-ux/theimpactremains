@@ -3150,7 +3150,8 @@ export function buildPurchaseKey(bookId: string, userId: string): string {
   const safeBookId = sanitizeBookId(bookId);
   const safeUid = sanitizeEntityDocId(userId);
   if (!safeBookId || !safeUid) return '';
-  return `${safeBookId}_${safeUid}`.slice(0, 128);
+  const key = `${safeBookId}_${safeUid}`;
+  return key.length <= 128 ? key : '';
 }
 
 function mapDocToCustomer(id: string, data: Record<string, unknown>): CustomerRecord {
@@ -3268,7 +3269,7 @@ export async function upsertOwnCustomerProfile(
     }
 
     const existing = snap.data() as Record<string, unknown>;
-    const existingPhone = String(existing.phone || '');
+    const existingPhone = sanitizePhone(String(existing.phone || ''));
     const patch = {
       displayName: cleanName,
       photoUrl: cleanPhoto,
@@ -3357,7 +3358,7 @@ export async function submitBookPurchaseRequest(
     const patch = {
       status: 'pending' as PurchaseRequestStatus,
       userName: cleanName,
-      userPhone: cleanPhone || String(existing.userPhone || ''),
+      userPhone: cleanPhone || sanitizePhone(String(existing.userPhone || '')),
       requestCount: nextCount,
       updatedAt: serverTimestamp(),
     };

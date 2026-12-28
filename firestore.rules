@@ -1517,6 +1517,7 @@ service cloud.firestore {
           isAdmin()
           || (
             isOwner(uid)
+            && request.auth.token.email is string
             && incoming().email.lower() == request.auth.token.email.lower()
             && incoming().status == 'active'
             && incoming().notes == ''
@@ -1532,6 +1533,7 @@ service cloud.firestore {
           isAdmin()
           || (
             isOwner(uid)
+            && request.auth.token.email is string
             && incoming().email.lower() == request.auth.token.email.lower()
             && incoming().status == existing().status
             && incoming().notes == existing().notes
@@ -1547,7 +1549,20 @@ service cloud.firestore {
     // WhatsApp book purchase requests (users submit own pending requests; admins approve/reject)
     match /bookPurchaseRequests/{requestId} {
       allow get: if isValidId(requestId)
-        && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && (
+              (
+                resource == null
+                && isValidId(request.auth.uid)
+                && requestId.matches('^[a-zA-Z0-9_\\-]+_' + request.auth.uid + '$')
+              )
+              || (resource != null && existing().userId == request.auth.uid)
+            )
+          )
+        );
 
       allow list: if isAdmin()
         || (isVerifiedUser() && resource.data.userId == request.auth.uid);
@@ -1556,6 +1571,7 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidBookPurchaseRequest(incoming(), requestId)
         && incoming().userId == request.auth.uid
+        && request.auth.token.email is string
         && incoming().userEmail.lower() == request.auth.token.email.lower()
         && incoming().status == 'pending'
         && incoming().adminNote == ''
@@ -1574,6 +1590,7 @@ service cloud.firestore {
         && (
           (
             isAdmin()
+            && incoming().reviewedBy == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'adminNote', 'reviewedBy', 'reviewedAtMs', 'updatedAt'
             ])
@@ -1598,7 +1615,20 @@ service cloud.firestore {
     // Authoritative paid book entitlements (strictly admin-writable; owners can read own grants)
     match /bookEntitlements/{entitlementId} {
       allow get: if isValidId(entitlementId)
-        && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && (
+              (
+                resource == null
+                && isValidId(request.auth.uid)
+                && entitlementId.matches('^[a-zA-Z0-9_\\-]+_' + request.auth.uid + '$')
+              )
+              || (resource != null && existing().userId == request.auth.uid)
+            )
+          )
+        );
 
       allow list: if isAdmin()
         || (isVerifiedUser() && resource.data.userId == request.auth.uid);
@@ -1616,6 +1646,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().bookId == existing().bookId
         && incoming().userId == existing().userId
+        && incoming().grantedBy == request.auth.uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
