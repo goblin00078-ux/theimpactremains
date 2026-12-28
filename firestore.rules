@@ -474,7 +474,7 @@ service cloud.firestore {
     // Validation Blueprint: DisplayConfig (/systemConfig/display)
     function isValidDisplayConfig(data) {
       return data.keys().hasAll(['featuredLimit', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['featuredLimit', 'shelvesPerPage', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['featuredLimit', 'shelvesPerPage', 'showShelfPagination', 'updatedBy', 'updatedAt'])
         && data.featuredLimit is int
         && data.featuredLimit >= 1
         && data.featuredLimit <= 5
@@ -482,6 +482,8 @@ service cloud.firestore {
           || (data.shelvesPerPage is int
             && data.shelvesPerPage >= 1
             && data.shelvesPerPage <= 7))
+        && (!('showShelfPagination' in data)
+          || data.showShelfPagination is bool)
         && data.updatedBy is string
         && data.updatedBy.size() <= 128
         && data.updatedAt is timestamp;

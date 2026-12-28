@@ -152,6 +152,7 @@ function ReaderApp() {
   const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => LIBRARY_BOOKS);
   const [featuredLimit, setFeaturedLimit] = useState<number>(DEFAULT_FEATURED_LIMIT);
   const [shelvesPerPage, setShelvesPerPage] = useState<number>(DEFAULT_SHELVES_PER_PAGE);
+  const [showShelfPagination, setShowShelfPagination] = useState(true);
   const [featuredConfigLoaded, setFeaturedConfigLoaded] = useState(false);
   const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
   const [catalogAuthors, setCatalogAuthors] = useState<CmsAuthorRecord[]>([]);
@@ -296,6 +297,7 @@ function ReaderApp() {
       ]);
       setFeaturedLimit(displayCfg.featuredLimit);
       setShelvesPerPage(displayCfg.shelvesPerPage);
+      setShowShelfPagination(displayCfg.showShelfPagination);
       setCatalogAuthors(publicAuthors);
       const merged = mergeCatalogBooks(cloudEntries);
       setRuntimeCatalogBooks(merged);
@@ -407,7 +409,16 @@ function ReaderApp() {
 
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle('dark', prefs.theme === 'dark');
+    const isDarkTheme = prefs.theme === 'dark';
+    const systemBarColor = isDarkTheme ? '#111316' : '#f5f5f3';
+
+    root.classList.toggle('dark', isDarkTheme);
+    root.style.colorScheme = isDarkTheme ? 'dark' : 'light';
+
+    document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => {
+      meta.setAttribute('content', systemBarColor);
+    });
+
     root.style.setProperty('--night-page-dim', String(nightDim));
     if (activeBook && !adminView) {
       applyBookThemePalette(activeBook.palette, prefs.theme);
@@ -1301,6 +1312,7 @@ setAuthLoading(false);
           books={catalogBooks}
           featuredLimit={featuredLimit}
           shelvesPerPage={shelvesPerPage}
+          showShelfPagination={showShelfPagination}
           featuredConfigLoaded={featuredConfigLoaded}
           releaseAlerts={releaseAlerts}
           user={user}

@@ -556,6 +556,7 @@ export async function getLibraryDisplayConfig(): Promise<LibraryDisplayConfig> {
       return {
         featuredLimit: DEFAULT_FEATURED_LIMIT,
         shelvesPerPage: DEFAULT_SHELVES_PER_PAGE,
+        showShelfPagination: true,
         updatedBy: '',
         updatedAtMs: 0,
       };
@@ -571,6 +572,7 @@ export async function getLibraryDisplayConfig(): Promise<LibraryDisplayConfig> {
     return {
       featuredLimit: Math.max(1, Math.min(5, rawLimit)),
       shelvesPerPage: Math.max(1, Math.min(7, rawShelves)),
+      showShelfPagination: data.showShelfPagination !== false,
       updatedBy: String(data.updatedBy || ''),
       updatedAtMs: toMillis(data.updatedAt),
     };
@@ -578,6 +580,7 @@ export async function getLibraryDisplayConfig(): Promise<LibraryDisplayConfig> {
     return {
       featuredLimit: DEFAULT_FEATURED_LIMIT,
       shelvesPerPage: DEFAULT_SHELVES_PER_PAGE,
+      showShelfPagination: true,
       updatedBy: '',
       updatedAtMs: 0,
     };
@@ -647,6 +650,39 @@ export async function saveLibraryShelvesPerPage(
     );
 
     return clamped;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+
+export async function saveLibraryShelfPaginationVisibility(
+  actor: AdminActor,
+  showShelfPagination: boolean
+): Promise<boolean> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('تعديل إعدادات العرض الرئيسية متاح للمدير أو المالك فقط.');
+  }
+
+  const path = 'systemConfig/display';
+  try {
+    await setDoc(doc(db, 'systemConfig', 'display'), {
+      showShelfPagination,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+
+    await writeAuditLog(
+      actor,
+      'display_config_updated',
+      'config',
+      'display',
+      'إظهار أزرار ترقيم الأرفف',
+      `Shelf pagination visibility: ${showShelfPagination ? 'visible' : 'hidden'}`,
+      { result: 'success', nextValue: String(showShelfPagination) }
+    );
+
+    return showShelfPagination;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

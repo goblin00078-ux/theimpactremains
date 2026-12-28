@@ -579,6 +579,89 @@ input[type='range'].book-slider::-moz-range-thumb {
   }
 }
 
+/* Cinematic 3D transition between bookshelf pages */
+@keyframes shelfPageEnterNext {
+  0% {
+    opacity: 0;
+    transform: perspective(1400px) translate3d(-52px, 0, -100px) rotateY(8deg) scale(0.965);
+    filter: blur(4px) brightness(0.88);
+  }
+  55% {
+    opacity: 1;
+    transform: perspective(1400px) translate3d(5px, 0, 12px) rotateY(-1deg) scale(1.006);
+    filter: blur(0) brightness(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) translate3d(0, 0, 0) rotateY(0) scale(1);
+    filter: blur(0) brightness(1);
+  }
+}
+
+@keyframes shelfPageEnterPrev {
+  0% {
+    opacity: 0;
+    transform: perspective(1400px) translate3d(52px, 0, -100px) rotateY(-8deg) scale(0.965);
+    filter: blur(4px) brightness(0.88);
+  }
+  55% {
+    opacity: 1;
+    transform: perspective(1400px) translate3d(-5px, 0, 12px) rotateY(1deg) scale(1.006);
+    filter: blur(0) brightness(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) translate3d(0, 0, 0) rotateY(0) scale(1);
+    filter: blur(0) brightness(1);
+  }
+}
+
+.shelf-page-enter {
+  transform-origin: center center;
+  backface-visibility: hidden;
+  transform-style: preserve-3d;
+  will-change: transform, opacity, filter;
+}
+
+.shelf-page-enter-next {
+  animation: shelfPageEnterNext 620ms cubic-bezier(0.2, 0.78, 0.22, 1) both;
+}
+
+.shelf-page-enter-prev {
+  animation: shelfPageEnterPrev 620ms cubic-bezier(0.2, 0.78, 0.22, 1) both;
+}
+
+.shelf-page-enter > div {
+  animation: shelfRowReveal 520ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+}
+
+.shelf-page-enter > div:nth-child(2) { animation-delay: 45ms; }
+.shelf-page-enter > div:nth-child(3) { animation-delay: 90ms; }
+.shelf-page-enter > div:nth-child(4) { animation-delay: 135ms; }
+.shelf-page-enter > div:nth-child(5) { animation-delay: 180ms; }
+.shelf-page-enter > div:nth-child(6) { animation-delay: 225ms; }
+
+@keyframes shelfRowReveal {
+  from {
+    opacity: 0.55;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-page-enter,
+  .shelf-page-enter > div {
+    animation: none !important;
+    filter: none !important;
+    transform: none !important;
+    will-change: auto;
+  }
+}
+
 /* Realistic gallery hardwood bookshelf (Light: natural warm oak/walnut, Dark: smoked espresso walnut) */
 .real-shelf-wall {
   background:

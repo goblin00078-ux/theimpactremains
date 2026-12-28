@@ -55,6 +55,7 @@ interface LibraryViewProps {
   books?: LibraryBookEntry[];
   featuredLimit?: number;
   shelvesPerPage?: number;
+  showShelfPagination?: boolean;
   featuredConfigLoaded?: boolean;
   releaseAlerts?: ReleaseAlertRecord[];
   user: User | null;
@@ -187,6 +188,7 @@ export function LibraryView({
   books,
   featuredLimit = 3,
   shelvesPerPage = MAX_SHELVES_PER_PAGE,
+  showShelfPagination = true,
   featuredConfigLoaded = true,
   releaseAlerts = [],
   user,
@@ -218,10 +220,13 @@ export function LibraryView({
   const [sortMenuAlign, setSortMenuAlign] = useState<'left' | 'right'>('right');
   const [devContactOpen, setDevContactOpen] = useState(false);
   const [shelfPage, setShelfPage] = useState(0);
+  const [shelfPageDirection, setShelfPageDirection] = useState<'next' | 'prev'>('next');
   const [shelfContainerWidth, setShelfContainerWidth] = useState(960);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
   const shelfWallRef = useRef<HTMLDivElement>(null);
+  const shelfTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const shelfSwipeConsumedRef = useRef(false);
   const currentYear = new Date().getFullYear();
   const wishlistSet = useMemo(() => new Set(wishlistIds), [wishlistIds]);
 
@@ -441,7 +446,7 @@ export function LibraryView({
       className="reading-stage fixed inset-0 overflow-y-auto quiet-scroll text-[var(--ink)] transition-colors duration-300"
     >
       {/* Clean 3-zone Top Bar matching the editorial contract */}
-      <header className="sticky top-0 z-40 border-b border-[var(--border-hairline)] bg-[var(--surface)] pt-[env(safe-area-inset-top)] backdrop-blur-2xl">
+      <header className="sticky top-0 z-40 border-b border-[var(--border-hairline)] bg-[var(--surface)] pt-0 backdrop-blur-2xl">
         <div className="brass-hairline-top pointer-events-none h-[1.5px] w-full" />
         <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-3 px-[max(1rem,var(--safe-x))] sm:gap-8 sm:px-[max(1.5rem,var(--safe-x))] lg:px-[max(2rem,var(--safe-x))]">
           {/* Zone 1: Fixed Publisher Crest + Library Wordmark */}
@@ -1111,7 +1116,44 @@ export function LibraryView({
           {/* Realistic Multi-Row Wooden Gallery Bookshelf (auto-wraps cleanly, max 6 shelves/page, plaques embedded inside the wood beam) */}
           <div
             ref={shelfWallRef}
-            className="real-shelf-wall relative mt-7 overflow-hidden rounded-2xl px-2.5 pb-6 pt-7 sm:mt-8 sm:px-7 sm:pb-8 sm:pt-10"
+            onTouchStart={(event) => {
+              shelfSwipeConsumedRef.current = false;
+              const target = event.target as HTMLElement;
+              if (target.closest('a, input, select, textarea, [data-no-shelf-swipe]')) {
+                shelfTouchStartRef.current = null;
+                return;
+              }
+              const touch = event.touches[0];
+              if (touch) shelfTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+            }}
+            onTouchEnd={(event) => {
+              const start = shelfTouchStartRef.current;
+              shelfTouchStartRef.current = null;
+              if (!start || shelfPages.length < 2) return;
+
+              const touch = event.changedTouches[0];
+              if (!touch) return;
+
+              const deltaX = touch.clientX - start.x;
+              const deltaY = touch.clientY - start.y;
+              if (Math.abs(deltaX) < 60 || Math.abs(deltaX) <= Math.abs(deltaY) * 1.2) return;
+
+              shelfSwipeConsumedRef.current = true;
+              if (deltaX > 0) {
+                setShelfPageDirection('next');
+                setShelfPage((page) => Math.min(shelfPages.length - 1, page + 1));
+              } else {
+                setShelfPageDirection('prev');
+                setShelfPage((page) => Math.max(0, page - 1));
+              }
+            }}
+            onClickCapture={(event) => {
+              if (!shelfSwipeConsumedRef.current) return;
+              shelfSwipeConsumedRef.current = false;
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            className="real-shelf-wall relative mt-7 touch-pan-y overflow-hidden rounded-2xl px-2.5 pb-6 pt-7 sm:mt-8 sm:px-7 sm:pb-8 sm:pt-10"
           >
             {/* Soft overhead gallery lamp spotlight onto the shelf */}
             <div
@@ -1128,7 +1170,10 @@ export function LibraryView({
                 لا توجد كتب مطابقة للبحث أو التصفية الحالية.
               </div>
             ) : (
-              <div className="relative z-10 space-y-6 sm:space-y-8">
+              <div
+                key={`shelf-page-${safeShelfPage}`}
+                className={`shelf-page-enter shelf-page-enter-${shelfPageDirection} relative z-10 space-y-6 sm:space-y-8`}
+              >
                 {visibleShelves.map((rowBooks, rowIdx) => {
                   const slotCount = Math.max(1, rowBooks.length);
                   const colTemplate = `repeat(${slotCount}, minmax(0, 1fr))`;
@@ -1447,12 +1492,13 @@ export function LibraryView({
             )}
 
             {/* Pagination bar (shown automatically whenever there are more than 6 shelves) */}
-            {shelfPages.length > 1 && (
+            {showShelfPagination && shelfPages.length > 1 && (
               <div className="relative z-10 mt-6 flex flex-wrap items-center justify-center gap-3 border-t border-[var(--border-hairline)] pt-5">
                 <button
                   type="button"
                   disabled={safeShelfPage === 0}
                   onClick={() => {
+                    setShelfPageDirection('prev');
                     setShelfPage((p) => Math.max(0, p - 1));
                     scrollToSection('library-shelf');
                   }}
@@ -1468,6 +1514,7 @@ export function LibraryView({
                       key={idx}
                       type="button"
                       onClick={() => {
+                        setShelfPageDirection(idx > safeShelfPage ? 'next' : 'prev');
                         setShelfPage(idx);
                         scrollToSection('library-shelf');
                       }}
@@ -1489,6 +1536,7 @@ export function LibraryView({
                   type="button"
                   disabled={safeShelfPage >= shelfPages.length - 1}
                   onClick={() => {
+                    setShelfPageDirection('next');
                     setShelfPage((p) => Math.min(shelfPages.length - 1, p + 1));
                     scrollToSection('library-shelf');
                   }}

@@ -1,10 +1,10 @@
 /**
  * Responsive bookshelf wrapping and pagination helpers.
  * - Prevents horizontal overflow at every viewport width.
- * - Paginates shelves with at most 6 rows per page (e.g., 15 shelves -> 6, 6, 3).
+ * - Paginates shelves with at most 7 rows per page (e.g., 15 shelves -> 6, 6, 3).
  */
 
-export const MAX_SHELVES_PER_PAGE = 6;
+export const MAX_SHELVES_PER_PAGE = 7;
 
 export function computeBooksPerShelf(containerWidthPx: number): number {
   const w = Math.max(0, containerWidthPx);

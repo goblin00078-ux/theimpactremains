@@ -45,7 +45,7 @@ export default defineConfig(() => {
           theme_color: '#111316',
           background_color: '#111316',
           display: 'standalone',
-          display_override: ['fullscreen', 'standalone'],
+          display_override: ['standalone'],
           orientation: 'any',
           start_url: '/',
           scope: '/',
@@ -176,7 +176,25 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id: string) {
-            if (id.includes('node_modules/firebase')) return 'vendor-firebase';
+            if (id.includes('/node_modules/firebase/')) {
+              if (id.includes('/firebase/auth')) return 'vendor-firebase-auth';
+              if (id.includes('/firebase/firestore')) return 'vendor-firebase-firestore';
+              if (id.includes('/firebase/app-check')) return 'vendor-firebase-app-check';
+              if (id.includes('/firebase/app')) return 'vendor-firebase-core';
+            }
+
+            if (id.includes('/node_modules/@firebase/')) {
+              if (id.includes('/@firebase/firestore')) return 'vendor-firebase-firestore';
+              if (id.includes('/@firebase/auth')) return 'vendor-firebase-auth';
+              if (id.includes('/@firebase/app-check')) return 'vendor-firebase-app-check';
+              if (
+                id.includes('/@firebase/component') ||
+                id.includes('/@firebase/util') ||
+                id.includes('/@firebase/logger') ||
+                id.includes('/@firebase/installations')
+              ) return 'vendor-firebase-core';
+            }
+
             if (id.includes('node_modules/framer-motion')) return 'vendor-motion';
             if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
               return 'vendor-react';

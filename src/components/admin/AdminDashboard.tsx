@@ -62,6 +62,7 @@ import {
   getLibraryDisplayConfig,
   DEFAULT_SHELVES_PER_PAGE,
   saveLibraryShelvesPerPage,
+  saveLibraryShelfPaginationVisibility,
   listAdminInvites,
   listAdminRoles,
   listAllCatalogBooks,
@@ -293,6 +294,8 @@ export function AdminDashboard({
   const [shelvesPerPage, setShelvesPerPage] = useState<number>(DEFAULT_SHELVES_PER_PAGE);
   const [savingDisplayCfg, setSavingDisplayCfg] = useState(false);
   const [savingShelvesCfg, setSavingShelvesCfg] = useState(false);
+  const [showShelfPagination, setShowShelfPagination] = useState(true);
+  const [savingShelfPagination, setSavingShelfPagination] = useState(false);
   const [importingBookId, setImportingBookId] = useState<string | null>(null);
 
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -419,6 +422,7 @@ export function AdminDashboard({
       if (displayCfgRes.status === 'fulfilled') {
         setFeaturedLimit(displayCfgRes.value.featuredLimit);
         setShelvesPerPage(displayCfgRes.value.shelvesPerPage);
+        setShowShelfPagination(displayCfgRes.value.showShelfPagination);
       } else {
         logRejected('display config', displayCfgRes.reason);
       }
@@ -745,6 +749,27 @@ export function AdminDashboard({
       showToast('تعذر حفظ إعدادات التميّز. يرجى المحاولة مرة أخرى.', 'error');
     } finally {
       setSavingDisplayCfg(false);
+    }
+  };
+
+
+  const handleSaveShelfPaginationVisibility = async (nextValue: boolean) => {
+    if (!actor || !canManageAdminActions(actor.role) || nextValue === showShelfPagination) return;
+
+    setSavingShelfPagination(true);
+    try {
+      const saved = await saveLibraryShelfPaginationVisibility(actor, nextValue);
+      setShowShelfPagination(saved);
+      onCatalogChanged();
+      showToast(
+        saved ? 'تم إظهار أزرار ترقيم الأرفف.' : 'تم إخفاء أزرار ترقيم الأرفف، ويمكن التنقل بالسحب.',
+        'success'
+      );
+    } catch (error) {
+      console.error('[AdminDashboard] Failed to save shelf pagination visibility:', error);
+      showToast('تعذر حفظ إعداد إظهار أزرار الترقيم. يرجى المحاولة مرة أخرى.', 'error');
+    } finally {
+      setSavingShelfPagination(false);
     }
   };
 
@@ -2216,6 +2241,39 @@ export function AdminDashboard({
                       ))}
                     </div>
                   </div>
+                </div>
+              )}
+
+
+              {canManageAdminActions(role) && (
+                <div className="luxury-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <Grid className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-[var(--ink)]">
+                        إظهار أزرار ترقيم الأرفف
+                      </div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        عند الإخفاء يظل التنقل بين صفحات الأرفف متاحًا بالسحب على الجوال.
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingShelfPagination}
+                    onClick={() => void handleSaveShelfPaginationVisibility(!showShelfPagination)}
+                    aria-pressed={showShelfPagination}
+                    className={`rounded-xl border px-4 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                      showShelfPagination
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-hairline)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {savingShelfPagination ? 'جارٍ الحفظ...' : showShelfPagination ? 'الأزرار ظاهرة' : 'الأزرار مخفية'}
+                  </button>
                 </div>
               )}
 
