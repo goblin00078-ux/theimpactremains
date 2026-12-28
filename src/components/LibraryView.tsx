@@ -443,7 +443,7 @@ export function LibraryView({
   return (
     <div
       dir="rtl"
-      className="reading-stage fixed inset-0 overflow-y-auto quiet-scroll text-[var(--ink)] transition-colors duration-300"
+      className="library-home-scroll reading-stage fixed inset-0 overflow-y-auto quiet-scroll text-[var(--ink)] transition-colors duration-300"
     >
       {/* Clean 3-zone Top Bar matching the editorial contract */}
       <header className="sticky top-0 z-40 border-b border-[var(--border-hairline)] bg-[var(--surface)] pt-0 backdrop-blur-2xl">

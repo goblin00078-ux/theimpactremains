@@ -963,3 +963,16 @@ input[type='range'].book-slider::-moz-range-thumb {
   }
 }
 
+/* Hide the library homepage scrollbar on mobile while preserving touch scrolling */
+@media (max-width: 767px) {
+  .library-home-scroll {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+
+  .library-home-scroll::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+}
