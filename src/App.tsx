@@ -59,6 +59,7 @@ import {
 } from './lib/routing';
 import {
   DEFAULT_FEATURED_LIMIT,
+  DEFAULT_SHELVES_PER_PAGE,
   fetchMyAdminRole,
   getLibraryDisplayConfig,
   listActivePublicReleaseAlerts,
@@ -150,6 +151,7 @@ function ReaderApp() {
   const [adminView, setAdminView] = useState<boolean>(() => isAdminRoute());
   const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => LIBRARY_BOOKS);
   const [featuredLimit, setFeaturedLimit] = useState<number>(DEFAULT_FEATURED_LIMIT);
+  const [shelvesPerPage, setShelvesPerPage] = useState<number>(DEFAULT_SHELVES_PER_PAGE);
   const [featuredConfigLoaded, setFeaturedConfigLoaded] = useState(false);
   const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
   const [catalogAuthors, setCatalogAuthors] = useState<CmsAuthorRecord[]>([]);
@@ -293,6 +295,7 @@ function ReaderApp() {
         listAuthors().catch(() => [] as CmsAuthorRecord[]),
       ]);
       setFeaturedLimit(displayCfg.featuredLimit);
+      setShelvesPerPage(displayCfg.shelvesPerPage);
       setCatalogAuthors(publicAuthors);
       const merged = mergeCatalogBooks(cloudEntries);
       setRuntimeCatalogBooks(merged);
@@ -1297,6 +1300,7 @@ setAuthLoading(false);
         <LibraryView
           books={catalogBooks}
           featuredLimit={featuredLimit}
+          shelvesPerPage={shelvesPerPage}
           featuredConfigLoaded={featuredConfigLoaded}
           releaseAlerts={releaseAlerts}
           user={user}

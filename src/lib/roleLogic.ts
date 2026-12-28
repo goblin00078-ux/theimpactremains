@@ -97,6 +97,11 @@ export function resolveEffectiveRole(input: {
   if (statusRaw === 'suspended') {
     return { role: null, status: 'suspended', canPublish: false, isSoleOwner: false };
   }
+  // Firestore rules accept only an explicit active status (or a missing status,
+  // which defaults to active). Reject every other unexpected status.
+  if (statusRaw !== undefined && statusRaw !== 'active') {
+    return { role: null, status: 'none', canPublish: false, isSoleOwner: false };
+  }
   const roleRaw = input.roleDoc.role;
   // Never honor `super_admin` from adminRoles if ownership document does not match caller UID
   if (roleRaw === 'admin') {

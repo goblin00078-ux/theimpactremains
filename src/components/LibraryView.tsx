@@ -54,6 +54,7 @@ import {
 interface LibraryViewProps {
   books?: LibraryBookEntry[];
   featuredLimit?: number;
+  shelvesPerPage?: number;
   featuredConfigLoaded?: boolean;
   releaseAlerts?: ReleaseAlertRecord[];
   user: User | null;
@@ -185,6 +186,7 @@ export function UpcomingBookCover({
 export function LibraryView({
   books,
   featuredLimit = 3,
+  shelvesPerPage = MAX_SHELVES_PER_PAGE,
   featuredConfigLoaded = true,
   releaseAlerts = [],
   user,
@@ -399,8 +401,8 @@ export function LibraryView({
     [filteredBooks, booksPerShelf]
   );
   const shelfPages = useMemo(
-    () => paginateShelves(shelves, MAX_SHELVES_PER_PAGE),
-    [shelves]
+    () => paginateShelves(shelves, shelvesPerPage),
+    [shelves, shelvesPerPage]
   );
   const safeShelfPage = Math.min(shelfPage, Math.max(0, shelfPages.length - 1));
   const visibleShelves = shelfPages[safeShelfPage] ?? [];
@@ -1482,10 +1484,6 @@ export function LibraryView({
                     </button>
                   ))}
                 </div>
-
-                <span className="text-[11px] font-medium text-[var(--ink-muted)]">
-                  صفحة {safeShelfPage + 1} من {shelfPages.length} ({shelves.length} أرفف)
-                </span>
 
                 <button
                   type="button"

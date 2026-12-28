@@ -60,6 +60,8 @@ import {
   deleteCatalogBookAndFiles,
   fetchMyAdminAccess,
   getLibraryDisplayConfig,
+  DEFAULT_SHELVES_PER_PAGE,
+  saveLibraryShelvesPerPage,
   listAdminInvites,
   listAdminRoles,
   listAllCatalogBooks,
@@ -288,7 +290,9 @@ export function AdminDashboard({
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
 
   const [featuredLimit, setFeaturedLimit] = useState<number>(DEFAULT_FEATURED_LIMIT);
+  const [shelvesPerPage, setShelvesPerPage] = useState<number>(DEFAULT_SHELVES_PER_PAGE);
   const [savingDisplayCfg, setSavingDisplayCfg] = useState(false);
+  const [savingShelvesCfg, setSavingShelvesCfg] = useState(false);
   const [importingBookId, setImportingBookId] = useState<string | null>(null);
 
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -414,6 +418,7 @@ export function AdminDashboard({
 
       if (displayCfgRes.status === 'fulfilled') {
         setFeaturedLimit(displayCfgRes.value.featuredLimit);
+        setShelvesPerPage(displayCfgRes.value.shelvesPerPage);
       } else {
         logRejected('display config', displayCfgRes.reason);
       }
@@ -469,6 +474,7 @@ export function AdminDashboard({
         }
 
         if (freshAccessRes.status === 'fulfilled' && freshAccessRes.value) {
+          setAccess(freshAccessRes.value);
           setOwnership(freshAccessRes.value.ownership);
           setPendingTransfer(freshAccessRes.value.pendingTransfer);
         } else if (freshAccessRes.status === 'rejected') {
@@ -739,6 +745,23 @@ export function AdminDashboard({
       showToast('تعذر حفظ إعدادات التميّز. يرجى المحاولة مرة أخرى.', 'error');
     } finally {
       setSavingDisplayCfg(false);
+    }
+  };
+
+  const handleSaveShelvesPerPage = async (nextValue: number) => {
+    if (!actor || !canManageAdminActions(actor.role) || nextValue === shelvesPerPage) return;
+
+    setSavingShelvesCfg(true);
+    try {
+      const saved = await saveLibraryShelvesPerPage(actor, nextValue);
+      setShelvesPerPage(saved);
+      onCatalogChanged();
+      showToast(`تم تحديث عدد الأرفف في الصفحة إلى ${saved}.`, 'success');
+    } catch (error) {
+      console.error('[AdminDashboard] Failed to save shelves per page:', error);
+      showToast('تعذر حفظ إعدادات الأرفف. يرجى المحاولة مرة أخرى.', 'error');
+    } finally {
+      setSavingShelvesCfg(false);
     }
   };
 
@@ -2147,6 +2170,46 @@ export function AdminDashboard({
                               : 'text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]'
                           }`}
                           aria-label={`عرض ${num} كتب مميزة`}
+                        >
+                          {num}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {canManageAdminActions(role) && (
+                <div className="luxury-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <Grid className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-[var(--ink)]">
+                        عدد الأرفف في الصفحة الواحدة
+                      </div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        اختر عدد الأرفف الظاهرة قبل الانتقال للصفحة التالية.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-[var(--ink-muted)]">عدد الأرفف:</span>
+                    <div className="flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] p-0.5">
+                      {[1, 2, 3, 4, 5, 6, 7].map((num) => (
+                        <button
+                          key={num}
+                          type="button"
+                          disabled={savingShelvesCfg}
+                          onClick={() => void handleSaveShelvesPerPage(num)}
+                          className={`h-7 w-7 rounded-lg font-mono-num text-xs font-semibold transition disabled:opacity-50 ${
+                            shelvesPerPage === num
+                              ? 'bg-[var(--accent)] text-white shadow-sm'
+                              : 'text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]'
+                          }`}
+                          aria-label={`عرض ${num} أرفف في الصفحة`}
                         >
                           {num}
                         </button>

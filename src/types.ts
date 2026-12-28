@@ -171,6 +171,7 @@ export interface CmsBookRecord {
 
 export interface LibraryDisplayConfig {
   featuredLimit: number;
+  shelvesPerPage: number;
   updatedBy: string;
   updatedAtMs: number;
 }

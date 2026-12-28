@@ -186,6 +186,9 @@ export function AdminBookEditor({
   const [form, setForm] = useState<CmsBookRecord>(
     () => initialBook ?? createEmptyBook(existingCount + 1)
   );
+  const [priceInput, setPriceInput] = useState(
+    () => String(initialBook?.price ?? 0)
+  );
   const [keywordsText, setKeywordsText] = useState(
     () => (initialBook?.keywords ?? []).join('، ')
   );
@@ -337,6 +340,11 @@ export function AdminBookEditor({
       return null;
     }
 
+    const parsedPrice = Number(priceInput.trim().replace(',', '.'));
+    const safePrice = Number.isFinite(parsedPrice)
+      ? Math.max(0, Math.min(100000, parsedPrice))
+      : 0;
+
     const nextStatus = overrideStatus ?? form.status;
     if (!canPublish && nextStatus === 'published' && form.status !== 'published') {
       onToast('لا تملك صلاحية النشر. احفظ الكتاب كمسودة ليراجعه المدير أو المالك.', 'error');
@@ -355,6 +363,7 @@ export function AdminBookEditor({
         actor,
         {
           ...form,
+          price: form.isPaid ? safePrice : 0,
           id: safeId,
           slug: sanitizeBookIdDraft(form.slug || safeId) || safeId,
           keywords: parsedKeywords,
@@ -366,6 +375,7 @@ export function AdminBookEditor({
         isNew
       );
       setForm(saved);
+      setPriceInput(String(saved.price ?? 0));
       setIsNew(false);
       const savedCategoryName = (saved.category || '').trim();
       if (
@@ -1745,6 +1755,8 @@ export function AdminBookEditor({
                     الرقم التسلسلي
                   </label>
                   <input
+                    type="text"
+                    inputMode="numeric"
                     value={form.orderNumber}
                     onChange={(e) => setForm({ ...form, orderNumber: e.target.value })}
                     className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
@@ -1795,14 +1807,15 @@ export function AdminBookEditor({
                     <button
                       type="button"
                       disabled={!canEdit}
-                      onClick={() =>
+                      onClick={() => {
                         setForm({
                           ...form,
                           isPaid: false,
                           price: 0,
                           currency: form.currency || DEFAULT_CURRENCY,
-                        })
-                      }
+                        });
+                        setPriceInput('0');
+                      }}
                       className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
                         !form.isPaid
                           ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
@@ -1840,18 +1853,12 @@ export function AdminBookEditor({
                         السعر
                       </label>
                       <input
-                        type="number"
-                        min={0}
-                        max={100000}
-                        step="0.01"
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
                         disabled={!canEdit}
-                        value={form.price ?? 0}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            price: Math.max(0, Math.min(100000, Number(e.target.value) || 0)),
-                          })
-                        }
+                        value={priceInput}
+                        onChange={(e) => setPriceInput(e.target.value)}
                         placeholder="0.00"
                         className="font-mono-num w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                       />

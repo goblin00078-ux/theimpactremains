@@ -474,10 +474,14 @@ service cloud.firestore {
     // Validation Blueprint: DisplayConfig (/systemConfig/display)
     function isValidDisplayConfig(data) {
       return data.keys().hasAll(['featuredLimit', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['featuredLimit', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['featuredLimit', 'shelvesPerPage', 'updatedBy', 'updatedAt'])
         && data.featuredLimit is int
         && data.featuredLimit >= 1
         && data.featuredLimit <= 5
+        && (!('shelvesPerPage' in data)
+          || (data.shelvesPerPage is int
+            && data.shelvesPerPage >= 1
+            && data.shelvesPerPage <= 7))
         && data.updatedBy is string
         && data.updatedBy.size() <= 128
         && data.updatedAt is timestamp;
@@ -700,7 +704,7 @@ service cloud.firestore {
 
     // System Configuration documents:
     // - /systemConfig/ownership: Sole authoritative owner (never client-created or deleted; two-party transfer only)
-    // - /systemConfig/display: Publicly readable featured showcase limit (1..5), writable only by active admins/owner
+    // - /systemConfig/display: Publicly readable display settings, writable only by active admins/owner
     match /systemConfig/{configId} {
       allow get: if configId == 'display'
         || (

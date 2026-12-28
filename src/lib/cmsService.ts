@@ -547,23 +547,40 @@ export async function deleteAuditLogsBatch(
 /* -------------------------------------------------------------------------- */
 
 export const DEFAULT_FEATURED_LIMIT = 3;
+export const DEFAULT_SHELVES_PER_PAGE = 6;
 
 export async function getLibraryDisplayConfig(): Promise<LibraryDisplayConfig> {
   try {
     const snap = await getDoc(doc(db, 'systemConfig', 'display'));
     if (!snap.exists()) {
-      return { featuredLimit: DEFAULT_FEATURED_LIMIT, updatedBy: '', updatedAtMs: 0 };
+      return {
+        featuredLimit: DEFAULT_FEATURED_LIMIT,
+        shelvesPerPage: DEFAULT_SHELVES_PER_PAGE,
+        updatedBy: '',
+        updatedAtMs: 0,
+      };
     }
     const data = snap.data();
-    const rawLimit = typeof data.featuredLimit === 'number' ? Math.round(data.featuredLimit) : DEFAULT_FEATURED_LIMIT;
-    const featuredLimit = Math.max(1, Math.min(5, rawLimit));
+    const rawLimit = typeof data.featuredLimit === 'number'
+      ? Math.round(data.featuredLimit)
+      : DEFAULT_FEATURED_LIMIT;
+    const rawShelves = typeof data.shelvesPerPage === 'number'
+      ? Math.round(data.shelvesPerPage)
+      : DEFAULT_SHELVES_PER_PAGE;
+
     return {
-      featuredLimit,
+      featuredLimit: Math.max(1, Math.min(5, rawLimit)),
+      shelvesPerPage: Math.max(1, Math.min(7, rawShelves)),
       updatedBy: String(data.updatedBy || ''),
       updatedAtMs: toMillis(data.updatedAt),
     };
   } catch {
-    return { featuredLimit: DEFAULT_FEATURED_LIMIT, updatedBy: '', updatedAtMs: 0 };
+    return {
+      featuredLimit: DEFAULT_FEATURED_LIMIT,
+      shelvesPerPage: DEFAULT_SHELVES_PER_PAGE,
+      updatedBy: '',
+      updatedAtMs: 0,
+    };
   }
 }
 
@@ -581,7 +598,7 @@ export async function saveLibraryDisplayConfig(
       featuredLimit: clamped,
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
-    });
+    }, { merge: true });
     await writeAuditLog(
       actor,
       'display_config_updated',
@@ -596,6 +613,40 @@ export async function saveLibraryDisplayConfig(
       updatedBy: actor.uid,
       updatedAtMs: Date.now(),
     };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveLibraryShelvesPerPage(
+  actor: AdminActor,
+  shelvesPerPage: number
+): Promise<number> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('تعديل إعدادات العرض الرئيسية متاح للمدير أو المالك فقط.');
+  }
+
+  const clamped = Math.max(1, Math.min(7, Math.round(shelvesPerPage)));
+  const path = 'systemConfig/display';
+
+  try {
+    await setDoc(doc(db, 'systemConfig', 'display'), {
+      shelvesPerPage: clamped,
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+
+    await writeAuditLog(
+      actor,
+      'display_config_updated',
+      'config',
+      'display',
+      'إعدادات عرض الأرفف',
+      `Shelves per page: ${clamped}`,
+      { result: 'success', nextValue: String(clamped) }
+    );
+
+    return clamped;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -1896,6 +1947,8 @@ export async function saveCatalogBook(
   const docRef = doc(db, 'books', safeId);
   let loadedExistingData: Record<string, unknown> | null = null;
   let effectivePatch: Record<string, unknown> = payload;
+  let saveStage = 'prepare';
+
   try {
     if (isNew) {
       const existingNew = await getDoc(docRef);
@@ -1907,6 +1960,7 @@ export async function saveCatalogBook(
         createdAt: serverTimestamp(),
       });
     } else {
+      saveStage = 'read-existing-book';
       const existing = await getDoc(docRef);
       if (!existing.exists()) {
         await setDoc(docRef, {
@@ -1923,9 +1977,11 @@ export async function saveCatalogBook(
           ...payload,
           createdBy: preservedCreatedBy,
         };
+        saveStage = 'update-book';
         await updateDoc(docRef, effectivePatch);
       }
     }
+    saveStage = 'write-audit-log';
     await writeAuditLog(
       actor,
       isNew ? 'book_created' : 'book_updated',
@@ -1940,6 +1996,10 @@ export async function saveCatalogBook(
       updatedAtMs: Date.now(),
     };
   } catch (error) {
+    console.error('[CatalogBook save failure stage]', {
+      stage: saveStage,
+      code: (error as { code?: string })?.code || 'unknown',
+    });
     if (!isNew && loadedExistingData) {
       logCatalogBookRuleDiagnostics('saveCatalogBook', safeId, actor, loadedExistingData, effectivePatch, error);
     }
