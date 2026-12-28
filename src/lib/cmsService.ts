@@ -39,6 +39,10 @@ import type {
   AnalyticsEventType,
   AuditLogRecord,
   AuditLogResult,
+  BookEntitlementRecord,
+  BookEntitlementSource,
+  BookEntitlementStatus,
+  BookPurchaseRequestRecord,
   BookThemeKey,
   CmsAuthorRecord,
   CmsBookPageRecord,
@@ -46,11 +50,14 @@ import type {
   CmsBookStatus,
   CmsCategoryRecord,
   CmsChapterRecord,
+  CustomerRecord,
+  CustomerStatus,
   LibraryBookEntry,
   LibraryDisplayConfig,
   OwnershipConfigRecord,
   OwnershipTransferRecord,
   OwnershipTransferStatus,
+  PurchaseRequestStatus,
   ReleaseAlertRecord,
   ReleaseAlertStatus,
   ReleaseSubscriptionRecord,
@@ -1899,6 +1906,72 @@ function logCatalogBookRuleDiagnostics(
   }
 }
 
+function formatCatalogBookWriteError(
+  error: unknown,
+  actor: AdminActor,
+  targetStatus: CmsBookStatus,
+  previousStatus?: string
+): string {
+  const code = String((error as { code?: unknown } | null)?.code || '').toLowerCase();
+  const message = error instanceof Error ? error.message : '';
+
+  if (code === 'permission-denied' || /missing or insufficient permissions/i.test(message)) {
+    if (actor.role === 'editor' && (targetStatus === 'archived' || previousStatus === 'archived')) {
+      return 'ليس لدى دور المحرر صلاحية أرشفة الكتب أو تعديل كتاب مؤرشف. يتطلب هذا الإجراء صلاحية مدير أو المالك.';
+    }
+    if (
+      actor.role === 'editor' &&
+      !actor.canPublish &&
+      previousStatus &&
+      previousStatus !== targetStatus &&
+      !(['draft', 'coming-soon'].includes(previousStatus) && ['draft', 'coming-soon'].includes(targetStatus))
+    ) {
+      return 'لا تملك صلاحية تغيير حالة النشر لهذا الكتاب. يتطلب هذا الإجراء صلاحية النشر أو مدير.';
+    }
+    return `رفضت قاعدة البيانات حفظ الحالة «${STATUS_LABELS_AR[targetStatus]}» (permission-denied). تحقّق من صلاحيات الحساب ومطابقة قواعد Firestore المنشورة مع الكود الحالي.`;
+  }
+
+  if (code === 'unavailable' || code === 'deadline-exceeded') {
+    return 'تعذر الاتصال بقاعدة البيانات حالياً. تحقّق من الإنترنت وأعد المحاولة.';
+  }
+
+  if (code === 'invalid-argument') {
+    return 'بعض بيانات الكتاب غير صالحة للحفظ. راجع الحقول وأعد المحاولة.';
+  }
+
+  if (code === 'not-found') {
+    return 'تعذر العثور على سجل الكتاب في قاعدة البيانات.';
+  }
+
+  if (message && !/^تعذر إتمام العملية\./.test(message)) {
+    return message;
+  }
+
+  return 'تعذر إتمام العملية. يرجى المحاولة مرة أخرى.';
+}
+
+function buildEffectiveCatalogPayload(
+  payload: Record<string, unknown>,
+  existingData: Record<string, unknown> | null
+): Record<string, unknown> {
+  const optionalEmptyOmitKeys = [
+    'whatsappNumber',
+    'customColor',
+    'isbnBarcodeUrl',
+    'isbnBarcodeStoragePath',
+  ] as const;
+
+  const cleaned: Record<string, unknown> = { ...payload };
+  for (const key of optionalEmptyOmitKeys) {
+    const val = cleaned[key];
+    const alreadyExists = Boolean(existingData && key in existingData);
+    if (val === '' && !alreadyExists) {
+      delete cleaned[key];
+    }
+  }
+  return cleaned;
+}
+
 export async function saveCatalogBook(
   actor: AdminActor,
   book: Omit<CmsBookRecord, 'createdBy' | 'createdAtMs' | 'updatedAtMs'> & {
@@ -1987,32 +2060,48 @@ export async function saveCatalogBook(
 
   try {
     if (isNew) {
+      saveStage = 'check-existing-book';
       const existingNew = await getDoc(docRef);
       if (existingNew.exists()) {
         throw new Error('يوجد كتاب مسجل بالفعل بهذا المعرّف. اختر معرّفاً مختلفاً أو قم بتحرير الكتاب الموجود.');
       }
-      await setDoc(docRef, {
-        ...payload,
-        createdAt: serverTimestamp(),
-      });
+      saveStage = 'create-book';
+      const createPayload = buildEffectiveCatalogPayload(
+        {
+          ...payload,
+          createdAt: serverTimestamp(),
+        },
+        null
+      );
+      effectivePatch = createPayload;
+      await setDoc(docRef, createPayload);
     } else {
       saveStage = 'read-existing-book';
       const existing = await getDoc(docRef);
       if (!existing.exists()) {
-        await setDoc(docRef, {
-          ...payload,
-          createdBy: actor.uid,
-          createdAt: serverTimestamp(),
-        });
+        saveStage = 'create-book-from-edit';
+        const createPayload = buildEffectiveCatalogPayload(
+          {
+            ...payload,
+            createdBy: actor.uid,
+            createdAt: serverTimestamp(),
+          },
+          null
+        );
+        effectivePatch = createPayload;
+        await setDoc(docRef, createPayload);
       } else {
         const existingData = existing.data() as Record<string, unknown>;
         loadedExistingData = existingData;
         const preservedCreatedBy =
           typeof existingData.createdBy === 'string' ? existingData.createdBy : actor.uid;
-        effectivePatch = {
-          ...payload,
-          createdBy: preservedCreatedBy,
-        };
+        effectivePatch = buildEffectiveCatalogPayload(
+          {
+            ...payload,
+            createdBy: preservedCreatedBy,
+          },
+          existingData
+        );
         saveStage = 'update-book';
         await updateDoc(docRef, effectivePatch);
       }
@@ -2034,12 +2123,25 @@ export async function saveCatalogBook(
   } catch (error) {
     console.error('[CatalogBook save failure stage]', {
       stage: saveStage,
+      targetStatus: book.status,
+      previousStatus: loadedExistingData ? String(loadedExistingData.status || '') : null,
       code: (error as { code?: string })?.code || 'unknown',
     });
-    if (!isNew && loadedExistingData) {
+    if (loadedExistingData) {
       logCatalogBookRuleDiagnostics('saveCatalogBook', safeId, actor, loadedExistingData, effectivePatch, error);
     }
-    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+    try {
+      handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+    } catch {
+      throw new Error(
+        formatCatalogBookWriteError(
+          error,
+          actor,
+          book.status,
+          loadedExistingData ? String(loadedExistingData.status || '') : undefined
+        )
+      );
+    }
   }
 }
 
@@ -2053,6 +2155,7 @@ export async function updateCatalogBookStatus(
     status: newStatus,
     updatedAt: serverTimestamp(),
   };
+  let previousStatus: string | undefined = book.status;
   try {
     await updateDoc(doc(db, 'books', book.id), patch);
     await writeAuditLog(
@@ -2067,18 +2170,26 @@ export async function updateCatalogBookStatus(
   } catch (error) {
     try {
       const snap = await getDoc(doc(db, 'books', book.id));
+      const existingData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+      if (existingData && typeof existingData.status === 'string') {
+        previousStatus = existingData.status;
+      }
       logCatalogBookRuleDiagnostics(
         'updateCatalogBookStatus',
         book.id,
         actor,
-        snap.exists() ? (snap.data() as Record<string, unknown>) : null,
+        existingData,
         patch,
         error
       );
     } catch {
       // Ignore diagnostic read failure
     }
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch {
+      throw new Error(formatCatalogBookWriteError(error, actor, newStatus, previousStatus));
+    }
   }
 }
 
@@ -3018,5 +3129,737 @@ export async function listAnalyticsEvents(daysBack: number = 90): Promise<Analyt
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*              Customers, Purchase Requests & Paid Entitlements              */
+/* -------------------------------------------------------------------------- */
+
+function sanitizePhone(raw: string): string {
+  const cleaned = String(raw || '').replace(/[^0-9+\-\s]/g, '').trim().slice(0, 24);
+  return cleaned.length >= 6 ? cleaned : '';
+}
+
+function sanitizeEntityDocId(raw: string): string {
+  const cleaned = String(raw || '').trim();
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(cleaned) ? cleaned : '';
+}
+
+export function buildPurchaseKey(bookId: string, userId: string): string {
+  const safeBookId = sanitizeBookId(bookId);
+  const safeUid = sanitizeEntityDocId(userId);
+  if (!safeBookId || !safeUid) return '';
+  return `${safeBookId}_${safeUid}`.slice(0, 128);
+}
+
+function mapDocToCustomer(id: string, data: Record<string, unknown>): CustomerRecord {
+  const status: CustomerStatus = data.status === 'suspended' ? 'suspended' : 'active';
+  return {
+    uid: String(data.uid || id),
+    email: String(data.email || ''),
+    displayName: String(data.displayName || ''),
+    photoUrl: String(data.photoUrl || ''),
+    phone: String(data.phone || ''),
+    status,
+    notes: String(data.notes || ''),
+    lastPurchaseRequestAtMs: data.lastPurchaseRequestAt ? toMillis(data.lastPurchaseRequestAt) : undefined,
+    createdAtMs: toMillis(data.createdAt),
+    updatedAtMs: toMillis(data.updatedAt),
+  };
+}
+
+function mapDocToPurchaseRequest(id: string, data: Record<string, unknown>): BookPurchaseRequestRecord {
+  const rawStatus = data.status;
+  const status: PurchaseRequestStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+  return {
+    id: String(data.id || id),
+    bookId: String(data.bookId || ''),
+    bookTitle: String(data.bookTitle || ''),
+    bookPrice:
+      typeof data.bookPrice === 'number' && Number.isFinite(data.bookPrice)
+        ? Math.max(0, Math.min(100000, Math.round(data.bookPrice * 100) / 100))
+        : 0,
+    currency: String(data.currency || 'SAR').trim().toUpperCase().slice(0, 12) || 'SAR',
+    userId: String(data.userId || ''),
+    userEmail: String(data.userEmail || ''),
+    userName: String(data.userName || ''),
+    userPhone: String(data.userPhone || ''),
+    channel: 'whatsapp',
+    status,
+    adminNote: String(data.adminNote || ''),
+    reviewedBy: String(data.reviewedBy || ''),
+    reviewedAtMs: typeof data.reviewedAtMs === 'number' ? Math.max(0, Math.floor(data.reviewedAtMs)) : 0,
+    requestCount: typeof data.requestCount === 'number' ? Math.max(1, Math.floor(data.requestCount)) : 1,
+    createdAtMs: toMillis(data.createdAt),
+    updatedAtMs: toMillis(data.updatedAt),
+  };
+}
+
+function mapDocToEntitlement(id: string, data: Record<string, unknown>): BookEntitlementRecord {
+  const status: BookEntitlementStatus = data.status === 'revoked' ? 'revoked' : 'active';
+  const source: BookEntitlementSource =
+    data.source === 'manual_grant' ? 'manual_grant' : 'purchase_request';
+  return {
+    id: String(data.id || id),
+    bookId: String(data.bookId || ''),
+    bookTitle: String(data.bookTitle || ''),
+    userId: String(data.userId || ''),
+    userEmail: String(data.userEmail || ''),
+    userName: String(data.userName || ''),
+    status,
+    source,
+    requestId: String(data.requestId || ''),
+    grantedBy: String(data.grantedBy || ''),
+    expiresAtMs: typeof data.expiresAtMs === 'number' ? Math.max(0, Math.floor(data.expiresAtMs)) : 0,
+    note: String(data.note || ''),
+    createdAtMs: toMillis(data.createdAt),
+    updatedAtMs: toMillis(data.updatedAt),
+  };
+}
+
+export async function upsertOwnCustomerProfile(
+  user: User,
+  phone: string = ''
+): Promise<CustomerRecord> {
+  if (!user.emailVerified) {
+    throw new Error('يرجى التحقق من بريدك الإلكتروني عبر Google لإتمام الطلب.');
+  }
+  const safeUid = sanitizeEntityDocId(user.uid);
+  const safeEmail = sanitizePlainText((user.email || '').toLowerCase(), 160);
+  if (!safeUid || !isValidEmailAddress(safeEmail)) {
+    throw new Error('بيانات الحساب غير مكتملة لتسجيل الطلب.');
+  }
+  const cleanName = sanitizePlainText(user.displayName || safeEmail.split('@')[0] || 'مستخدم', 120);
+  const cleanPhoto = sanitizeUrl(user.photoURL || '');
+  const cleanPhone = sanitizePhone(phone);
+  const path = `customers/${safeUid}`;
+  const docRef = doc(db, 'customers', safeUid);
+
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) {
+      const payload = {
+        uid: safeUid,
+        email: safeEmail,
+        displayName: cleanName,
+        photoUrl: cleanPhoto,
+        phone: cleanPhone,
+        status: 'active' as CustomerStatus,
+        notes: '',
+        lastPurchaseRequestAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(docRef, payload);
+      return {
+        uid: safeUid,
+        email: safeEmail,
+        displayName: cleanName,
+        photoUrl: cleanPhoto,
+        phone: cleanPhone,
+        status: 'active',
+        notes: '',
+        lastPurchaseRequestAtMs: Date.now(),
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      };
+    }
+
+    const existing = snap.data() as Record<string, unknown>;
+    const existingPhone = String(existing.phone || '');
+    const patch = {
+      displayName: cleanName,
+      photoUrl: cleanPhoto,
+      phone: cleanPhone || existingPhone,
+      email: safeEmail,
+      lastPurchaseRequestAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await updateDoc(docRef, patch);
+    return mapDocToCustomer(safeUid, { ...existing, ...patch });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function submitBookPurchaseRequest(
+  user: User,
+  book: LibraryBookEntry,
+  phone: string = ''
+): Promise<BookPurchaseRequestRecord> {
+  if (!user.emailVerified) {
+    throw new Error('يرجى التحقق من بريدك الإلكتروني عبر Google لإتمام الطلب.');
+  }
+  const safeBookId = sanitizeBookId(book.id);
+  const safeUid = sanitizeEntityDocId(user.uid);
+  const requestId = buildPurchaseKey(safeBookId, safeUid);
+  const safeEmail = sanitizePlainText((user.email || '').toLowerCase(), 160);
+  if (!safeBookId || !safeUid || !requestId || !isValidEmailAddress(safeEmail)) {
+    throw new Error('تعذر تجهيز بيانات طلب الشراء لهذا الكتاب.');
+  }
+
+  // Ensure customer directory record exists so admin always sees the buyer.
+  await upsertOwnCustomerProfile(user, phone);
+
+  const cleanName = sanitizePlainText(user.displayName || safeEmail.split('@')[0] || 'مستخدم', 120);
+  const cleanPhone = sanitizePhone(phone);
+  const cleanTitle = sanitizePlainText(book.title, 180) || safeBookId;
+  const safePrice =
+    typeof book.price === 'number' && Number.isFinite(book.price)
+      ? Math.max(0, Math.min(100000, Math.round(book.price * 100) / 100))
+      : 0;
+  const cleanCurrency = sanitizePlainText(String(book.currency || 'SAR').toUpperCase(), 12) || 'SAR';
+  const path = `bookPurchaseRequests/${requestId}`;
+  const docRef = doc(db, 'bookPurchaseRequests', requestId);
+
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) {
+      const payload = {
+        id: requestId,
+        bookId: safeBookId,
+        bookTitle: cleanTitle,
+        bookPrice: safePrice,
+        currency: cleanCurrency,
+        userId: safeUid,
+        userEmail: safeEmail,
+        userName: cleanName,
+        userPhone: cleanPhone,
+        channel: 'whatsapp' as const,
+        status: 'pending' as PurchaseRequestStatus,
+        adminNote: '',
+        reviewedBy: '',
+        reviewedAtMs: 0,
+        requestCount: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(docRef, payload);
+      return {
+        ...payload,
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      };
+    }
+
+    const existing = snap.data() as Record<string, unknown>;
+    const existingStatus = String(existing.status || 'pending');
+    if (existingStatus === 'approved') {
+      return mapDocToPurchaseRequest(requestId, existing);
+    }
+
+    const nextCount = Math.min(
+      1000,
+      Math.max(1, (typeof existing.requestCount === 'number' ? Math.floor(existing.requestCount) : 1) + 1)
+    );
+    const patch = {
+      status: 'pending' as PurchaseRequestStatus,
+      userName: cleanName,
+      userPhone: cleanPhone || String(existing.userPhone || ''),
+      requestCount: nextCount,
+      updatedAt: serverTimestamp(),
+    };
+    await updateDoc(docRef, patch);
+    return mapDocToPurchaseRequest(requestId, { ...existing, ...patch });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function loadMyPurchaseAccess(userId: string): Promise<{
+  suspended: boolean;
+  unlockedBookIds: string[];
+  pendingBookIds: string[];
+}> {
+  const safeUid = sanitizeEntityDocId(userId);
+  if (!safeUid) {
+    return { suspended: false, unlockedBookIds: [], pendingBookIds: [] };
+  }
+  try {
+    const [customerSnap, entSnap, reqSnap] = await Promise.all([
+      getDoc(doc(db, 'customers', safeUid)).catch(() => null),
+      getDocs(
+        query(collection(db, 'bookEntitlements'), where('userId', '==', safeUid), limit(200))
+      ).catch(() => null),
+      getDocs(
+        query(collection(db, 'bookPurchaseRequests'), where('userId', '==', safeUid), limit(200))
+      ).catch(() => null),
+    ]);
+
+    const suspended = Boolean(
+      customerSnap?.exists() && (customerSnap.data() as Record<string, unknown>).status === 'suspended'
+    );
+    const now = Date.now();
+    const unlockedBookIds: string[] = [];
+    if (!suspended && entSnap) {
+      for (const d of entSnap.docs) {
+        const rec = mapDocToEntitlement(d.id, d.data() as Record<string, unknown>);
+        const notExpired = rec.expiresAtMs === 0 || rec.expiresAtMs > now;
+        if (rec.status === 'active' && notExpired && rec.bookId) {
+          unlockedBookIds.push(rec.bookId);
+        }
+      }
+    }
+
+    const pendingBookIds: string[] = [];
+    if (reqSnap) {
+      for (const d of reqSnap.docs) {
+        const rec = mapDocToPurchaseRequest(d.id, d.data() as Record<string, unknown>);
+        if (rec.status === 'pending' && rec.bookId) {
+          pendingBookIds.push(rec.bookId);
+        }
+      }
+    }
+
+    return { suspended, unlockedBookIds, pendingBookIds };
+  } catch {
+    return { suspended: false, unlockedBookIds: [], pendingBookIds: [] };
+  }
+}
+
+export async function listCustomers(): Promise<CustomerRecord[]> {
+  const path = 'customers';
+  try {
+    const snap = await getDocs(query(collection(db, 'customers'), limit(300)));
+    return snap.docs
+      .map((d) => mapDocToCustomer(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listBookPurchaseRequests(): Promise<BookPurchaseRequestRecord[]> {
+  const path = 'bookPurchaseRequests';
+  try {
+    const snap = await getDocs(query(collection(db, 'bookPurchaseRequests'), limit(300)));
+    return snap.docs
+      .map((d) => mapDocToPurchaseRequest(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listBookEntitlements(): Promise<BookEntitlementRecord[]> {
+  const path = 'bookEntitlements';
+  try {
+    const snap = await getDocs(query(collection(db, 'bookEntitlements'), limit(500)));
+    return snap.docs
+      .map((d) => mapDocToEntitlement(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminSaveCustomer(
+  actor: AdminActor,
+  input: {
+    uid: string;
+    email: string;
+    displayName: string;
+    phone?: string;
+    status?: CustomerStatus;
+    notes?: string;
+  },
+  isNew: boolean
+): Promise<CustomerRecord> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('إدارة المستخدمين متاحة للمدير أو المالك فقط.');
+  }
+  const safeUid = sanitizeEntityDocId(input.uid);
+  const safeEmail = sanitizePlainText((input.email || '').toLowerCase(), 160);
+  if (!safeUid) throw new Error('معرّف المستخدم (UID) مطلوب ويجب أن يكون صالحاً.');
+  if (!isValidEmailAddress(safeEmail)) throw new Error('البريد الإلكتروني غير صالح.');
+  const cleanName = sanitizePlainText(input.displayName || safeEmail.split('@')[0], 120);
+  const cleanPhone = sanitizePhone(input.phone || '');
+  const cleanNotes = sanitizePlainText(input.notes || '', 500);
+  const nextStatus: CustomerStatus = input.status === 'suspended' ? 'suspended' : 'active';
+  const path = `customers/${safeUid}`;
+  const docRef = doc(db, 'customers', safeUid);
+
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) {
+      const payload = {
+        uid: safeUid,
+        email: safeEmail,
+        displayName: cleanName,
+        photoUrl: '',
+        phone: cleanPhone,
+        status: nextStatus,
+        notes: cleanNotes,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(docRef, payload);
+      await writeAuditLog(actor, 'customer_created', 'customer', safeUid, safeEmail, cleanName, {
+        result: 'success',
+      });
+      return {
+        ...payload,
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      };
+    }
+    const existing = snap.data() as Record<string, unknown>;
+    const patch = {
+      email: safeEmail,
+      displayName: cleanName,
+      phone: cleanPhone,
+      status: nextStatus,
+      notes: cleanNotes,
+      updatedAt: serverTimestamp(),
+    };
+    await updateDoc(docRef, patch);
+    await writeAuditLog(
+      actor,
+      existing.status !== nextStatus
+        ? nextStatus === 'suspended'
+          ? 'customer_suspended'
+          : 'customer_reactivated'
+        : 'customer_updated',
+      'customer',
+      safeUid,
+      safeEmail,
+      `Status: ${nextStatus}`,
+      {
+        result: 'success',
+        previousValue: String(existing.status || 'active'),
+        nextValue: nextStatus,
+      }
+    );
+    return mapDocToCustomer(safeUid, { ...existing, ...patch });
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function adminToggleCustomerStatus(
+  actor: AdminActor,
+  customer: CustomerRecord,
+  nextStatus: CustomerStatus
+): Promise<void> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('تعديل حالة المستخدم متاح للمدير أو المالك فقط.');
+  }
+  const path = `customers/${customer.uid}`;
+  try {
+    await updateDoc(doc(db, 'customers', customer.uid), {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actor,
+      nextStatus === 'suspended' ? 'customer_suspended' : 'customer_reactivated',
+      'customer',
+      customer.uid,
+      customer.email,
+      `Changed status from ${customer.status} to ${nextStatus}`,
+      { result: 'success', previousValue: customer.status, nextValue: nextStatus }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDeleteCustomer(actor: AdminActor, customer: CustomerRecord): Promise<void> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('حذف سجل المستخدم متاح للمدير أو المالك فقط.');
+  }
+  const path = `customers/${customer.uid}`;
+  try {
+    await deleteDoc(doc(db, 'customers', customer.uid));
+    await writeAuditLog(actor, 'customer_deleted', 'customer', customer.uid, customer.email, '', {
+      result: 'success',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function adminApprovePurchaseRequest(
+  actor: AdminActor,
+  request: BookPurchaseRequestRecord,
+  options?: { adminNote?: string; expiresAtMs?: number }
+): Promise<void> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('تأكيد الشراء وإتاحة الكتب متاح للمدير أو المالك فقط.');
+  }
+  const entId = buildPurchaseKey(request.bookId, request.userId);
+  if (!entId) throw new Error('معرّف الصلاحية غير صالح.');
+  const cleanNote = sanitizePlainText(options?.adminNote || '', 500);
+  const safeExpires =
+    typeof options?.expiresAtMs === 'number' && Number.isFinite(options.expiresAtMs) && options.expiresAtMs > 0
+      ? Math.floor(options.expiresAtMs)
+      : 0;
+  const reqRef = doc(db, 'bookPurchaseRequests', request.id);
+  const entRef = doc(db, 'bookEntitlements', entId);
+
+  try {
+    const existingEnt = await getDoc(entRef);
+    const batch = writeBatch(db);
+    batch.update(reqRef, {
+      status: 'approved' as PurchaseRequestStatus,
+      adminNote: cleanNote,
+      reviewedBy: actor.uid,
+      reviewedAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+    if (!existingEnt.exists()) {
+      batch.set(entRef, {
+        id: entId,
+        bookId: request.bookId,
+        bookTitle: sanitizePlainText(request.bookTitle, 180) || request.bookId,
+        userId: request.userId,
+        userEmail: sanitizePlainText(request.userEmail.toLowerCase(), 160),
+        userName: sanitizePlainText(request.userName, 120),
+        status: 'active' as BookEntitlementStatus,
+        source: 'purchase_request' as BookEntitlementSource,
+        requestId: request.id,
+        grantedBy: actor.uid,
+        expiresAtMs: safeExpires,
+        note: cleanNote,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(entRef, {
+        bookTitle: sanitizePlainText(request.bookTitle, 180) || request.bookId,
+        userEmail: sanitizePlainText(request.userEmail.toLowerCase(), 160),
+        userName: sanitizePlainText(request.userName, 120),
+        status: 'active' as BookEntitlementStatus,
+        source: 'purchase_request' as BookEntitlementSource,
+        requestId: request.id,
+        grantedBy: actor.uid,
+        expiresAtMs: safeExpires,
+        note: cleanNote,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    await writeAuditLog(
+      actor,
+      'purchase_request_approved',
+      'purchase_request',
+      request.id,
+      `${request.userEmail} — ${request.bookTitle}`,
+      cleanNote || 'Approved & unlocked book',
+      { result: 'success', previousValue: request.status, nextValue: 'approved' }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `bookPurchaseRequests/${request.id}`);
+  }
+}
+
+export async function adminRejectPurchaseRequest(
+  actor: AdminActor,
+  request: BookPurchaseRequestRecord,
+  adminNote: string = ''
+): Promise<void> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('رفض طلب الشراء متاح للمدير أو المالك فقط.');
+  }
+  const cleanNote = sanitizePlainText(adminNote, 500);
+  const path = `bookPurchaseRequests/${request.id}`;
+  try {
+    await updateDoc(doc(db, 'bookPurchaseRequests', request.id), {
+      status: 'rejected' as PurchaseRequestStatus,
+      adminNote: cleanNote,
+      reviewedBy: actor.uid,
+      reviewedAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actor,
+      'purchase_request_rejected',
+      'purchase_request',
+      request.id,
+      `${request.userEmail} — ${request.bookTitle}`,
+      cleanNote,
+      { result: 'success', previousValue: request.status, nextValue: 'rejected' }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDeletePurchaseRequest(
+  actor: AdminActor,
+  request: BookPurchaseRequestRecord
+): Promise<void> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('حذف طلب الشراء متاح للمدير أو المالك فقط.');
+  }
+  const path = `bookPurchaseRequests/${request.id}`;
+  try {
+    await deleteDoc(doc(db, 'bookPurchaseRequests', request.id));
+    await writeAuditLog(
+      actor,
+      'purchase_request_deleted',
+      'purchase_request',
+      request.id,
+      `${request.userEmail} — ${request.bookTitle}`,
+      '',
+      { result: 'success' }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function adminGrantBookEntitlement(
+  actor: AdminActor,
+  input: {
+    userId: string;
+    userEmail: string;
+    userName: string;
+    bookId: string;
+    bookTitle: string;
+    expiresAtMs?: number;
+    note?: string;
+    source?: BookEntitlementSource;
+    requestId?: string;
+  }
+): Promise<BookEntitlementRecord> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('إتاحة الكتب للمستخدمين متاحة للمدير أو المالك فقط.');
+  }
+  const safeBookId = sanitizeBookId(input.bookId);
+  const safeUid = sanitizeEntityDocId(input.userId);
+  const entId = buildPurchaseKey(safeBookId, safeUid);
+  const safeEmail = sanitizePlainText((input.userEmail || '').toLowerCase(), 160);
+  if (!entId || !isValidEmailAddress(safeEmail)) {
+    throw new Error('بيانات المستخدم أو الكتاب غير صالحة.');
+  }
+  const cleanTitle = sanitizePlainText(input.bookTitle, 180) || safeBookId;
+  const cleanName = sanitizePlainText(input.userName, 120);
+  const cleanNote = sanitizePlainText(input.note || '', 500);
+  const safeExpires =
+    typeof input.expiresAtMs === 'number' && Number.isFinite(input.expiresAtMs) && input.expiresAtMs > 0
+      ? Math.floor(input.expiresAtMs)
+      : 0;
+  const source: BookEntitlementSource = input.source || 'manual_grant';
+  const requestId = sanitizePlainText(input.requestId || '', 128);
+  const path = `bookEntitlements/${entId}`;
+  const entRef = doc(db, 'bookEntitlements', entId);
+
+  try {
+    const snap = await getDoc(entRef);
+    if (!snap.exists()) {
+      const payload = {
+        id: entId,
+        bookId: safeBookId,
+        bookTitle: cleanTitle,
+        userId: safeUid,
+        userEmail: safeEmail,
+        userName: cleanName,
+        status: 'active' as BookEntitlementStatus,
+        source,
+        requestId,
+        grantedBy: actor.uid,
+        expiresAtMs: safeExpires,
+        note: cleanNote,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(entRef, payload);
+      await writeAuditLog(
+        actor,
+        'entitlement_granted',
+        'entitlement',
+        entId,
+        `${safeEmail} — ${cleanTitle}`,
+        cleanNote || 'Manual grant',
+        { result: 'success', nextValue: 'active' }
+      );
+      return {
+        ...payload,
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      };
+    }
+
+    const patch = {
+      bookTitle: cleanTitle,
+      userEmail: safeEmail,
+      userName: cleanName,
+      status: 'active' as BookEntitlementStatus,
+      source,
+      requestId,
+      grantedBy: actor.uid,
+      expiresAtMs: safeExpires,
+      note: cleanNote,
+      updatedAt: serverTimestamp(),
+    };
+    await updateDoc(entRef, patch);
+    await writeAuditLog(
+      actor,
+      'entitlement_granted',
+      'entitlement',
+      entId,
+      `${safeEmail} — ${cleanTitle}`,
+      cleanNote || 'Reactivated grant',
+      { result: 'success', nextValue: 'active' }
+    );
+    return mapDocToEntitlement(entId, { ...(snap.data() as Record<string, unknown>), ...patch });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function adminSetEntitlementStatus(
+  actor: AdminActor,
+  entitlement: BookEntitlementRecord,
+  nextStatus: BookEntitlementStatus
+): Promise<void> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('تعديل صلاحية الكتاب متاح للمدير أو المالك فقط.');
+  }
+  const path = `bookEntitlements/${entitlement.id}`;
+  try {
+    await updateDoc(doc(db, 'bookEntitlements', entitlement.id), {
+      status: nextStatus,
+      grantedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actor,
+      nextStatus === 'active' ? 'entitlement_granted' : 'entitlement_revoked',
+      'entitlement',
+      entitlement.id,
+      `${entitlement.userEmail} — ${entitlement.bookTitle}`,
+      `Changed from ${entitlement.status} to ${nextStatus}`,
+      { result: 'success', previousValue: entitlement.status, nextValue: nextStatus }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDeleteEntitlement(
+  actor: AdminActor,
+  entitlement: BookEntitlementRecord
+): Promise<void> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('حذف صلاحية الكتاب متاح للمدير أو المالك فقط.');
+  }
+  const path = `bookEntitlements/${entitlement.id}`;
+  try {
+    await deleteDoc(doc(db, 'bookEntitlements', entitlement.id));
+    await writeAuditLog(
+      actor,
+      'entitlement_deleted',
+      'entitlement',
+      entitlement.id,
+      `${entitlement.userEmail} — ${entitlement.bookTitle}`,
+      '',
+      { result: 'success' }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

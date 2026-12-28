@@ -333,3 +333,61 @@ export interface AnalyticsEventRecord {
   visitorKey: string;
   createdAtMs: number;
 }
+
+export type CustomerStatus = 'active' | 'suspended';
+
+export interface CustomerRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoUrl: string;
+  phone: string;
+  status: CustomerStatus;
+  notes: string;
+  lastPurchaseRequestAtMs?: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type PurchaseRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface BookPurchaseRequestRecord {
+  id: string;
+  bookId: string;
+  bookTitle: string;
+  bookPrice: number;
+  currency: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  userPhone: string;
+  channel: 'whatsapp';
+  status: PurchaseRequestStatus;
+  adminNote: string;
+  reviewedBy: string;
+  reviewedAtMs: number;
+  requestCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type BookEntitlementStatus = 'active' | 'revoked';
+export type BookEntitlementSource = 'purchase_request' | 'manual_grant';
+
+export interface BookEntitlementRecord {
+  id: string;
+  bookId: string;
+  bookTitle: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  status: BookEntitlementStatus;
+  source: BookEntitlementSource;
+  requestId: string;
+  grantedBy: string;
+  expiresAtMs: number;
+  note: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+

@@ -28,6 +28,7 @@ import {
   Star,
   Sun,
   Trash2,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -36,10 +37,13 @@ import type {
   AdminRoleRecord,
   AnalyticsEventRecord,
   AuditLogRecord,
+  BookEntitlementRecord,
+  BookPurchaseRequestRecord,
   CmsAuthorRecord,
   CmsBookRecord,
   CmsBookStatus,
   CmsCategoryRecord,
+  CustomerRecord,
   LibraryBookEntry,
   OwnershipConfigRecord,
   OwnershipTransferRecord,
@@ -71,8 +75,11 @@ import {
   listAuditLogs,
   listAuthors,
   listBookChapters,
+  listBookEntitlements,
   listBookPages,
+  listBookPurchaseRequests,
   listCategories,
+  listCustomers,
   listReleaseSubscriptions,
   ROLE_LABELS_AR,
   saveCatalogBook,
@@ -88,6 +95,7 @@ import { formatBookPrice } from '../../lib/bookPricing';
 import { AdminBookEditor, createEmptyBook } from './AdminBookEditor';
 import { AdminDeleteBookModal } from './AdminDeleteBookModal';
 import { AdminUsersPanel } from './AdminUsersPanel';
+import { AdminCustomersPanel } from './AdminCustomersPanel';
 import { AdminCategoriesPanel } from './AdminCategoriesPanel';
 import { AdminAuthorsPanel } from './AdminAuthorsPanel';
 import { AdminReleaseAlertsPanel } from './AdminReleaseAlertsPanel';
@@ -101,6 +109,7 @@ type AdminSection =
   | 'books'
   | 'categories'
   | 'authors'
+  | 'customers'
   | 'roles'
   | 'subscribers'
   | 'analytics'
@@ -265,6 +274,9 @@ export function AdminDashboard({
   const [authors, setAuthors] = useState<CmsAuthorRecord[]>([]);
   const [roles, setRoles] = useState<AdminRoleRecord[]>([]);
   const [invites, setInvites] = useState<AdminInviteRecord[]>([]);
+  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [purchaseRequests, setPurchaseRequests] = useState<BookPurchaseRequestRecord[]>([]);
+  const [entitlements, setEntitlements] = useState<BookEntitlementRecord[]>([]);
   const [ownership, setOwnership] = useState<OwnershipConfigRecord | null>(null);
   const [pendingTransfer, setPendingTransfer] = useState<OwnershipTransferRecord | null>(null);
   const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
@@ -457,10 +469,20 @@ export function AdminDashboard({
       }
 
       if (canManageUsersSection(actor.role)) {
-        const [rolesRes, invitesRes, freshAccessRes] = await Promise.allSettled([
+        const [
+          rolesRes,
+          invitesRes,
+          freshAccessRes,
+          customersRes,
+          requestsRes,
+          entitlementsRes,
+        ] = await Promise.allSettled([
           listAdminRoles(),
           listAdminInvites(),
           fetchMyAdminAccess(user),
+          listCustomers(),
+          listBookPurchaseRequests(),
+          listBookEntitlements(),
         ]);
 
         if (rolesRes.status === 'fulfilled') {
@@ -475,6 +497,27 @@ export function AdminDashboard({
         } else {
           logRejected('admin invites', invitesRes.reason);
           nextErrors.invites = formatErr('الدعوات');
+        }
+
+        if (customersRes.status === 'fulfilled') {
+          setCustomers(customersRes.value);
+        } else {
+          logRejected('customers', customersRes.reason);
+          nextErrors.customers = formatErr('المستخدمين');
+        }
+
+        if (requestsRes.status === 'fulfilled') {
+          setPurchaseRequests(requestsRes.value);
+        } else {
+          logRejected('purchase requests', requestsRes.reason);
+          nextErrors.customers = nextErrors.customers || formatErr('طلبات الشراء');
+        }
+
+        if (entitlementsRes.status === 'fulfilled') {
+          setEntitlements(entitlementsRes.value);
+        } else {
+          logRejected('entitlements', entitlementsRes.reason);
+          nextErrors.customers = nextErrors.customers || formatErr('صلاحيات الكتب');
         }
 
         if (freshAccessRes.status === 'fulfilled' && freshAccessRes.value) {
@@ -510,6 +553,9 @@ export function AdminDashboard({
 
     return books
       .filter((b) => {
+        // Upcoming (coming-soon) editions live in their dedicated cards section
+        // until explicitly published, even after being imported into Firestore.
+        if (b.status === 'coming-soon') return false;
         if (statusFilter !== 'all' && b.status !== statusFilter) return false;
         if (pricingFilter === 'paid' && !b.isPaid) return false;
         if (pricingFilter === 'free' && b.isPaid) return false;
@@ -534,6 +580,116 @@ export function AdminDashboard({
   const unseededBuiltinBooks = useMemo(
     () => LIBRARY_BOOKS.filter((b) => !books.some((c) => c.id === b.id)),
     [books]
+  );
+
+  const upcomingReleaseCards = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    type UpcomingCardItem =
+      | {
+          kind: 'builtin';
+          id: string;
+          sortOrder: number;
+          orderNumber: string;
+          isImported: false;
+          isUpcoming: boolean;
+          title: string;
+          author: string;
+          year: string;
+          category: string;
+          isPaid: boolean;
+          builtin: LibraryBookEntry;
+        }
+      | {
+          kind: 'cloud';
+          id: string;
+          sortOrder: number;
+          orderNumber: string;
+          isImported: true;
+          isUpcoming: true;
+          title: string;
+          author: string;
+          year: string;
+          category: string;
+          isPaid: boolean;
+          book: CmsBookRecord;
+        };
+
+    const items: UpcomingCardItem[] = [];
+
+    // Built-in editions not yet saved in Firestore
+    for (const builtin of unseededBuiltinBooks) {
+      const sortIdx =
+        builtin.sortOrder ?? (LIBRARY_BOOKS.findIndex((x) => x.id === builtin.id) + 1);
+      items.push({
+        kind: 'builtin',
+        id: builtin.id,
+        sortOrder: Math.max(1, sortIdx),
+        orderNumber: builtin.orderNumber || String(Math.max(1, sortIdx)).padStart(2, '0'),
+        isImported: false,
+        isUpcoming: builtin.status === 'coming-soon',
+        title: builtin.title,
+        author: builtin.author,
+        year: builtin.year,
+        category: builtin.category,
+        isPaid: Boolean(builtin.isPaid),
+        builtin,
+      });
+    }
+
+    // Firestore editions whose release status is still `coming-soon`
+    for (const book of books) {
+      if (book.status !== 'coming-soon') continue;
+      items.push({
+        kind: 'cloud',
+        id: book.id,
+        sortOrder: book.sortOrder,
+        orderNumber: book.orderNumber || String(Math.max(1, book.sortOrder)).padStart(2, '0'),
+        isImported: true,
+        isUpcoming: true,
+        title: book.title,
+        author: book.author,
+        year: book.year,
+        category: book.category,
+        isPaid: Boolean(book.isPaid),
+        book,
+      });
+    }
+
+    return items
+      .filter((item) => {
+        if (statusFilter === 'published' || statusFilter === 'draft' || statusFilter === 'archived') {
+          return false;
+        }
+        if (statusFilter === 'coming-soon' && !item.isUpcoming) return false;
+        if (pricingFilter === 'paid' && !item.isPaid) return false;
+        if (pricingFilter === 'free' && item.isPaid) return false;
+        if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+        if (!q) return true;
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.author.toLowerCase().includes(q) ||
+          item.category.toLowerCase().includes(q) ||
+          item.id.toLowerCase().includes(q) ||
+          item.year.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (sortBy === 'title') return a.title.localeCompare(b.title, 'ar');
+        if (sortBy === 'updated' && a.kind === 'cloud' && b.kind === 'cloud') {
+          return b.book.updatedAtMs - a.book.updatedAtMs;
+        }
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return a.orderNumber.localeCompare(b.orderNumber, undefined, { numeric: true });
+      });
+  }, [books, unseededBuiltinBooks, statusFilter, pricingFilter, categoryFilter, searchQuery, sortBy]);
+
+  const unseededCardCount = useMemo(
+    () => upcomingReleaseCards.filter((item) => !item.isImported).length,
+    [upcomingReleaseCards]
+  );
+  const cloudUpcomingCardCount = useMemo(
+    () => upcomingReleaseCards.filter((item) => item.isImported).length,
+    [upcomingReleaseCards]
   );
 
   const featuredPublishedCount = useMemo(
@@ -660,6 +816,7 @@ export function AdminDashboard({
       isPaid: Boolean(builtin.isPaid),
       price: typeof builtin.price === 'number' && Number.isFinite(builtin.price) ? builtin.price : 0,
       currency: builtin.currency || 'SAR',
+      whatsappNumber: builtin.whatsappNumber || '',
       title: builtin.title,
       subtitle: builtin.subtitle,
       author: builtin.author,
@@ -697,16 +854,46 @@ export function AdminDashboard({
 
   const handleSeedDefaultBook = async () => {
     if (!actor || !canEditContent(actor.role)) return;
-    setEditingBook(buildSeedRecordFromBuiltin(LIBRARY_BOOKS[0], 'published'));
+    const existing = books.find((b) => b.id === LIBRARY_BOOKS[0].id);
+    setEditingBook(existing ?? buildSeedRecordFromBuiltin(LIBRARY_BOOKS[0], 'published'));
   };
 
   const handleEditBuiltinBook = (builtin: LibraryBookEntry) => {
     if (!actor || !canEditContent(actor.role)) return;
-    setEditingBook(buildSeedRecordFromBuiltin(builtin));
+    const existing = books.find((b) => b.id === builtin.id);
+    setEditingBook(existing ?? buildSeedRecordFromBuiltin(builtin));
+  };
+
+  const handlePublishCloudUpcomingNow = async (book: CmsBookRecord) => {
+    if (!actor || !canPublishContent(actor.role, actor.canPublish)) return;
+    setImportingBookId(book.id);
+    try {
+      await updateCatalogBookStatus(actor, book, 'published');
+      setBooks((prev) =>
+        prev.map((b) => (b.id === book.id ? { ...b, status: 'published' } : b))
+      );
+      onCatalogChanged();
+      showToast(`تم إصدار «${book.title}» ونشره في المكتبة العامة.`, 'success');
+    } catch (error) {
+      console.error('[AdminDashboard] Failed to publish upcoming cloud book:', error);
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'تعذر إصدار الكتاب. يرجى المحاولة مرة أخرى.',
+        'error'
+      );
+    } finally {
+      setImportingBookId(null);
+    }
   };
 
   const handlePublishBuiltinNow = async (builtin: LibraryBookEntry) => {
     if (!actor || !canPublishContent(actor.role, actor.canPublish)) return;
+    const existing = books.find((b) => b.id === builtin.id);
+    if (existing) {
+      await handlePublishCloudUpcomingNow(existing);
+      return;
+    }
     setImportingBookId(builtin.id);
     try {
       const record = buildSeedRecordFromBuiltin(builtin, 'published');
@@ -716,7 +903,12 @@ export function AdminDashboard({
       showToast(`تم إصدار «${saved.title}» ونشره في المكتبة العامة.`, 'success');
     } catch (error) {
       console.error('[AdminDashboard] Failed to publish builtin book:', error);
-      showToast('تعذر إصدار الكتاب. يرجى المحاولة مرة أخرى.', 'error');
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'تعذر إصدار الكتاب. يرجى المحاولة مرة أخرى.',
+        'error'
+      );
     } finally {
       setImportingBookId(null);
     }
@@ -887,7 +1079,12 @@ export function AdminDashboard({
       );
     } catch (error) {
       console.error('[AdminDashboard] Failed to change book status:', error);
-      showToast('تعذر تغيير حالة الكتاب. يرجى المحاولة مرة أخرى.', 'error');
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'تعذر تغيير حالة الكتاب. يرجى المحاولة مرة أخرى.',
+        'error'
+      );
     }
   };
 
@@ -910,7 +1107,12 @@ export function AdminDashboard({
       showToast('تمت أرشفة الكتاب بنجاح.', 'success');
     } catch (error) {
       console.error('[AdminDashboard] Failed to archive book:', error);
-      showToast('تعذر أرشفة الكتاب. يرجى المحاولة مرة أخرى.', 'error');
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'تعذر أرشفة الكتاب. يرجى المحاولة مرة أخرى.',
+        'error'
+      );
     } finally {
       setDeleting(false);
     }
@@ -1219,11 +1421,14 @@ export function AdminDashboard({
     );
   }
 
+  const pendingPurchaseCount = purchaseRequests.filter((r) => r.status === 'pending').length;
+
   const navItems: Array<{
     id: AdminSection;
     label: string;
     icon: typeof LayoutDashboard;
     show: boolean;
+    badge?: number;
   }> = [
     { id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard, show: true },
     { id: 'books', label: 'إدارة الكتب', icon: BookOpen, show: true },
@@ -1231,6 +1436,13 @@ export function AdminDashboard({
     { id: 'authors', label: 'المؤلفون', icon: Users, show: true },
     { id: 'subscribers', label: 'تنبيهات الإصدارات', icon: Bell, show: true },
     { id: 'analytics', label: 'سجل المشاهدات', icon: BarChart3, show: canManageAdminActions(role) },
+    {
+      id: 'customers',
+      label: 'المستخدمون',
+      icon: UserCheck,
+      show: canManageUsersSection(role),
+      badge: pendingPurchaseCount,
+    },
     { id: 'roles', label: 'إدارة المستخدمين والصلاحيات', icon: Shield, show: canManageUsersSection(role) },
     { id: 'logs', label: 'سجل العمليات', icon: History, show: canManageAdminActions(role) },
     { id: 'gmail', label: 'ربط Gmail', icon: Mail, show: role === 'super_admin' && ownership?.ownerUid === user?.uid },
@@ -1290,8 +1502,13 @@ export function AdminDashboard({
                       : 'text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
-                  {item.label}
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="flex-1 text-right">{item.label}</span>
+                  {item.badge && item.badge > 0 ? (
+                    <span className="inline-flex min-w-5 items-center justify-center rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                      {item.badge}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
@@ -2277,86 +2494,144 @@ export function AdminDashboard({
                 </div>
               )}
 
-              {unseededBuiltinBooks.length > 0 && canEditContent(role) && (
+              {upcomingReleaseCards.length > 0 && (
                 <div className="luxury-panel brass-hairline-top space-y-3 rounded-2xl p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-xs font-bold text-[var(--ink)]">
-                        إصدارات أساسية غير مستوردة إلى قاعدة البيانات ({unseededBuiltinBooks.length})
+                        {unseededCardCount > 0 && cloudUpcomingCardCount > 0
+                          ? `الإصدارات القادمة وغير المستوردة (${upcomingReleaseCards.length})`
+                          : unseededCardCount > 0
+                          ? `إصدارات أساسية غير مستوردة إلى قاعدة البيانات (${unseededCardCount})`
+                          : `الإصدارات القادمة (قريباً) (${cloudUpcomingCardCount})`}
                       </h3>
                       <p className="text-[11px] text-[var(--ink-muted)]">
-                        تظهر هذه الكتب وإصدارات «قريباً» حالياً من النسخة الأساسية؛ استوردها لتعديل بياناتها أو إصدارها مباشرة.
+                        {unseededCardCount > 0 && cloudUpcomingCardCount > 0
+                          ? 'تبقى إصدارات «قريباً» هنا حتى بعد استيرادها وتحرير بياناتها في قاعدة البيانات، ولا تنتقل إلى جدول الكتب الرئيسي إلا بعد إصدارها فعلياً.'
+                          : unseededCardCount > 0
+                          ? 'تظهر هذه الكتب وإصدارات «قريباً» حالياً من النسخة الأساسية؛ استوردها لتعديل بياناتها أو إصدارها مباشرة، وتبقى إصدارات «قريباً» في هذا القسم حتى إصدارها.'
+                          : 'هذه الإصدارات محفوظة ومرتبطة بقاعدة البيانات ويمكنك تعديلها بحرية، وتظل هنا حتى إصدارها فعلياً.'}
                       </p>
                     </div>
                   </div>
 
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {unseededBuiltinBooks.map((builtin) => {
-                      const isUpcoming = builtin.status === 'coming-soon';
-                      const busy = importingBookId === builtin.id;
+                    {upcomingReleaseCards.map((item) => {
+                      const busy = importingBookId === item.id;
+                      const swatchBg =
+                        item.kind === 'builtin'
+                          ? theme === 'dark'
+                            ? item.builtin.coverVisual?.bgDark || '#1b1d21'
+                            : item.builtin.coverVisual?.bgLight || '#f8f5ee'
+                          : item.book.customColor ||
+                            (item.book.themeKey === 'lapis'
+                              ? theme === 'dark'
+                                ? '#0f2240'
+                                : '#173664'
+                              : item.book.themeKey === 'cedar'
+                              ? theme === 'dark'
+                                ? '#0e2d21'
+                                : '#174d38'
+                              : theme === 'dark'
+                              ? '#1b1d21'
+                              : '#f8f5ee');
+                      const coverThumb =
+                        item.kind === 'cloud'
+                          ? item.book.coverThumbUrl || item.book.coverUrl
+                          : '';
+
                       return (
                         <div
-                          key={builtin.id}
+                          key={item.id}
                           className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">
-                                  {builtin.orderNumber}
+                                  {item.orderNumber}
                                 </span>
                                 <span
                                   className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                                    isUpcoming
+                                    item.isUpcoming
                                       ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                                       : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                   }`}
                                 >
-                                  {isUpcoming ? 'قريباً' : 'متاح'}
+                                  {item.isUpcoming ? 'قريباً' : 'متاح'}
+                                </span>
+                                <span
+                                  className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium ${
+                                    item.isImported
+                                      ? 'border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300'
+                                      : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)]'
+                                  }`}
+                                >
+                                  {item.isImported ? 'في القاعدة' : 'أساسي'}
                                 </span>
                               </div>
                               <div className="mt-1 truncate text-xs font-bold text-[var(--ink)]">
-                                {builtin.title}
+                                {item.title}
                               </div>
                               <div className="truncate text-[11px] text-[var(--ink-muted)]">
-                                {builtin.author} • {builtin.year}
+                                {item.author} • {item.year}
                               </div>
                             </div>
 
-                            <span
-                              className="h-7 w-5 shrink-0 rounded border border-black/15 shadow-sm"
-                              style={{
-                                background:
-                                  theme === 'dark'
-                                    ? builtin.coverVisual?.bgDark || '#1b1d21'
-                                    : builtin.coverVisual?.bgLight || '#f8f5ee',
-                              }}
-                              aria-hidden="true"
-                            />
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-[11px]">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleEditBuiltinBook(builtin)}
-                              className="admin-btn flex-1"
-                            >
-                              <Edit3 className="h-3 w-3" />
-                              استيراد وتحرير
-                            </button>
-
-                            {isUpcoming && canPublishContent(actor.role, actor.canPublish) && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handlePublishBuiltinNow(builtin)}
-                                className="admin-btn-primary"
-                              >
-                                {busy ? 'جارٍ الإصدار...' : 'إصدار الآن'}
-                              </button>
+                            {coverThumb ? (
+                              <img
+                                src={coverThumb}
+                                alt={item.title}
+                                className="h-7 w-5 shrink-0 rounded border border-black/15 object-cover shadow-sm"
+                              />
+                            ) : (
+                              <span
+                                className="h-7 w-5 shrink-0 rounded border border-black/15 shadow-sm"
+                                style={{ background: swatchBg }}
+                                aria-hidden="true"
+                              />
                             )}
                           </div>
+
+                          {(canEditContent(role) ||
+                            (item.isUpcoming && canPublishContent(actor.role, actor.canPublish))) && (
+                            <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-[11px]">
+                              {canEditContent(role) && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    if (item.kind === 'builtin') {
+                                      handleEditBuiltinBook(item.builtin);
+                                    } else {
+                                      setEditingBook(item.book);
+                                    }
+                                  }}
+                                  className="admin-btn flex-1"
+                                >
+                                  <Edit3 className="h-3 w-3" />
+                                  {item.isImported ? 'تحرير' : 'استيراد وتحرير'}
+                                </button>
+                              )}
+
+                              {item.isUpcoming && canPublishContent(actor.role, actor.canPublish) && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    if (item.kind === 'builtin') {
+                                      void handlePublishBuiltinNow(item.builtin);
+                                    } else {
+                                      void handlePublishCloudUpcomingNow(item.book);
+                                    }
+                                  }}
+                                  className="admin-btn-primary"
+                                >
+                                  {busy ? 'جارٍ الإصدار...' : 'إصدار الآن'}
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -2364,7 +2639,13 @@ export function AdminDashboard({
                 </div>
               )}
 
-              {filteredBooks.length === 0 ? (
+              {statusFilter === 'coming-soon' ? (
+                upcomingReleaseCards.length === 0 ? (
+                  <div className="luxury-panel rounded-2xl py-12 text-center text-sm text-[var(--ink-muted)]">
+                    لا توجد إصدارات قادمة مطابقة.
+                  </div>
+                ) : null
+              ) : filteredBooks.length === 0 ? (
                 <div className="luxury-panel rounded-2xl py-12 text-center text-sm text-[var(--ink-muted)]">
                   لا توجد كتب مطابقة.
                 </div>
@@ -2570,6 +2851,17 @@ export function AdminDashboard({
             <AdminGmailPanel email={user?.email || ''} />
           ) : section === 'about' ? (
             <AdminAboutPanel userEmail={user?.email || ''} onToast={showToast} />
+          ) : section === 'customers' ? (
+            <AdminCustomersPanel
+              actor={actor}
+              customers={customers}
+              purchaseRequests={purchaseRequests}
+              entitlements={entitlements}
+              books={books}
+              errorMessage={sectionErrors.customers}
+              onRefresh={loadDashboardData}
+              onToast={showToast}
+            />
           ) : section === 'roles' ? (
             <AdminUsersPanel
               user={user}

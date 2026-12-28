@@ -20,6 +20,7 @@ import {
   Shield,
   ShieldCheck,
   Sun,
+  Unlock,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -65,6 +66,7 @@ interface LibraryViewProps {
   bookProgress: Record<string, number>;
   lastBookId: string;
   wishlistIds: string[];
+  unlockedBookIds?: string[];
   onToggleWishlist: (bookId: string) => void;
   onOpenReleaseAlert: (book: LibraryBookEntry) => void;
   onOpenPrivacy: () => void;
@@ -198,6 +200,7 @@ export function LibraryView({
   bookProgress,
   lastBookId,
   wishlistIds,
+  unlockedBookIds = [],
   onToggleWishlist,
   onOpenReleaseAlert,
   onOpenPrivacy,
@@ -209,6 +212,11 @@ export function LibraryView({
   onOpenAdmin,
 }: LibraryViewProps) {
   const catalogBooks = books && books.length > 0 ? books : LIBRARY_BOOKS;
+  const unlockedBookSet = useMemo(() => new Set(unlockedBookIds), [unlockedBookIds]);
+  const isBookPaidLocked = (book: LibraryBookEntry) =>
+    Boolean(book.isPaid && !unlockedBookSet.has(book.id));
+  const isBookPaidUnlocked = (book: LibraryBookEntry) =>
+    Boolean(book.isPaid && unlockedBookSet.has(book.id));
   const [filter, setFilter] = useState<'all' | 'available' | 'coming-soon' | 'wishlist'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'default' | 'newest' | 'oldest' | 'progress' | 'continue'>('default');
@@ -675,7 +683,7 @@ export function LibraryView({
                 onClick={() => onOpenBook(primaryBook.id)}
                 className="btn-brass inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-xl px-6 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                {primaryBook.isPaid ? (
+                {isBookPaidLocked(primaryBook) ? (
                   <>
                     <Lock className="h-4 w-4" />
                     <span>شراء الكتاب · {formatBookPrice(primaryBook.price, primaryBook.currency)}</span>
@@ -736,8 +744,10 @@ export function LibraryView({
                 data-protected-media="true"
                 className={cn(
                   'group relative w-[184px] shrink-0 select-none overflow-hidden rounded-lg border bg-[var(--surface-solid)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)] sm:w-[216px]',
-                  primaryBook.isPaid
+                  isBookPaidLocked(primaryBook)
                     ? 'border-[#d4a96a]/75 shadow-[0_30px_60px_-16px_rgba(167,120,57,0.42)] ring-1 ring-[#d4a96a]/45'
+                    : isBookPaidUnlocked(primaryBook)
+                    ? 'border-emerald-500/60 shadow-[0_30px_60px_-16px_rgba(16,185,129,0.28)] ring-1 ring-emerald-500/35'
                     : 'border-[var(--border-hairline)] shadow-[0_30px_60px_-18px_rgba(0,0,0,0.28)]'
                 )}
               >
@@ -758,12 +768,17 @@ export function LibraryView({
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-black/22 to-transparent"
                 />
-                {primaryBook.isPaid && (
+                {isBookPaidLocked(primaryBook) ? (
                   <span className="absolute left-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-[#e7c687]/80 bg-[#18130d]/92 px-2 py-0.5 text-[10px] font-bold text-[#f3d494] shadow-md backdrop-blur-xs">
                     <Lock className="h-2.5 w-2.5 shrink-0" />
                     {formatBookPrice(primaryBook.price, primaryBook.currency)}
                   </span>
-                )}
+                ) : isBookPaidUnlocked(primaryBook) ? (
+                  <span className="absolute left-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-emerald-400/70 bg-emerald-950/90 px-2 py-0.5 text-[10px] font-bold text-emerald-200 shadow-md backdrop-blur-xs">
+                    <Unlock className="h-2.5 w-2.5 shrink-0" />
+                    مُتاح لك
+                  </span>
+                ) : null}
               </motion.button>
             ) : (
               <div className="featured-showcase-stage relative flex w-full max-w-[430px] items-end justify-center gap-0 py-3 sm:py-4">
@@ -841,8 +856,10 @@ export function LibraryView({
                         'group relative shrink-0 cursor-pointer select-none overflow-hidden rounded-lg border bg-[var(--surface-solid)] transition-shadow duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]',
                         widthClass,
                         overlapClass,
-                        book.isPaid
+                        isBookPaidLocked(book)
                           ? 'border-[#d4a96a]/80 shadow-[0_24px_48px_-14px_rgba(167,120,57,0.44)] ring-1 ring-[#d4a96a]/45'
+                          : isBookPaidUnlocked(book)
+                          ? 'border-emerald-500/65 shadow-[0_24px_48px_-14px_rgba(16,185,129,0.28)] ring-1 ring-emerald-500/35'
                           : isCenter
                           ? 'border-[var(--accent)]/45 shadow-[0_30px_60px_-14px_rgba(0,0,0,0.42)]'
                           : 'border-[var(--border-hairline)] opacity-92 shadow-[0_18px_36px_-14px_rgba(0,0,0,0.34)] hover:opacity-100'
@@ -863,12 +880,17 @@ export function LibraryView({
                         aria-hidden="true"
                         className="pointer-events-none absolute inset-y-0 right-0 w-2.5 bg-gradient-to-l from-black/26 to-transparent"
                       />
-                      {book.isPaid && (
+                      {isBookPaidLocked(book) ? (
                         <span className="absolute left-1.5 top-1.5 z-20 inline-flex items-center gap-0.5 rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1.5 py-0.5 text-[9px] font-bold leading-none text-[#f3d494] shadow backdrop-blur-xs">
                           <Lock className="h-2.5 w-2.5 shrink-0" />
                           {formatBookPrice(book.price, book.currency)}
                         </span>
-                      )}
+                      ) : isBookPaidUnlocked(book) ? (
+                        <span className="absolute left-1.5 top-1.5 z-20 inline-flex items-center gap-0.5 rounded border border-emerald-400/70 bg-emerald-950/90 px-1.5 py-0.5 text-[9px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs">
+                          <Unlock className="h-2.5 w-2.5 shrink-0" />
+                          مُتاح
+                        </span>
+                      ) : null}
                     </motion.button>
                   );
                 })}
@@ -1238,8 +1260,10 @@ export function LibraryView({
                                       className={cn(
                                         'relative z-10 flex-1 select-none overflow-hidden rounded-r-[3px] rounded-l-[1px] border shadow-[-4px_10px_18px_-6px_rgba(0,0,0,0.42)] sm:rounded-r-[4px] sm:shadow-[-6px_12px_22px_-8px_rgba(0,0,0,0.42)]',
                                         isAvailable
-                                          ? book.isPaid
+                                          ? isBookPaidLocked(book)
                                             ? 'border-[#d4a96a]/80 ring-1 ring-[#d4a96a]/45'
+                                            : isBookPaidUnlocked(book)
+                                            ? 'border-emerald-500/65 ring-1 ring-emerald-500/35'
                                             : 'border-black/15'
                                           : 'border-dashed border-white/25',
                                         isPreviewing && 'ring-1 ring-[var(--accent)]/60'
@@ -1269,12 +1293,17 @@ export function LibraryView({
                                               : 'bg-gradient-to-br from-white/6 via-transparent to-black/20'
                                           )}
                                         />
-                                        {book.isPaid && (
+                                        {isBookPaidLocked(book) ? (
                                           <span className="absolute left-1 top-1 z-20 inline-flex items-center gap-0.5 rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1 py-0.5 text-[8px] font-bold leading-none text-[#f3d494] shadow backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
                                             <Lock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
                                             {formatBookPrice(book.price, book.currency)}
                                           </span>
-                                        )}
+                                        ) : isBookPaidUnlocked(book) ? (
+                                          <span className="absolute left-1 top-1 z-20 inline-flex items-center gap-0.5 rounded border border-emerald-400/70 bg-emerald-950/90 px-1 py-0.5 text-[8px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
+                                            <Unlock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
+                                            مُتاح
+                                          </span>
+                                        ) : null}
                                       </div>
                                     <div
                                       aria-hidden="true"
@@ -1399,10 +1428,15 @@ export function LibraryView({
                                   <div className="mt-0.5 flex min-w-0 items-center justify-center gap-1 border-t border-[var(--border-hairline)] pt-0.5 text-[8px] text-[var(--ink-muted)] sm:gap-1.5 sm:text-[9.5px]">
                                     {isAvailable ? (
                                       <>
-                                        {book.isPaid ? (
+                                        {isBookPaidLocked(book) ? (
                                           <span className="font-mono-num inline-flex items-center gap-0.5 truncate font-bold text-amber-700 dark:text-amber-300">
                                             <Lock className="h-2.5 w-2.5 shrink-0" />
                                             <span>{formatBookPrice(book.price, book.currency)}</span>
+                                          </span>
+                                        ) : isBookPaidUnlocked(book) && pct === 0 && p < 86 ? (
+                                          <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                                            <Unlock className="h-2.5 w-2.5" />
+                                            <span>مُتاح لك</span>
                                           </span>
                                         ) : p >= 86 ? (
                                           <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400">

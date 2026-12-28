@@ -1388,5 +1388,242 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidBookId(bookId) && isOwner(userId) && parentOwnedByCaller();
       }
     }
+    // Validation Blueprint: Customer (/customers/{uid})
+    function isValidCustomer(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'photoUrl', 'phone',
+          'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoUrl', 'phone',
+          'status', 'notes', 'lastPurchaseRequestAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && isValidEmail(data.email)
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && isSafeUrl(data.photoUrl)
+        && data.phone is string
+        && data.phone.size() <= 24
+        && (data.phone == '' || data.phone.matches('^[0-9+\\-\\s]{6,24}$'))
+        && data.status is string
+        && data.status in ['active', 'suspended']
+        && data.notes is string
+        && data.notes.size() <= 500
+        && (!('lastPurchaseRequestAt' in data) || data.lastPurchaseRequestAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: BookPurchaseRequest (/bookPurchaseRequests/{requestId})
+    function isValidBookPurchaseRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'bookId', 'bookTitle', 'bookPrice', 'currency',
+          'userId', 'userEmail', 'userName', 'userPhone', 'channel',
+          'status', 'adminNote', 'reviewedBy', 'reviewedAtMs',
+          'requestCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'bookId', 'bookTitle', 'bookPrice', 'currency',
+          'userId', 'userEmail', 'userName', 'userPhone', 'channel',
+          'status', 'adminNote', 'reviewedBy', 'reviewedAtMs',
+          'requestCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == requestId
+        && isValidBookId(data.bookId)
+        && isValidId(data.userId)
+        && data.id == data.bookId + '_' + data.userId
+        && data.bookTitle is string
+        && data.bookTitle.size() >= 1
+        && data.bookTitle.size() <= 180
+        && (data.bookPrice is int || data.bookPrice is float)
+        && data.bookPrice >= 0
+        && data.bookPrice <= 100000
+        && data.currency is string
+        && data.currency.size() <= 12
+        && isValidEmail(data.userEmail)
+        && data.userName is string
+        && data.userName.size() <= 120
+        && data.userPhone is string
+        && data.userPhone.size() <= 24
+        && (data.userPhone == '' || data.userPhone.matches('^[0-9+\\-\\s]{6,24}$'))
+        && data.channel == 'whatsapp'
+        && data.status is string
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.adminNote is string
+        && data.adminNote.size() <= 500
+        && data.reviewedBy is string
+        && data.reviewedBy.size() <= 128
+        && data.reviewedAtMs is int
+        && data.reviewedAtMs >= 0
+        && data.requestCount is int
+        && data.requestCount >= 1
+        && data.requestCount <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: BookEntitlement (/bookEntitlements/{entitlementId})
+    function isValidBookEntitlement(data, entitlementId) {
+      return data.keys().hasAll([
+          'id', 'bookId', 'bookTitle', 'userId', 'userEmail', 'userName',
+          'status', 'source', 'requestId', 'grantedBy', 'expiresAtMs',
+          'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'bookId', 'bookTitle', 'userId', 'userEmail', 'userName',
+          'status', 'source', 'requestId', 'grantedBy', 'expiresAtMs',
+          'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == entitlementId
+        && isValidBookId(data.bookId)
+        && isValidId(data.userId)
+        && data.id == data.bookId + '_' + data.userId
+        && data.bookTitle is string
+        && data.bookTitle.size() >= 1
+        && data.bookTitle.size() <= 180
+        && isValidEmail(data.userEmail)
+        && data.userName is string
+        && data.userName.size() <= 120
+        && data.status is string
+        && data.status in ['active', 'revoked']
+        && data.source is string
+        && data.source in ['purchase_request', 'manual_grant']
+        && data.requestId is string
+        && data.requestId.size() <= 128
+        && data.grantedBy is string
+        && data.grantedBy.size() <= 128
+        && data.expiresAtMs is int
+        && data.expiresAtMs >= 0
+        && data.note is string
+        && data.note.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // PII-isolated customer directory (owners read/create own active record; admins manage all)
+    match /customers/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid)
+        && isValidCustomer(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().status == 'active'
+            && incoming().notes == ''
+          )
+        );
+
+      allow update: if isValidId(uid)
+        && isValidCustomer(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && incoming().status == existing().status
+            && incoming().notes == existing().notes
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoUrl', 'phone', 'email', 'lastPurchaseRequestAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // WhatsApp book purchase requests (users submit own pending requests; admins approve/reject)
+    match /bookPurchaseRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+
+      allow list: if isAdmin()
+        || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidBookPurchaseRequest(incoming(), requestId)
+        && incoming().userId == request.auth.uid
+        && incoming().userEmail.lower() == request.auth.token.email.lower()
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && incoming().reviewedBy == ''
+        && incoming().reviewedAtMs == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId)
+        && isValidBookPurchaseRequest(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().bookId == existing().bookId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'adminNote', 'reviewedBy', 'reviewedAtMs', 'updatedAt'
+            ])
+          )
+          || (
+            isVerifiedUser()
+            && existing().userId == request.auth.uid
+            && existing().status != 'approved'
+            && incoming().status == 'pending'
+            && incoming().adminNote == existing().adminNote
+            && incoming().reviewedBy == existing().reviewedBy
+            && incoming().reviewedAtMs == existing().reviewedAtMs
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'userName', 'userPhone', 'requestCount', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Authoritative paid book entitlements (strictly admin-writable; owners can read own grants)
+    match /bookEntitlements/{entitlementId} {
+      allow get: if isValidId(entitlementId)
+        && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+
+      allow list: if isAdmin()
+        || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(entitlementId)
+        && isAdmin()
+        && isValidBookEntitlement(incoming(), entitlementId)
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(entitlementId)
+        && isAdmin()
+        && isValidBookEntitlement(incoming(), entitlementId)
+        && incoming().id == existing().id
+        && incoming().bookId == existing().bookId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookTitle', 'userEmail', 'userName', 'status', 'source',
+          'requestId', 'grantedBy', 'expiresAtMs', 'note', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(entitlementId) && isAdmin();
+    }
   }
 }

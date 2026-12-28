@@ -2,7 +2,15 @@ import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'rea
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Minimize2, ShieldCheck, MessageCircle, Copy } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  Copy,
+  MessageCircle,
+  Minimize2,
+  ShieldCheck,
+  Unlock,
+} from 'lucide-react';
 import {
   auth,
   signInWithGoogle,
@@ -60,11 +68,14 @@ import {
 import {
   DEFAULT_FEATURED_LIMIT,
   DEFAULT_SHELVES_PER_PAGE,
+  buildPurchaseKey,
   fetchMyAdminRole,
   getLibraryDisplayConfig,
   listActivePublicReleaseAlerts,
   listAuthors,
   listPublicCatalogBooks,
+  loadMyPurchaseAccess,
+  submitBookPurchaseRequest,
 } from './lib/cmsService';
 import { trackBookView, trackPageView, trackReadStart } from './lib/analyticsTracker';
 import { pageFlipAudio } from './lib/pageFlipAudio';
@@ -200,6 +211,13 @@ function ReaderApp() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [cloudReady, setCloudReady] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
+  const [unlockedBookIds, setUnlockedBookIds] = useState<string[]>([]);
+  const [pendingPurchaseBookIds, setPendingPurchaseBookIds] = useState<string[]>([]);
+  const [customerSuspended, setCustomerSuspended] = useState(false);
+  const [purchaseAccessUid, setPurchaseAccessUid] = useState<string | null>(null);
+  const [purchasePhone, setPurchasePhone] = useState('');
+  const [purchaseSubmitting, setPurchaseSubmitting] = useState(false);
+  const [purchaseRegisteredKey, setPurchaseRegisteredKey] = useState<string | null>(null);
 
   const fsHideTimerRef = useRef<number | null>(null);
   const saveDebounceRef = useRef<number | null>(null);
@@ -240,16 +258,70 @@ function ReaderApp() {
     return getBookById(activeBookId, catalogBooks);
   }, [activeBookId, catalogBooks, previewBook]);
 
-  // إيقاف فتح الكتب المدفوعة حتى يطلب القارئ الشراء.
+  const refreshMyPurchaseAccess = useCallback(async (uid: string) => {
+    const access = await loadMyPurchaseAccess(uid);
+    setCustomerSuspended(access.suspended);
+    setUnlockedBookIds(access.unlockedBookIds);
+    setPendingPurchaseBookIds(access.pendingBookIds);
+    setPurchaseAccessUid(uid);
+    return access;
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setCustomerSuspended(false);
+      setUnlockedBookIds([]);
+      setPendingPurchaseBookIds([]);
+      setPurchaseAccessUid(null);
+      setPurchaseRegisteredKey(null);
+      return;
+    }
+    let cancelled = false;
+    void loadMyPurchaseAccess(user.uid).then((access) => {
+      if (cancelled) return;
+      setCustomerSuspended(access.suspended);
+      setUnlockedBookIds(access.unlockedBookIds);
+      setPendingPurchaseBookIds(access.pendingBookIds);
+      setPurchaseAccessUid(user.uid);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const purchaseAccessReady = !authLoading && (!user || purchaseAccessUid === user.uid);
+
+  const isBookLockedForCurrentUser = useCallback(
+    (book: LibraryBookEntry | null | undefined) => {
+      if (!book?.isPaid) return false;
+      if (customerSuspended || !user) return true;
+      return !unlockedBookIds.includes(book.id);
+    },
+    [customerSuspended, user, unlockedBookIds]
+  );
+
+  // إيقاف فتح الكتب المدفوعة حتى يتم تأكيد الشراء وإتاحة الكتاب لحساب القارئ.
   useEffect(() => {
     if (adminView || previewBook || !activeBookId || !activeBook?.isPaid) return;
+    if (!purchaseAccessReady) return;
+    if (!isBookLockedForCurrentUser(activeBook)) return;
     setPurchaseGateBook(activeBook);
     setActiveBookId(null);
     syncUrlToLibrary();
-  }, [activeBook, activeBookId, adminView, previewBook]);
+  }, [
+    activeBook,
+    activeBookId,
+    adminView,
+    isBookLockedForCurrentUser,
+    previewBook,
+    purchaseAccessReady,
+  ]);
 
   const purchaseGateDisplayBook =
-    purchaseGateBook ?? (activeBook?.isPaid && !previewBook ? activeBook : null);
+    purchaseGateBook ??
+    (activeBook?.isPaid && !previewBook && purchaseAccessReady && isBookLockedForCurrentUser(activeBook)
+      ? activeBook
+      : null);
 
   const purchaseGateAuthor = purchaseGateDisplayBook
     ? catalogAuthors.find(
@@ -265,14 +337,27 @@ function ReaderApp() {
     normalizeWhatsAppNumber(purchaseGateAuthor?.whatsappNumber) ||
     normalizeWhatsAppNumber(DEVELOPER_INFO.whatsappNumber);
 
+  const purchaseRequestId =
+    purchaseGateDisplayBook && user
+      ? buildPurchaseKey(purchaseGateDisplayBook.id, user.uid)
+      : '';
+
   const purchaseMessage = purchaseGateDisplayBook
     ? [
         'السلام عليكم، أرغب في طلب شراء الكتاب التالي:',
         `عنوان الكتاب: ${purchaseGateDisplayBook.title}`,
         `المؤلف: ${purchaseGateDisplayBook.author || 'غير محدد'}`,
-        `السعر: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(purchaseGateDisplayBook.price || 0))} \u20C1`, 
+        `السعر: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(purchaseGateDisplayBook.price || 0))} \u20C1`,
         `معرّف الكتاب: ${purchaseGateDisplayBook.id}`,
-        'يرجى توضيح خطوات إتمام الشراء وتفعيل الوصول.',
+        ...(user
+          ? [
+              `اسم الحساب: ${user.displayName || 'مستخدم'}`,
+              `البريد الإلكتروني: ${user.email || ''}`,
+              ...(purchasePhone.trim() ? [`رقم الجوال: ${purchasePhone.trim()}`] : []),
+              ...(purchaseRequestId ? [`رقم الطلب: ${purchaseRequestId}`] : []),
+            ]
+          : []),
+        'يرجى توضيح خطوات إتمام الشراء وتفعيل الوصول لحسابي.',
       ].join('\n')
     : '';
 
@@ -308,13 +393,7 @@ function ReaderApp() {
       if (rawUrlBook) {
         const matched = getBookById(rawUrlBook, merged);
         if (matched && matched.status === 'available') {
-          if (matched.isPaid) {
-            setPurchaseGateBook(matched);
-            setActiveBookId(null);
-            syncUrlToLibrary();
-          } else {
-            setActiveBookId((prev) => prev ?? matched.id);
-          }
+          setActiveBookId((prev) => prev ?? matched.id);
         }
       }
     } catch (error) {
@@ -437,7 +516,7 @@ function ReaderApp() {
         setAdminView(false);
         const raw = getRawBookIdFromUrl();
         const matched = raw ? getBookById(raw, catalogBooks) : null;
-        if (matched && matched.status === 'available' && matched.isPaid) {
+        if (matched && matched.status === 'available' && isBookLockedForCurrentUser(matched)) {
           setPurchaseGateBook(matched);
           setActiveBookId(null);
           syncUrlToLibrary();
@@ -453,7 +532,7 @@ function ReaderApp() {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('hashchange', onPopState);
     };
-  }, [catalogBooks]);
+  }, [catalogBooks, isBookLockedForCurrentUser]);
 
   const handleOpenAdmin = useCallback(() => {
     setPurchaseGateBook(null);
@@ -489,7 +568,7 @@ function ReaderApp() {
       const target = getBookById(bookId, catalogBooks);
       if (!target || target.status !== 'available') return;
 
-      if (target.isPaid) {
+      if (isBookLockedForCurrentUser(target)) {
         setPurchaseGateBook(target);
         setActiveBookId(null);
         syncUrlToLibrary();
@@ -534,17 +613,24 @@ function ReaderApp() {
           .catch(() => {});
       }
     },
-    [catalogBooks, user, cloudReady, showToast]
+    [catalogBooks, user, cloudReady, showToast, isBookLockedForCurrentUser]
   );
 
-  // Hard guard: never keep a paid book open outside admin preview mode
+  // Hard guard: never keep a locked paid book open outside admin preview mode
   useEffect(() => {
-    if (!adminView && activeBook && activeBook.isPaid && !previewBook) {
+    if (
+      !adminView &&
+      activeBook &&
+      activeBook.isPaid &&
+      !previewBook &&
+      purchaseAccessReady &&
+      isBookLockedForCurrentUser(activeBook)
+    ) {
       setPurchaseGateBook(activeBook);
       setActiveBookId(null);
       syncUrlToLibrary();
     }
-  }, [adminView, activeBook, previewBook]);
+  }, [adminView, activeBook, previewBook, purchaseAccessReady, isBookLockedForCurrentUser]);
 
   const handleBackToLibrary = useCallback(() => {
     if (document.fullscreenElement) {
@@ -1327,6 +1413,7 @@ setAuthLoading(false);
           }}
           lastBookId={lastBookId}
           wishlistIds={wishlistIds}
+          unlockedBookIds={customerSuspended ? [] : unlockedBookIds}
           onToggleWishlist={handleToggleWishlist}
           onOpenReleaseAlert={(book) => setAlertBook(book)}
           onOpenPrivacy={() => setPrivacyOpen(true)}
@@ -1550,86 +1637,246 @@ setAuthLoading(false);
     </div>
   </div>
 
-  <div className="rounded-xl border border-[var(--accent)]/25 bg-[var(--surface-elevated)]/55 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,.035)] sm:p-3.5">
-    <div className="mb-1.5 flex items-center gap-2">
-      <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-      <h3 className="text-xs font-extrabold text-[var(--ink)] sm:text-sm">
-        المحتوى مغلق حتى إتمام الشراء
-      </h3>
-    </div>
-    <p className="text-[11px] leading-5 text-[var(--ink-muted)] sm:text-xs">
-      هذا الإصدار مدفوع ولا يمكن فتحه أو قراءة صفحاته إلا بعد الشراء وتفعيل صلاحية الوصول. تواصل مباشرةً لإتمام الطلب وتأكيد النسخة الخاصة بك.
-    </p>
-  </div>
-
-  <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--accent)]/[0.07] px-3 py-2">
-    <div>
-      <div className="text-xs font-bold text-[var(--ink-muted)]">سعر الكتاب</div>
-      <div className="mt-0.5 text-[9px] text-[var(--ink-muted)]">قيمة اقتناء النسخة الرقمية</div>
-    </div>
-    <strong className="text-xl font-black tracking-tight text-[var(--accent)] sm:text-2xl">
-      <span dir="ltr">
-        {new Intl.NumberFormat("en-US", {
-          maximumFractionDigits: 2,
-        }).format(Number(purchaseGateDisplayBook.price || 0))}
-      </span>{" "}
-      <span className="text-lg font-bold sm:text-xl" aria-label="ريال سعودي">
-        {"\u20C1"}
-      </span>
-    </strong>
-  </div>
-
-  <div className="flex flex-col gap-1.5">
-    {purchaseWhatsAppHref ? (
-      <a
-        href={purchaseWhatsAppHref}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="btn-brass flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-center text-sm font-extrabold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2"
-      >
-        <MessageCircle className="h-5 w-5 shrink-0" />
-        طلب الشراء عبر واتساب
-      </a>
-    ) : (
-      <p className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-center text-xs text-red-500">
-        لا يتوفر رقم تواصل صالح حاليًا.
+  {purchaseGateDisplayBook && user && !isBookLockedForCurrentUser(purchaseGateDisplayBook) ? (
+    <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-center sm:p-4">
+      <div className="mb-1.5 flex items-center justify-center gap-2 text-emerald-700 dark:text-emerald-300">
+        <Unlock className="h-4 w-4 shrink-0" />
+        <h3 className="text-xs font-extrabold sm:text-sm">هذا الكتاب مُتاح لحسابك</h3>
+      </div>
+      <p className="text-[11px] leading-5 text-[var(--ink-muted)] sm:text-xs">
+        تم تفعيل صلاحية الوصول لحسابك ({user.email}). يمكنك فتح الكتاب وقراءته الآن.
       </p>
-    )}
-
-    <div className="grid grid-cols-2 gap-1.5">
       <button
         type="button"
         onClick={() => {
-          void navigator.clipboard.writeText(purchaseMessage)
-            .then(() => sonnerToast.success("تم نسخ تفاصيل طلب الشراء"))
-            .catch(() => sonnerToast.error("تعذر نسخ التفاصيل"));
-        }}
-        className="admin-btn min-h-10 !px-3 !py-2 text-xs sm:text-sm"
-      >
-        <Copy className="h-4 w-4 shrink-0" />
-        نسخ التفاصيل
-      </button>
-
-      <button
-        type="button"
-        onClick={() => {
+          const targetId = purchaseGateDisplayBook.id;
           setPurchaseGateBook(null);
-          setActiveBookId(null);
-          syncUrlToLibrary();
+          handleOpenBook(targetId);
         }}
-        className="admin-btn min-h-10 !px-3 !py-2 text-xs sm:text-sm"
+        className="btn-brass mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-extrabold"
       >
-        <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M19 12H5M12 19l-7-7 7-7" />
-        </svg>
-        العودة
+        <Unlock className="h-4 w-4" />
+        فتح الكتاب الآن
       </button>
     </div>
-  </div>
+  ) : (
+    <>
+      <div className="rounded-xl border border-[var(--accent)]/25 bg-[var(--surface-elevated)]/55 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,.035)] sm:p-3.5">
+        <div className="mb-1.5 flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <h3 className="text-xs font-extrabold text-[var(--ink)] sm:text-sm">
+            {customerSuspended
+              ? 'حسابك موقوف مؤقتاً'
+              : 'المحتوى مغلق حتى إتمام الشراء'}
+          </h3>
+        </div>
+        <p className="text-[11px] leading-5 text-[var(--ink-muted)] sm:text-xs">
+          {customerSuspended
+            ? 'تم إيقاف صلاحية الوصول إلى الكتب المدفوعة لهذا الحساب. تواصل مع إدارة المكتبة عبر واتساب لإعادة التفعيل.'
+            : user
+            ? `سيُربط طلب الشراء تلقائياً بحسابك (${user.email}) لإتاحة الكتاب لك مباشرةً بعد تأكيد الإدارة.`
+            : 'هذا الإصدار مدفوع. عند الضغط على طلب الشراء عبر واتساب سيتم تسجيل دخولك بحساب Google لتسجيل طلبك وإتاحة الكتاب لحسابك تلقائياً بعد الشراء.'}
+        </p>
+      </div>
 
-  <p className="pt-0.5 text-center text-[10px] leading-5 text-[var(--ink-muted)]">
-    يتم تفعيل الوصول بعد إتمام الشراء وتأكيده من إدارة المكتبة.
-  </p>
+      <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--accent)]/[0.07] px-3 py-2">
+        <div>
+          <div className="text-xs font-bold text-[var(--ink-muted)]">سعر الكتاب</div>
+          <div className="mt-0.5 text-[9px] text-[var(--ink-muted)]">قيمة اقتناء النسخة الرقمية</div>
+        </div>
+        <strong className="text-xl font-black tracking-tight text-[var(--accent)] sm:text-2xl">
+          <span dir="ltr">
+            {new Intl.NumberFormat("en-US", {
+              maximumFractionDigits: 2,
+            }).format(Number(purchaseGateDisplayBook.price || 0))}
+          </span>{" "}
+          <span className="text-lg font-bold sm:text-xl" aria-label="ريال سعودي">
+            {"\u20C1"}
+          </span>
+        </strong>
+      </div>
+
+      {user && purchaseGateDisplayBook && (
+        <div className="space-y-1.5">
+          <label className="block text-[10px] font-bold text-[var(--ink-muted)]">
+            رقم جوال للتواصل (اختياري)
+            <input
+              type="tel"
+              dir="ltr"
+              value={purchasePhone}
+              onChange={(e) => setPurchasePhone(e.target.value)}
+              placeholder="+9665..."
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-solid)] px-3 py-2 text-right text-xs text-[var(--ink)] outline-none transition focus:border-[var(--accent)]"
+            />
+          </label>
+          {(pendingPurchaseBookIds.includes(purchaseGateDisplayBook.id) ||
+            purchaseRegisteredKey === buildPurchaseKey(purchaseGateDisplayBook.id, user.uid)) && (
+            <div className="flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+              {purchaseRegisteredKey === buildPurchaseKey(purchaseGateDisplayBook.id, user.uid) ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Clock className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>
+                {purchaseRegisteredKey === buildPurchaseKey(purchaseGateDisplayBook.id, user.uid)
+                  ? 'تم تسجيل طلبك في إدارة المستخدمين. اضغط زر واتساب لإرسال الرسالة وتأكيد الشراء.'
+                  : 'لديك طلب شراء مسجّل لهذا الكتاب بانتظار تأكيد الإدارة وتفعيل الوصول.'}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-1.5">
+        {purchaseWhatsAppHref ? (
+          user && user.emailVerified ? (
+            <a
+              href={purchaseWhatsAppHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => {
+                if (!purchaseGateDisplayBook || !user) return;
+                const reqKey = buildPurchaseKey(purchaseGateDisplayBook.id, user.uid);
+                setPurchaseSubmitting(true);
+                void submitBookPurchaseRequest(user, purchaseGateDisplayBook, purchasePhone)
+                  .then(() => {
+                    setPurchaseRegisteredKey(reqKey);
+                    setPendingPurchaseBookIds((prev) =>
+                      prev.includes(purchaseGateDisplayBook.id)
+                        ? prev
+                        : [...prev, purchaseGateDisplayBook.id]
+                    );
+                    sonnerToast.success('تم تسجيل طلبك وربطه بحسابك لإتاحة الكتاب بعد الشراء');
+                  })
+                  .catch((err) => {
+                    console.error('[PurchaseRequest] Failed to record request:', err);
+                    sonnerToast.error(
+                      err instanceof Error
+                        ? err.message
+                        : 'تم فتح واتساب، لكن تعذر تسجيل الطلب تلقائياً.'
+                    );
+                  })
+                  .finally(() => setPurchaseSubmitting(false));
+              }}
+              className="btn-brass flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-center text-sm font-extrabold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2"
+            >
+              <MessageCircle className="h-5 w-5 shrink-0" />
+              {purchaseSubmitting
+                ? 'جارٍ تسجيل الطلب...'
+                : purchaseRegisteredKey ===
+                  buildPurchaseKey(purchaseGateDisplayBook.id, user.uid)
+                ? 'متابعة وإرسال عبر واتساب'
+                : 'طلب الشراء عبر واتساب'}
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled={purchaseSubmitting}
+              onClick={() => {
+                if (!purchaseGateDisplayBook) return;
+                setPurchaseSubmitting(true);
+                void signInWithGoogle()
+                  .then(async (resultUser) => {
+                    const signedInUser = resultUser ?? auth.currentUser;
+                    if (!signedInUser) return;
+                    const reqKey = buildPurchaseKey(
+                      purchaseGateDisplayBook.id,
+                      signedInUser.uid
+                    );
+                    await submitBookPurchaseRequest(
+                      signedInUser,
+                      purchaseGateDisplayBook,
+                      purchasePhone
+                    );
+                    const nextAccess = await refreshMyPurchaseAccess(signedInUser.uid);
+                    setPurchaseRegisteredKey(reqKey);
+                    if (nextAccess.unlockedBookIds.includes(purchaseGateDisplayBook.id)) {
+                      sonnerToast.success('الكتاب مُتاح بالفعل لحسابك!');
+                    } else {
+                      const signedInText = [
+                        'السلام عليكم، أرغب في طلب شراء الكتاب التالي:',
+                        `عنوان الكتاب: ${purchaseGateDisplayBook.title}`,
+                        `المؤلف: ${purchaseGateDisplayBook.author || 'غير محدد'}`,
+                        `السعر: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(purchaseGateDisplayBook.price || 0))} \u20C1`,
+                        `معرّف الكتاب: ${purchaseGateDisplayBook.id}`,
+                        `اسم الحساب: ${signedInUser.displayName || 'مستخدم'}`,
+                        `البريد الإلكتروني: ${signedInUser.email || ''}`,
+                        ...(purchasePhone.trim() ? [`رقم الجوال: ${purchasePhone.trim()}`] : []),
+                        `رقم الطلب: ${reqKey}`,
+                        'يرجى توضيح خطوات إتمام الشراء وتفعيل الوصول لحسابي.',
+                      ].join('\n');
+                      void navigator.clipboard?.writeText(signedInText).catch(() => {});
+                      sonnerToast.success(
+                        'تم تسجيل حسابك وطلبك بنجاح! اضغط «متابعة وإرسال عبر واتساب» لإكمال الشراء.'
+                      );
+                    }
+                  })
+                  .catch((error) => {
+                    const code = (error as { code?: string } | null)?.code ?? '';
+                    if (
+                      code === 'auth/popup-closed-by-user' ||
+                      code === 'auth/cancelled-popup-request'
+                    ) {
+                      return;
+                    }
+                    sonnerToast.error(
+                      error instanceof Error
+                        ? error.message
+                        : 'تعذر تسجيل الدخول لتسجيل طلب الشراء.'
+                    );
+                  })
+                  .finally(() => setPurchaseSubmitting(false));
+              }}
+              className="btn-brass flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-center text-sm font-extrabold disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2"
+            >
+              <MessageCircle className="h-5 w-5 shrink-0" />
+              {purchaseSubmitting
+                ? 'جارٍ تسجيل حسابك والطلب...'
+                : 'طلب الشراء عبر واتساب'}
+            </button>
+          )
+        ) : (
+          <p className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-center text-xs text-red-500">
+            لا يتوفر رقم تواصل صالح حاليًا.
+          </p>
+        )}
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(purchaseMessage)
+                .then(() => sonnerToast.success("تم نسخ تفاصيل طلب الشراء"))
+                .catch(() => sonnerToast.error("تعذر نسخ التفاصيل"));
+            }}
+            className="admin-btn min-h-10 !px-3 !py-2 text-xs sm:text-sm"
+          >
+            <Copy className="h-4 w-4 shrink-0" />
+            نسخ التفاصيل
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPurchaseGateBook(null);
+              setActiveBookId(null);
+              syncUrlToLibrary();
+            }}
+            className="admin-btn min-h-10 !px-3 !py-2 text-xs sm:text-sm"
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M19 12H5M12 19l-7-7 7-7" />
+            </svg>
+            العودة
+          </button>
+        </div>
+      </div>
+
+      <p className="pt-0.5 text-center text-[10px] leading-5 text-[var(--ink-muted)]">
+        يتم تفعيل الوصول لحسابك تلقائياً بعد تأكيد الشراء من إدارة المكتبة.
+      </p>
+    </>
+  )}
 </div>
 
               </div>

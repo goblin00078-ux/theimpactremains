@@ -51,6 +51,17 @@ export const AUDIT_ACTION_LABELS_AR: Record<string, string> = {
   ownership_transfer_accepted: 'قبول استلام ملكية',
   ownership_transfer_cancelled: 'إلغاء نقل ملكية',
   ownership_transferred: 'إتمام نقل ملكية',
+  customer_created: 'إضافة مستخدم',
+  customer_updated: 'تعديل بيانات مستخدم',
+  customer_suspended: 'إيقاف مستخدم',
+  customer_reactivated: 'تفعيل مستخدم',
+  customer_deleted: 'حذف مستخدم',
+  purchase_request_approved: 'تأكيد شراء وإتاحة كتاب',
+  purchase_request_rejected: 'رفض طلب شراء',
+  purchase_request_deleted: 'حذف طلب شراء',
+  entitlement_granted: 'إتاحة كتاب لمستخدم',
+  entitlement_revoked: 'سحب صلاحية كتاب',
+  entitlement_deleted: 'حذف صلاحية كتاب',
 };
 
 export const ALERT_STATUS_LABELS_AR: Record<ReleaseAlertStatus, string> = {

@@ -350,6 +350,18 @@ export function AdminBookEditor({
       onToast('لا تملك صلاحية النشر. احفظ الكتاب كمسودة ليراجعه المدير أو المالك.', 'error');
       return null;
     }
+    if (!canArchiveOrDelete && (nextStatus === 'archived' || form.status === 'archived')) {
+      onToast('أرشفة الكتب أو تعديل كتاب مؤرشف يتطلب صلاحية مدير أو المالك.', 'error');
+      return null;
+    }
+    if (
+      !canPublish &&
+      form.status === 'published' &&
+      nextStatus !== 'published'
+    ) {
+      onToast('لا تملك صلاحية تغيير حالة كتاب منشور. يتطلب هذا الإجراء صلاحية النشر أو مدير.', 'error');
+      return null;
+    }
     if (nextStatus === 'published' && pages.length === 0 && safeId !== 'the-impact-remains') {
       const ok = window.confirm(
         'هذا الكتاب لا يحتوي صفحات مرفوعة بعد. هل تريد نشره ككتاب متاح رغم ذلك؟'
@@ -407,17 +419,21 @@ export function AdminBookEditor({
       }
       onSaved(saved);
       onToast(
-        overrideStatus === 'published'
+        saved.status === 'published' && overrideStatus === 'published'
           ? 'تم نشر الكتاب وإتاحته في المكتبة.'
-          : overrideStatus === 'archived'
+          : saved.status === 'archived'
           ? 'تمت أرشفة الكتاب وإخفاؤه من الرف العام.'
+          : saved.status === 'coming-soon'
+          ? 'تم حفظ الكتاب ضمن قسم الإصدارات القادمة (قريباً).'
+          : saved.status === 'draft'
+          ? 'تم حفظ الكتاب كمسودة.'
           : 'تم حفظ بيانات الكتاب بنجاح.',
         'success'
       );
       return saved;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر حفظ الكتاب.';
-      onToast(msg.length > 140 ? 'تعذر الحفظ: تحقق من الصلاحيات أو البيانات المدخلة.' : msg, 'error');
+      onToast(msg.length > 240 ? 'تعذر الحفظ: تحقق من الصلاحيات أو البيانات المدخلة.' : msg, 'error');
       return null;
     } finally {
       setSaving(false);

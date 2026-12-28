@@ -374,6 +374,71 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["featuredLimit", "updatedBy", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "PII-isolated buyer/reader account profile managed in the admin Users section.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoUrl": { "type": "string", "maxLength": 1000 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "lastPurchaseRequestAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "photoUrl", "phone", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "BookPurchaseRequest": {
+      "title": "BookPurchaseRequest",
+      "description": "WhatsApp book purchase request submitted by a signed-in reader, keyed deterministically by bookId_userId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "bookPrice": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 12 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userPhone": { "type": "string", "maxLength": 24 },
+        "channel": { "type": "string", "enum": ["whatsapp"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedAtMs": { "type": "integer" },
+        "requestCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "bookId", "bookTitle", "bookPrice", "currency", "userId", "userEmail", "userName", "userPhone", "channel", "status", "adminNote", "reviewedBy", "reviewedAtMs", "requestCount", "createdAt", "updatedAt"]
+    },
+    "BookEntitlement": {
+      "title": "BookEntitlement",
+      "description": "Authoritative per-user paid book access entitlement granted strictly by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "source": { "type": "string", "enum": ["purchase_request", "manual_grant"] },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "expiresAtMs": { "type": "integer" },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "bookId", "bookTitle", "userId", "userEmail", "userName", "status", "source", "requestId", "grantedBy", "expiresAtMs", "note", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -452,6 +517,18 @@
     "/analyticsEvents/{eventId}": {
       "schema": { "$ref": "#/entities/AnalyticsEvent" },
       "description": "Append-only, PII-free, refresh-deduplicated analytics events readable strictly by admins."
+    },
+    "/customers/{uid}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "PII-isolated buyer/reader profiles; readable by the owner or admins, listable strictly by admins."
+    },
+    "/bookPurchaseRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/BookPurchaseRequest" },
+      "description": "WhatsApp book purchase requests keyed by bookId_userId; users manage own pending requests, admins approve or reject."
+    },
+    "/bookEntitlements/{entitlementId}": {
+      "schema": { "$ref": "#/entities/BookEntitlement" },
+      "description": "Authoritative paid book access grants keyed by bookId_userId; readable by the owner or admins, writable strictly by admins."
     }
   }
 }
