@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { USAGE_POLICY_ITEMS } from '../../data/usagePolicy';
 import {
   Bug,
   Check,
@@ -20,7 +21,6 @@ import {
   DEVELOPER_INFO,
   type FeedbackKind,
 } from '../../lib/developerInfo';
-import { LIBRARY_BRAND } from '../../data/library';
 
 interface AdminAboutPanelProps {
   userEmail?: string;
@@ -76,24 +76,7 @@ const ROLE_CAPABILITIES = [
   },
 ];
 
-const USAGE_POLICY_ITEMS = [
-  {
-    title: 'حماية المحتوى وحقوق النشر',
-    body: `جميع الكتب والمواد المنشورة داخل «${LIBRARY_BRAND.title}» محفوظة الحقوق؛ يُسمح بالمطالعة الشخصية والمشاركة عبر الروابط الرسمية فقط، ويُمنع إعادة النشر أو الاستغلال التجاري دون إذن مسبق.`,
-  },
-  {
-    title: 'الخصوصية وأمان القراء',
-    body: 'تُحفظ بيانات القراءة الشخصية (آخر صفحة، الإشارات المرجعية، الملاحظات) لكل قارئ على حدة، ولا تُعرض قوائم حسابات القراء أو بياناتهم الشخصية داخل لوحة الإدارة؛ تظهر إحصاءات مجمّعة مجهولة الهوية فقط.',
-  },
-  {
-    title: 'مسؤولية الصلاحيات الإدارية',
-    body: 'الدخول إلى لوحة التحكم مقتصر على الحسابات المصرّح لها عبر التحقق السحابي، وتُسجّل جميع العمليات الإدارية في سجل العمليات للمراجعة والأمان. يُنصح بعدم مشاركة الحساب أو ترك الجلسة مفتوحة على أجهزة عامة.',
-  },
-  {
-    title: 'تحديث البيانات والتخزين السحابي',
-    body: 'تُحفظ بيانات الكتب والتصنيفات والمؤلفين والإعدادات فورياً في قاعدة البيانات السحابية، وتُرفع الملفات والأغلفة إلى التخزين المخصص لها مع التحقق من الصيغ والأحجام المسموح بها.',
-  },
-];
+
 
 export function AdminAboutPanel({ userEmail = '', onToast }: AdminAboutPanelProps) {
   const [copiedKey, setCopiedKey] = useState<'phone' | 'email' | 'report' | null>(null);

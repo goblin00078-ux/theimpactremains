@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, ShieldCheck, Trash2, AlertTriangle } from 'lucide-react';
+import { X, ShieldCheck, Trash2, AlertTriangle, FileText, ChevronDown } from 'lucide-react';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { USAGE_POLICY_ITEMS } from '../data/usagePolicy';
 
 interface PrivacyModalProps {
   open: boolean;
@@ -21,6 +22,7 @@ export function PrivacyModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
   const [confirming, setConfirming] = useState(false);
+  const [policyExpanded, setPolicyExpanded] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -98,6 +100,39 @@ export function PrivacyModal({
                   <li>عند طلب تنبيه لإصدار قادم، يُحفظ بريدك لإرسال الإشعار فقط ولا يظهر لأي زائر.</li>
                 </ul>
               </div>
+
+              <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-3.5">
+                <button
+                  type="button"
+                  onClick={() => setPolicyExpanded((prev) => !prev)}
+                  aria-expanded={policyExpanded}
+                  className="flex w-full items-center justify-between gap-2 text-right"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileText className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                    <span className="text-sm font-bold text-[var(--ink)]">سياسة الاستخدام</span>
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
+                      policyExpanded ? 'rotate-180 text-[var(--accent)]' : ''
+                    }`}
+                  />
+                </button>
+
+                {policyExpanded && (
+                  <div className="mt-4 space-y-3">
+                    {USAGE_POLICY_ITEMS.map((item) => (
+                      <div
+                        key={item.title}
+                        className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5"
+                      >
+                        <h4 className="text-xs font-bold text-[var(--ink)]">{item.title}</h4>
+                        <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">{item.body}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
 
               <div className="rounded-xl border border-red-500/20 bg-red-500/[0.04] p-3.5">
                 <div className="flex items-start gap-2.5">
