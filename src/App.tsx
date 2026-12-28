@@ -1331,7 +1331,7 @@ setAuthLoading(false);
               role="dialog"
               aria-modal="true"
               aria-labelledby="purchase-modal-title"
-              className="luxury-panel relative my-auto flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl text-[var(--ink)] sm:max-h-[90vh]"
+              className="luxury-panel relative my-auto flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-[22px] border border-[var(--accent)]/35 text-[var(--ink)] shadow-[0_24px_90px_rgba(0,0,0,.55)] sm:max-h-[90vh]"
             >
               <div className="brass-hairline-top h-[1.5px] w-full shrink-0" />
 
@@ -1357,13 +1357,20 @@ setAuthLoading(false);
 
               <div className="quiet-scroll flex-1 overflow-y-auto">
                 
-<div className="flex flex-col gap-3 p-4 sm:gap-4 sm:p-6">
+<div className="mx-auto flex w-full max-w-[486px] flex-col gap-3 p-4 sm:gap-4 sm:p-6">
   <div className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[116px_minmax(0,1fr)] sm:gap-5">
     <div className="flex items-start justify-center pt-1 sm:pt-0">
                   <div
                     className="relative h-[145px] w-[96px] sm:h-[170px] sm:w-[116px]"
                     style={{ perspective: "900px" }}
                   >
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -inset-7 rounded-full opacity-90 blur-2xl"
+                      style={{
+                        background: `radial-gradient(ellipse, color-mix(in srgb, ${purchaseGateDisplayBook.customColor || purchaseGateDisplayBook.coverVisual.bgLight} 38%, transparent), transparent 72%)`,
+                      }}
+                    />
                     <div
                       aria-hidden="true"
                       className="absolute inset-x-3 bottom-0 h-6 rounded-full bg-black/30 blur-xl"
@@ -1441,57 +1448,128 @@ setAuthLoading(false);
                   </div>
                 </div>
     <div className="min-w-0">
-      <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/10 px-3 py-1 text-[11px] font-bold text-[var(--accent)]">
+      <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/10 px-2.5 py-0.5 text-[10px] font-bold text-[var(--accent)]">
         <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
         كتاب مدفوع
       </div>
+      <div className="mb-1 inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ink-muted)]">
+        الإصدار {purchaseGateDisplayBook.orderNumber || "—"}
+      </div>
       <h2
         id="purchase-modal-title"
-        className="text-lg font-extrabold leading-relaxed text-[var(--ink)] sm:text-xl"
+        className="text-base font-extrabold leading-snug text-[var(--ink)] sm:text-lg"
       >
         {purchaseGateDisplayBook.title}
       </h2>
-      <p className="mt-1 text-xs leading-6 text-[var(--ink-muted)] sm:text-sm">
+      <p className="mt-0.5 text-[11px] leading-5 text-[var(--ink-muted)] sm:text-xs">
         {purchaseGateDisplayBook.author
           ? `تأليف: ${purchaseGateDisplayBook.author}`
           : "إصدار من مكتبة الأثر"}
       </p>
+
+        <div className="ml-0 mr-0 mt-2 grid w-full max-w-[300px] grid-cols-2 gap-1 sm:gap-1.5">
+          {[
+            {
+              label: "عدد الصفحات",
+              value: purchaseGateDisplayBook.totalPages || purchaseGateDisplayBook.printedPagesCount
+                ? `${purchaseGateDisplayBook.totalPages || purchaseGateDisplayBook.printedPagesCount} صفحة`
+                : "غير محدد",
+              icon: "pages",
+            },
+            {
+              label: "صيغة الكتاب",
+              value: purchaseGateDisplayBook.pdfDownloadUrl || purchaseGateDisplayBook.pdfFilename ? "PDF" : "غير محدد",
+              icon: "format",
+            },
+            {
+              label: "نوع الإصدار",
+              value: purchaseGateDisplayBook.isPaid ? "نسخة رقمية مدفوعة" : "نسخة رقمية",
+              icon: "crown",
+            },
+            {
+              label: "حالة الإصدار",
+              value: (purchaseGateDisplayBook.cmsStatus || purchaseGateDisplayBook.status) === "coming-soon"
+                ? "مرتقب"
+                : (purchaseGateDisplayBook.cmsStatus || purchaseGateDisplayBook.status) === "archived"
+                  ? "أرشيف"
+                  : (purchaseGateDisplayBook.cmsStatus || purchaseGateDisplayBook.status) === "draft"
+                    ? "مسودة"
+                    : "منشور",
+              icon: "status",
+            },
+          ].map((item) => (
+            <div
+              key={item.label}
+              className="flex min-h-[25px] items-center gap-0.5 rounded-lg border border-[var(--accent)]/20 bg-[var(--surface-elevated)]/55 px-1 py-0.5 sm:min-h-[27px] sm:gap-0.5 sm:px-1"
+            >
+              <div className="flex h-4 w-4 shrink-0 items-center justify-center rounded-md bg-[var(--accent)]/[0.07] text-[var(--accent)] sm:h-4 sm:w-4">
+                {item.icon === "pages" && (
+                  <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>
+                  </svg>
+                )}
+                {item.icon === "format" && (
+                  <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 5.5c3-1.5 6-1 9 1v14c-3-2-6-2.5-9-1zM21 5.5c-3-1.5-6-1-9 1v14c3-2 6-2.5 9-1z"/>
+                  </svg>
+                )}
+                {item.icon === "crown" && (
+                  <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m3 8 5 4 4-7 4 7 5-4-2 11H5z"/><path d="M5 22h14"/>
+                  </svg>
+                )}
+                {item.icon === "status" && (
+                  <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 2 20 5v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V5z"/><path d="m8.5 12 2.3 2.3 4.8-5"/>
+                  </svg>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 text-right leading-tight">
+                <div className="text-[7px] leading-3 text-[var(--ink-muted)] sm:text-[8px]">{item.label}</div>
+                <div className="truncate text-[9px] font-extrabold leading-3.5 text-[var(--ink)] sm:text-[10px]">{item.value}</div>
+              </div>
+            </div>
+          ))}
+        </div>
     </div>
   </div>
 
-  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-3 sm:p-3.5">
+  <div className="rounded-xl border border-[var(--accent)]/25 bg-[var(--surface-elevated)]/55 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,.035)] sm:p-3.5">
     <div className="mb-1.5 flex items-center gap-2">
       <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent)]" />
       <h3 className="text-xs font-extrabold text-[var(--ink)] sm:text-sm">
         المحتوى مغلق حتى إتمام الشراء
       </h3>
     </div>
-    <p className="text-[11px] leading-6 text-[var(--ink-muted)] sm:text-xs">
+    <p className="text-[11px] leading-5 text-[var(--ink-muted)] sm:text-xs">
       هذا الإصدار مدفوع ولا يمكن فتحه أو قراءة صفحاته إلا بعد الشراء وتفعيل صلاحية الوصول. تواصل مباشرةً لإتمام الطلب وتأكيد النسخة الخاصة بك.
     </p>
   </div>
 
-  <div className="flex items-center justify-between gap-3 border-y border-[var(--border)] py-2.5">
-    <span className="text-xs text-[var(--ink-muted)]">سعر الكتاب</span>
-    <strong className="text-xl font-black text-[var(--accent)] sm:text-2xl">
+  <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--accent)]/[0.07] px-3 py-2">
+    <div>
+      <div className="text-xs font-bold text-[var(--ink-muted)]">سعر الكتاب</div>
+      <div className="mt-0.5 text-[9px] text-[var(--ink-muted)]">قيمة اقتناء النسخة الرقمية</div>
+    </div>
+    <strong className="text-xl font-black tracking-tight text-[var(--accent)] sm:text-2xl">
       <span dir="ltr">
         {new Intl.NumberFormat("en-US", {
           maximumFractionDigits: 2,
         }).format(Number(purchaseGateDisplayBook.price || 0))}
       </span>{" "}
-      <span className="text-xl font-bold sm:text-2xl" aria-label="ريال سعودي">
+      <span className="text-lg font-bold sm:text-xl" aria-label="ريال سعودي">
         {"\u20C1"}
       </span>
     </strong>
   </div>
 
-  <div className="flex flex-col gap-2">
+  <div className="flex flex-col gap-1.5">
     {purchaseWhatsAppHref ? (
       <a
         href={purchaseWhatsAppHref}
         target="_blank"
         rel="noopener noreferrer"
-        className="btn-brass flex min-h-12 w-full items-center justify-center gap-2.5 rounded-xl px-4 py-2.5 text-center text-sm font-extrabold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2"
+        className="btn-brass flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-center text-sm font-extrabold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2"
       >
         <MessageCircle className="h-5 w-5 shrink-0" />
         طلب الشراء عبر واتساب
@@ -1502,7 +1580,7 @@ setAuthLoading(false);
       </p>
     )}
 
-    <div className="grid grid-cols-2 gap-2">
+    <div className="grid grid-cols-2 gap-1.5">
       <button
         type="button"
         onClick={() => {
@@ -1510,7 +1588,7 @@ setAuthLoading(false);
             .then(() => sonnerToast.success("تم نسخ تفاصيل طلب الشراء"))
             .catch(() => sonnerToast.error("تعذر نسخ التفاصيل"));
         }}
-        className="admin-btn min-h-11 !px-3 !py-2.5 text-xs sm:text-sm"
+        className="admin-btn min-h-10 !px-3 !py-2 text-xs sm:text-sm"
       >
         <Copy className="h-4 w-4 shrink-0" />
         نسخ التفاصيل
@@ -1523,7 +1601,7 @@ setAuthLoading(false);
           setActiveBookId(null);
           syncUrlToLibrary();
         }}
-        className="admin-btn min-h-11 !px-3 !py-2.5 text-xs sm:text-sm"
+        className="admin-btn min-h-10 !px-3 !py-2 text-xs sm:text-sm"
       >
         <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M19 12H5M12 19l-7-7 7-7" />
