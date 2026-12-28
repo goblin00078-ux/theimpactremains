@@ -66,7 +66,13 @@ import { convertCmsBookToLibraryEntry } from '../data/library';
 import { normalizeHexColor } from './colorPalette';
 import { getDaysAgoDateKeyUTC, scrubSensitiveText } from './adminAnalytics';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  db,
+  handleFirestoreError,
+  isFirestoreNetworkError,
+  isFirestoreQuotaError,
+  OperationType,
+} from './firebase';
 import { isValidEmailAddress, sanitizeBookId, sanitizePlainText } from './sanitize';
 import {
   canEditContent,
@@ -83,6 +89,84 @@ import {
   resolveEffectiveRole,
   ROLE_LABELS_AR,
 } from './roleLogic';
+
+/* -------------------------------------------------------------------------- */
+/*          Public-Only In-Memory Cache & Single-Flight Deduplication         */
+/*                                                                            */
+/*  SECURITY: NEVER cache ownership, adminRoles, invites, transfers,          */
+/*  customers, bookPurchaseRequests, or bookEntitlements.                     */
+/*  No localStorage/sessionStorage is used for any permissions or data.       */
+/* -------------------------------------------------------------------------- */
+
+const PUBLIC_CACHE_TTL_MS = 5 * 60 * 1000;
+const PUBLIC_QUOTA_COOLDOWN_MS = 60 * 1000;
+
+interface PublicCacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+let publicQuotaCooldownUntil = 0;
+
+function isPublicQuotaCooldownActive(): boolean {
+  return Date.now() < publicQuotaCooldownUntil;
+}
+
+function recordPublicQuotaError(): void {
+  publicQuotaCooldownUntil = Date.now() + PUBLIC_QUOTA_COOLDOWN_MS;
+}
+
+let publicDisplayConfigCache: PublicCacheEntry<LibraryDisplayConfig> | null = null;
+let inFlightDisplayConfig: Promise<LibraryDisplayConfig> | null = null;
+
+let publicAuthorsCache: PublicCacheEntry<CmsAuthorRecord[]> | null = null;
+let inFlightAuthors: Promise<CmsAuthorRecord[]> | null = null;
+
+let publicReleaseAlertsCache: PublicCacheEntry<ReleaseAlertRecord[]> | null = null;
+let inFlightReleaseAlerts: Promise<ReleaseAlertRecord[]> | null = null;
+
+let publicCatalogCache: PublicCacheEntry<LibraryBookEntry[]> | null = null;
+let inFlightPublicCatalog: Promise<LibraryBookEntry[]> | null = null;
+
+const publicBookRecordsCache = new Map<string, PublicCacheEntry<CmsBookRecord>>();
+const publicBookContentCache = new Map<string, PublicCacheEntry<LibraryBookEntry>>();
+const inFlightBookContent = new Map<string, Promise<LibraryBookEntry | null>>();
+
+const publicBookPagesCache = new Map<string, PublicCacheEntry<CmsBookPageRecord[]>>();
+const inFlightBookPages = new Map<string, Promise<CmsBookPageRecord[]>>();
+
+const publicBookChaptersCache = new Map<string, PublicCacheEntry<CmsChapterRecord[]>>();
+const inFlightBookChapters = new Map<string, Promise<CmsChapterRecord[]>>();
+
+// Concurrent single-flight deduplication ONLY (zero TTL caching across calls).
+const inFlightAdminAccessByUid = new Map<string, Promise<ResolvedAdminAccess>>();
+
+export function invalidatePublicDisplayConfigCache(): void {
+  publicDisplayConfigCache = null;
+}
+
+export function invalidatePublicAuthorsCache(): void {
+  publicAuthorsCache = null;
+}
+
+export function invalidatePublicReleaseAlertsCache(): void {
+  publicReleaseAlertsCache = null;
+}
+
+export function invalidatePublicCatalogCache(bookId?: string): void {
+  publicCatalogCache = null;
+  if (bookId) {
+    publicBookRecordsCache.delete(bookId);
+    publicBookContentCache.delete(bookId);
+    publicBookPagesCache.delete(bookId);
+    publicBookChaptersCache.delete(bookId);
+  } else {
+    publicBookRecordsCache.clear();
+    publicBookContentCache.clear();
+    publicBookPagesCache.clear();
+    publicBookChaptersCache.clear();
+  }
+}
 
 export {
   canEditContent,
@@ -311,109 +395,177 @@ export async function fetchMyAdminAccess(user: User | null): Promise<ResolvedAdm
     };
   }
 
-  let ownership: OwnershipConfigRecord | null = null;
-  let ownershipNetworkError = false;
-  let ownershipErrorCode = '';
-  let ownershipStatus = 'missing';
-  try {
-    const ownershipSnap = await getDoc(doc(db, 'systemConfig', 'ownership'));
-    if (ownershipSnap.exists()) {
-      ownership = mapDocToOwnership(ownershipSnap.data() as Record<string, unknown>);
-      ownershipStatus = ownership.ownerUid === user.uid ? 'matched' : 'mismatch';
-    }
-  } catch (err) {
-    ownership = null;
-    const code = String((err as { code?: unknown } | null)?.code || 'unknown');
-    ownershipErrorCode = code;
-    ownershipStatus = code;
-    if (code === 'unavailable' || code === 'deadline-exceeded') {
-      ownershipNetworkError = true;
-    }
-    console.warn('Admin access check failed on systemConfig/ownership:', code);
+  // Single-flight deduplication only: concurrent callers share the live Firestore read,
+  // and the promise is removed immediately on completion (no permission caching).
+  const existingInFlight = inFlightAdminAccessByUid.get(user.uid);
+  if (existingInFlight) {
+    return existingInFlight;
   }
 
-  let roleDoc: Record<string, unknown> | null = null;
-  let roleNetworkError = false;
-  let roleErrorCode = '';
-  let roleStatus = 'missing';
-  try {
-    const roleSnap = await getDoc(doc(db, 'adminRoles', user.uid));
-    if (roleSnap.exists()) {
-      roleDoc = roleSnap.data() as Record<string, unknown>;
-      roleStatus = 'present';
+  const run = (async (): Promise<ResolvedAdminAccess> => {
+    let ownership: OwnershipConfigRecord | null = null;
+    let ownershipNetworkError = false;
+    let ownershipQuotaError = false;
+    let ownershipErrorCode = '';
+    let ownershipStatus = 'missing';
+    try {
+      const ownershipSnap = await getDoc(doc(db, 'systemConfig', 'ownership'));
+      if (ownershipSnap.exists()) {
+        ownership = mapDocToOwnership(ownershipSnap.data() as Record<string, unknown>);
+        ownershipStatus = ownership.ownerUid === user.uid ? 'matched' : 'mismatch';
+      }
+    } catch (err) {
+      ownership = null;
+      const code = String((err as { code?: unknown } | null)?.code || 'unknown');
+      ownershipErrorCode = code;
+      ownershipStatus = code;
+      if (isFirestoreQuotaError(err)) {
+        ownershipQuotaError = true;
+      } else if (isFirestoreNetworkError(err)) {
+        ownershipNetworkError = true;
+      }
+      console.warn('Admin access check failed on systemConfig/ownership:', code);
     }
-  } catch (err) {
-    roleDoc = null;
-    const code = String((err as { code?: unknown } | null)?.code || 'unknown');
-    roleErrorCode = code;
-    roleStatus = code;
-    if (code === 'unavailable' || code === 'deadline-exceeded') {
-      roleNetworkError = true;
-    }
-    console.warn('Admin access check failed on adminRoles/{uid}:', code);
-  }
 
-  const resolved = resolveEffectiveRole({
-    emailVerified: user.emailVerified,
-    uid: user.uid,
-    ownershipOwnerUid: ownership?.ownerUid ?? null,
-    roleDoc,
+    // Fail closed immediately on quota exhaustion or network outage without
+    // firing doomed follow-up reads against adminRoles, ownershipTransfers, or adminInvites.
+    if (ownershipQuotaError || ownershipNetworkError) {
+      return {
+        role: null,
+        status: 'none',
+        canPublish: false,
+        isSoleOwner: false,
+        ownership: null,
+        pendingInvite: null,
+        pendingTransfer: null,
+        diagnosticCode: ownershipQuotaError ? 'quota_exceeded' : 'network_error',
+        diagnosticDetails: {
+          databaseId: firebaseConfig.firestoreDatabaseId,
+          ownershipStatus,
+          roleStatus: 'skipped',
+        },
+      };
+    }
+
+    let roleDoc: Record<string, unknown> | null = null;
+    let roleNetworkError = false;
+    let roleQuotaError = false;
+    let roleErrorCode = '';
+    let roleStatus = 'missing';
+    try {
+      const roleSnap = await getDoc(doc(db, 'adminRoles', user.uid));
+      if (roleSnap.exists()) {
+        roleDoc = roleSnap.data() as Record<string, unknown>;
+        roleStatus = 'present';
+      }
+    } catch (err) {
+      roleDoc = null;
+      const code = String((err as { code?: unknown } | null)?.code || 'unknown');
+      roleErrorCode = code;
+      roleStatus = code;
+      if (isFirestoreQuotaError(err)) {
+        roleQuotaError = true;
+      } else if (isFirestoreNetworkError(err)) {
+        roleNetworkError = true;
+      }
+      console.warn('Admin access check failed on adminRoles/{uid}:', code);
+    }
+
+    // If ownership did not match and adminRoles failed with quota/network error,
+    // fail closed without firing doomed transfer/invite reads.
+    if (ownership?.ownerUid !== user.uid && (roleQuotaError || roleNetworkError)) {
+      return {
+        role: null,
+        status: 'none',
+        canPublish: false,
+        isSoleOwner: false,
+        ownership,
+        pendingInvite: null,
+        pendingTransfer: null,
+        diagnosticCode: roleQuotaError ? 'quota_exceeded' : 'network_error',
+        diagnosticDetails: {
+          databaseId: firebaseConfig.firestoreDatabaseId,
+          ownershipStatus,
+          roleStatus,
+        },
+      };
+    }
+
+    const resolved = resolveEffectiveRole({
+      emailVerified: user.emailVerified,
+      uid: user.uid,
+      ownershipOwnerUid: ownership?.ownerUid ?? null,
+      roleDoc,
+    });
+
+    let diagnosticCode: AdminAccessDiagnostic = 'none';
+    if (!resolved.role && resolved.status === 'none') {
+      if (roleDoc && roleDoc.role === 'super_admin' && !ownership?.ownerUid) {
+        diagnosticCode = 'role_without_ownership';
+      } else if (ownershipNetworkError || roleNetworkError) {
+        diagnosticCode = 'network_error';
+      } else if (
+        ownershipQuotaError ||
+        roleQuotaError ||
+        ownershipErrorCode === 'resource-exhausted' ||
+        roleErrorCode === 'resource-exhausted'
+      ) {
+        diagnosticCode = 'quota_exceeded';
+      } else if (
+        ownershipErrorCode === 'permission-denied' ||
+        roleErrorCode === 'permission-denied'
+      ) {
+        diagnosticCode = 'permission_denied';
+      } else if (ownershipErrorCode || roleErrorCode) {
+        diagnosticCode = 'other_error';
+      }
+    }
+
+    let pendingTransfer: OwnershipTransferRecord | null = null;
+    const userEmailLower = (user.email || '').trim().toLowerCase();
+    if (resolved.isSoleOwner) {
+      pendingTransfer = await fetchActiveOwnershipTransfer();
+    } else if (!ownershipNetworkError && !ownershipQuotaError && !roleQuotaError) {
+      const transfer = await fetchActiveOwnershipTransfer();
+      if (
+        transfer &&
+        transfer.toEmail.toLowerCase() === userEmailLower &&
+        (transfer.status === 'pending_recipient' || transfer.status === 'accepted_by_recipient') &&
+        transfer.expiresAtMs > Date.now()
+      ) {
+        pendingTransfer = transfer;
+      }
+    }
+
+    let pendingInvite: AdminInviteRecord | null = null;
+    if (
+      !resolved.role &&
+      resolved.status === 'none' &&
+      !roleNetworkError &&
+      !roleQuotaError &&
+      !ownershipQuotaError
+    ) {
+      pendingInvite = await fetchPendingInviteForUser(user);
+    }
+
+    return {
+      ...resolved,
+      ownership,
+      pendingInvite,
+      pendingTransfer,
+      diagnosticCode,
+      diagnosticDetails: {
+        databaseId: firebaseConfig.firestoreDatabaseId,
+        ownershipStatus,
+        roleStatus,
+      },
+    };
+  })().finally(() => {
+    inFlightAdminAccessByUid.delete(user.uid);
   });
 
-  let diagnosticCode: AdminAccessDiagnostic = 'none';
-  if (!resolved.role && resolved.status === 'none') {
-    if (roleDoc && roleDoc.role === 'super_admin' && !ownership?.ownerUid) {
-      diagnosticCode = 'role_without_ownership';
-    } else if (ownershipNetworkError || roleNetworkError) {
-      diagnosticCode = 'network_error';
-    } else if (
-      ownershipErrorCode === 'resource-exhausted' ||
-      roleErrorCode === 'resource-exhausted'
-    ) {
-      diagnosticCode = 'quota_exceeded';
-    } else if (
-      ownershipErrorCode === 'permission-denied' ||
-      roleErrorCode === 'permission-denied'
-    ) {
-      diagnosticCode = 'permission_denied';
-    } else if (ownershipErrorCode || roleErrorCode) {
-      diagnosticCode = 'other_error';
-    }
-  }
-
-  let pendingTransfer: OwnershipTransferRecord | null = null;
-  const userEmailLower = (user.email || '').trim().toLowerCase();
-  if (resolved.isSoleOwner) {
-    pendingTransfer = await fetchActiveOwnershipTransfer();
-  } else if (!ownershipNetworkError) {
-    const transfer = await fetchActiveOwnershipTransfer();
-    if (
-      transfer &&
-      transfer.toEmail.toLowerCase() === userEmailLower &&
-      (transfer.status === 'pending_recipient' || transfer.status === 'accepted_by_recipient') &&
-      transfer.expiresAtMs > Date.now()
-    ) {
-      pendingTransfer = transfer;
-    }
-  }
-
-  let pendingInvite: AdminInviteRecord | null = null;
-  if (!resolved.role && resolved.status === 'none' && !roleNetworkError) {
-    pendingInvite = await fetchPendingInviteForUser(user);
-  }
-
-  return {
-    ...resolved,
-    ownership,
-    pendingInvite,
-    pendingTransfer,
-    diagnosticCode,
-    diagnosticDetails: {
-      databaseId: firebaseConfig.firestoreDatabaseId,
-      ownershipStatus,
-      roleStatus,
-    },
-  };
+  inFlightAdminAccessByUid.set(user.uid, run);
+  return run;
 }
 
 export async function fetchMyAdminRole(user: User | null): Promise<AdminRole | null> {
@@ -556,42 +708,71 @@ export async function deleteAuditLogsBatch(
 export const DEFAULT_FEATURED_LIMIT = 3;
 export const DEFAULT_SHELVES_PER_PAGE = 6;
 
-export async function getLibraryDisplayConfig(): Promise<LibraryDisplayConfig> {
-  try {
-    const snap = await getDoc(doc(db, 'systemConfig', 'display'));
-    if (!snap.exists()) {
-      return {
-        featuredLimit: DEFAULT_FEATURED_LIMIT,
-        shelvesPerPage: DEFAULT_SHELVES_PER_PAGE,
-        showShelfPagination: true,
-        updatedBy: '',
-        updatedAtMs: 0,
-      };
-    }
-    const data = snap.data();
-    const rawLimit = typeof data.featuredLimit === 'number'
-      ? Math.round(data.featuredLimit)
-      : DEFAULT_FEATURED_LIMIT;
-    const rawShelves = typeof data.shelvesPerPage === 'number'
-      ? Math.round(data.shelvesPerPage)
-      : DEFAULT_SHELVES_PER_PAGE;
+const DEFAULT_DISPLAY_CONFIG: LibraryDisplayConfig = {
+  featuredLimit: DEFAULT_FEATURED_LIMIT,
+  shelvesPerPage: DEFAULT_SHELVES_PER_PAGE,
+  showShelfPagination: true,
+  updatedBy: '',
+  updatedAtMs: 0,
+};
 
-    return {
-      featuredLimit: Math.max(1, Math.min(5, rawLimit)),
-      shelvesPerPage: Math.max(1, Math.min(7, rawShelves)),
-      showShelfPagination: data.showShelfPagination !== false,
-      updatedBy: String(data.updatedBy || ''),
-      updatedAtMs: toMillis(data.updatedAt),
-    };
-  } catch {
-    return {
-      featuredLimit: DEFAULT_FEATURED_LIMIT,
-      shelvesPerPage: DEFAULT_SHELVES_PER_PAGE,
-      showShelfPagination: true,
-      updatedBy: '',
-      updatedAtMs: 0,
-    };
+export async function getLibraryDisplayConfig(options?: {
+  useCache?: boolean;
+}): Promise<LibraryDisplayConfig> {
+  const useCache = options?.useCache ?? true;
+  if (useCache) {
+    if (publicDisplayConfigCache && Date.now() < publicDisplayConfigCache.expiresAt) {
+      return publicDisplayConfigCache.value;
+    }
+    if (isPublicQuotaCooldownActive()) {
+      return publicDisplayConfigCache?.value ?? DEFAULT_DISPLAY_CONFIG;
+    }
+    if (inFlightDisplayConfig) {
+      return inFlightDisplayConfig;
+    }
   }
+
+  const run = (async (): Promise<LibraryDisplayConfig> => {
+    try {
+      const snap = await getDoc(doc(db, 'systemConfig', 'display'));
+      if (!snap.exists()) {
+        const value = { ...DEFAULT_DISPLAY_CONFIG };
+        publicDisplayConfigCache = { value, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+        return value;
+      }
+      const data = snap.data();
+      const rawLimit = typeof data.featuredLimit === 'number'
+        ? Math.round(data.featuredLimit)
+        : DEFAULT_FEATURED_LIMIT;
+      const rawShelves = typeof data.shelvesPerPage === 'number'
+        ? Math.round(data.shelvesPerPage)
+        : DEFAULT_SHELVES_PER_PAGE;
+
+      const value: LibraryDisplayConfig = {
+        featuredLimit: Math.max(1, Math.min(5, rawLimit)),
+        shelvesPerPage: Math.max(1, Math.min(7, rawShelves)),
+        showShelfPagination: data.showShelfPagination !== false,
+        updatedBy: String(data.updatedBy || ''),
+        updatedAtMs: toMillis(data.updatedAt),
+      };
+      publicDisplayConfigCache = { value, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+      return value;
+    } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        recordPublicQuotaError();
+      }
+      return publicDisplayConfigCache?.value ?? { ...DEFAULT_DISPLAY_CONFIG };
+    }
+  })().finally(() => {
+    if (useCache) {
+      inFlightDisplayConfig = null;
+    }
+  });
+
+  if (useCache) {
+    inFlightDisplayConfig = run;
+  }
+  return run;
 }
 
 export async function saveLibraryDisplayConfig(
@@ -609,6 +790,7 @@ export async function saveLibraryDisplayConfig(
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     }, { merge: true });
+    invalidatePublicDisplayConfigCache();
     await writeAuditLog(
       actor,
       'display_config_updated',
@@ -620,6 +802,8 @@ export async function saveLibraryDisplayConfig(
     );
     return {
       featuredLimit: clamped,
+      shelvesPerPage: publicDisplayConfigCache?.value.shelvesPerPage ?? DEFAULT_SHELVES_PER_PAGE,
+      showShelfPagination: publicDisplayConfigCache?.value.showShelfPagination ?? true,
       updatedBy: actor.uid,
       updatedAtMs: Date.now(),
     };
@@ -645,6 +829,7 @@ export async function saveLibraryShelvesPerPage(
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     }, { merge: true });
+    invalidatePublicDisplayConfigCache();
 
     await writeAuditLog(
       actor,
@@ -678,6 +863,7 @@ export async function saveLibraryShelfPaginationVisibility(
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     }, { merge: true });
+    invalidatePublicDisplayConfigCache();
 
     await writeAuditLog(
       actor,
@@ -1602,41 +1788,149 @@ function mapDocToCmsBook(id: string, data: Record<string, unknown>): CmsBookReco
   };
 }
 
-export async function listPublicCatalogBooks(): Promise<LibraryBookEntry[]> {
-  try {
-    const q = query(
-      collection(db, 'books'),
-      where('status', 'in', ['published', 'coming-soon']),
-      limit(100)
-    );
-    const snap = await getDocs(q);
-    if (snap.empty) return [];
-
-    const rawRecords = snap.docs.map((d) =>
-      mapDocToCmsBook(d.id, d.data() as Record<string, unknown>)
-    );
-    const records = await hydrateBookSignedUrls(rawRecords);
-
-    const entries = await Promise.all(
-      records.map(async (rec) => {
-        if (rec.status !== 'published') {
-          return convertCmsBookToLibraryEntry(rec, [], []);
-        }
-        try {
-          const [pages, chapters] = await Promise.all([
-            listBookPages(rec.id),
-            listBookChapters(rec.id),
-          ]);
-          return convertCmsBookToLibraryEntry(rec, pages, chapters);
-        } catch {
-          return convertCmsBookToLibraryEntry(rec, [], []);
-        }
-      })
-    );
-    return entries;
-  } catch {
-    return [];
+export async function listPublicCatalogBooks(options?: {
+  useCache?: boolean;
+}): Promise<LibraryBookEntry[]> {
+  const useCache = options?.useCache ?? true;
+  if (useCache) {
+    if (publicCatalogCache && Date.now() < publicCatalogCache.expiresAt) {
+      return publicCatalogCache.value;
+    }
+    if (isPublicQuotaCooldownActive()) {
+      return publicCatalogCache?.value ?? [];
+    }
+    if (inFlightPublicCatalog) {
+      return inFlightPublicCatalog;
+    }
   }
+
+  const run = (async (): Promise<LibraryBookEntry[]> => {
+    try {
+      const q = query(
+        collection(db, 'books'),
+        where('status', 'in', ['published', 'coming-soon']),
+        limit(100)
+      );
+      const snap = await getDocs(q);
+      if (snap.empty) {
+        publicCatalogCache = { value: [], expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+        return [];
+      }
+
+      const rawRecords = snap.docs.map((d) =>
+        mapDocToCmsBook(d.id, d.data() as Record<string, unknown>)
+      );
+      const records = await hydrateBookSignedUrls(rawRecords);
+      const expiresAt = Date.now() + PUBLIC_CACHE_TTL_MS;
+      for (const rec of records) {
+        publicBookRecordsCache.set(rec.id, { value: rec, expiresAt });
+      }
+
+      // Lazy-load pages and chapters only when a reader actually opens a book,
+      // preventing hundreds of unnecessary Firestore reads on every library visit.
+      const entries = records.map((rec) => convertCmsBookToLibraryEntry(rec, [], []));
+      publicCatalogCache = { value: entries, expiresAt };
+      return entries;
+    } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        recordPublicQuotaError();
+        console.warn('[PublicCatalog] Quota exceeded while loading catalog metadata.');
+      }
+      return publicCatalogCache?.value ?? [];
+    }
+  })().finally(() => {
+    if (useCache) {
+      inFlightPublicCatalog = null;
+    }
+  });
+
+  if (useCache) {
+    inFlightPublicCatalog = run;
+  }
+  return run;
+}
+
+/**
+ * Lazily fetches a published public book's pages and chapters when the reader opens it.
+ * Uses strictly public in-memory caching and never caches access entitlements.
+ */
+export async function loadPublicBookContent(
+  bookId: string,
+  options?: { useCache?: boolean }
+): Promise<LibraryBookEntry | null> {
+  const safeId = sanitizeBookId(bookId);
+  if (!safeId) return null;
+  const useCache = options?.useCache ?? true;
+
+  if (useCache) {
+    const cached = publicBookContentCache.get(safeId);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.value;
+    }
+    if (isPublicQuotaCooldownActive()) {
+      return cached?.value ?? null;
+    }
+    const existing = inFlightBookContent.get(safeId);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const run = (async (): Promise<LibraryBookEntry | null> => {
+    try {
+      const cachedRec = publicBookRecordsCache.get(safeId);
+      let record: CmsBookRecord | null =
+        useCache && cachedRec && Date.now() < cachedRec.expiresAt ? cachedRec.value : null;
+
+      if (!record) {
+        const snap = await getDoc(doc(db, 'books', safeId));
+        if (!snap.exists()) return null;
+        const raw = mapDocToCmsBook(snap.id, snap.data() as Record<string, unknown>);
+        if (raw.status !== 'published' && raw.status !== 'coming-soon') return null;
+        const [hydrated] = await hydrateBookSignedUrls([raw]);
+        record = hydrated ?? raw;
+        publicBookRecordsCache.set(safeId, {
+          value: record,
+          expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+        });
+      }
+
+      if (record.status !== 'published') {
+        const entry = convertCmsBookToLibraryEntry(record, [], []);
+        publicBookContentCache.set(safeId, {
+          value: entry,
+          expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+        });
+        return entry;
+      }
+
+      const [pages, chapters] = await Promise.all([
+        listBookPages(safeId, { useCache }),
+        listBookChapters(safeId, { useCache }),
+      ]);
+      const entry = convertCmsBookToLibraryEntry(record, pages, chapters);
+      publicBookContentCache.set(safeId, {
+        value: entry,
+        expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+      });
+      return entry;
+    } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        recordPublicQuotaError();
+        console.warn('[PublicBook] Quota exceeded while loading book content:', safeId);
+      }
+      return publicBookContentCache.get(safeId)?.value ?? null;
+    }
+  })().finally(() => {
+    if (useCache) {
+      inFlightBookContent.delete(safeId);
+    }
+  });
+
+  if (useCache) {
+    inFlightBookContent.set(safeId, run);
+  }
+  return run;
 }
 
 export async function listAllCatalogBooks(): Promise<CmsBookRecord[]> {
@@ -2106,6 +2400,7 @@ export async function saveCatalogBook(
         await updateDoc(docRef, effectivePatch);
       }
     }
+    invalidatePublicCatalogCache(safeId);
     saveStage = 'write-audit-log';
     await writeAuditLog(
       actor,
@@ -2158,6 +2453,7 @@ export async function updateCatalogBookStatus(
   let previousStatus: string | undefined = book.status;
   try {
     await updateDoc(doc(db, 'books', book.id), patch);
+    invalidatePublicCatalogCache(book.id);
     await writeAuditLog(
       actor,
       `book_${newStatus}`,
@@ -2168,22 +2464,24 @@ export async function updateCatalogBookStatus(
       { result: 'success', previousValue: book.status, nextValue: newStatus }
     );
   } catch (error) {
-    try {
-      const snap = await getDoc(doc(db, 'books', book.id));
-      const existingData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
-      if (existingData && typeof existingData.status === 'string') {
-        previousStatus = existingData.status;
+    if (!isFirestoreQuotaError(error) && !isFirestoreNetworkError(error)) {
+      try {
+        const snap = await getDoc(doc(db, 'books', book.id));
+        const existingData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+        if (existingData && typeof existingData.status === 'string') {
+          previousStatus = existingData.status;
+        }
+        logCatalogBookRuleDiagnostics(
+          'updateCatalogBookStatus',
+          book.id,
+          actor,
+          existingData,
+          patch,
+          error
+        );
+      } catch {
+        // Ignore diagnostic read failure
       }
-      logCatalogBookRuleDiagnostics(
-        'updateCatalogBookStatus',
-        book.id,
-        actor,
-        existingData,
-        patch,
-        error
-      );
-    } catch {
-      // Ignore diagnostic read failure
     }
     try {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2205,6 +2503,7 @@ export async function updateCatalogBookFeatured(
   };
   try {
     await updateDoc(doc(db, 'books', book.id), patch);
+    invalidatePublicCatalogCache(book.id);
     await writeAuditLog(
       actor,
       featured ? 'book_featured' : 'book_unfeatured',
@@ -2215,18 +2514,20 @@ export async function updateCatalogBookFeatured(
       { result: 'success', previousValue: String(book.featuredOnHome), nextValue: String(featured) }
     );
   } catch (error) {
-    try {
-      const snap = await getDoc(doc(db, 'books', book.id));
-      logCatalogBookRuleDiagnostics(
-        'updateCatalogBookFeatured',
-        book.id,
-        actor,
-        snap.exists() ? (snap.data() as Record<string, unknown>) : null,
-        patch,
-        error
-      );
-    } catch {
-      // Ignore diagnostic read failure
+    if (!isFirestoreQuotaError(error) && !isFirestoreNetworkError(error)) {
+      try {
+        const snap = await getDoc(doc(db, 'books', book.id));
+        logCatalogBookRuleDiagnostics(
+          'updateCatalogBookFeatured',
+          book.id,
+          actor,
+          snap.exists() ? (snap.data() as Record<string, unknown>) : null,
+          patch,
+          error
+        );
+      } catch {
+        // Ignore diagnostic read failure
+      }
     }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2301,6 +2602,7 @@ export async function deleteCatalogBookAndFiles(
     }
 
     await deleteDoc(doc(db, 'books', book.id));
+    invalidatePublicCatalogCache(book.id);
 
     const deleteResults = await Promise.all(safeToDelete.map((sp) => safeDeleteStoragePath(sp)));
     const failedStorageDeletes = deleteResults.filter((r) => !r.deleted && !r.skipped).length;
@@ -2329,34 +2631,67 @@ export async function deleteCatalogBookAndFiles(
 /*                             Book Pages (Dynamic)                           */
 /* -------------------------------------------------------------------------- */
 
-export async function listBookPages(bookId: string): Promise<CmsBookPageRecord[]> {
+export async function listBookPages(
+  bookId: string,
+  options?: { useCache?: boolean }
+): Promise<CmsBookPageRecord[]> {
   const safeId = sanitizeBookId(bookId);
   if (!safeId) return [];
-  const path = `books/${safeId}/pages`;
-  try {
-    const snap = await getDocs(query(collection(db, 'books', safeId, 'pages'), limit(2000)));
-    const sorted = snap.docs
-      .map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          bookId: safeId,
-          pageNumber: typeof data.pageNumber === 'number' ? Math.floor(data.pageNumber) : 1,
-          imageUrl: String(data.imageUrl || ''),
-          thumbUrl: String(data.thumbUrl || ''),
-          storagePath: String(data.storagePath || ''),
-          thumbStoragePath: String(data.thumbStoragePath || ''),
-          fileName: String(data.fileName || ''),
-          sizeBytes: typeof data.sizeBytes === 'number' ? Math.floor(data.sizeBytes) : 0,
-          createdAtMs: toMillis(data.createdAt),
-          updatedAtMs: toMillis(data.updatedAt),
-        };
-      })
-      .sort((a, b) => a.pageNumber - b.pageNumber);
-    return await hydratePagesSignedUrls(sorted);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  const useCache = options?.useCache ?? false;
+  if (useCache) {
+    const cached = publicBookPagesCache.get(safeId);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.value;
+    }
+    const existing = inFlightBookPages.get(safeId);
+    if (existing) {
+      return existing;
+    }
   }
+  const path = `books/${safeId}/pages`;
+  const run = (async (): Promise<CmsBookPageRecord[]> => {
+    try {
+      const snap = await getDocs(query(collection(db, 'books', safeId, 'pages'), limit(2000)));
+      const sorted = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            bookId: safeId,
+            pageNumber: typeof data.pageNumber === 'number' ? Math.floor(data.pageNumber) : 1,
+            imageUrl: String(data.imageUrl || ''),
+            thumbUrl: String(data.thumbUrl || ''),
+            storagePath: String(data.storagePath || ''),
+            thumbStoragePath: String(data.thumbStoragePath || ''),
+            fileName: String(data.fileName || ''),
+            sizeBytes: typeof data.sizeBytes === 'number' ? Math.floor(data.sizeBytes) : 0,
+            createdAtMs: toMillis(data.createdAt),
+            updatedAtMs: toMillis(data.updatedAt),
+          };
+        })
+        .sort((a, b) => a.pageNumber - b.pageNumber);
+      const hydrated = await hydratePagesSignedUrls(sorted);
+      publicBookPagesCache.set(safeId, {
+        value: hydrated,
+        expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+      });
+      return hydrated;
+    } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        recordPublicQuotaError();
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  })().finally(() => {
+    if (useCache) {
+      inFlightBookPages.delete(safeId);
+    }
+  });
+
+  if (useCache) {
+    inFlightBookPages.set(safeId, run);
+  }
+  return run;
 }
 
 export async function upsertBookPage(
@@ -2388,6 +2723,7 @@ export async function upsertBookPage(
         createdAt: serverTimestamp(),
       });
     }
+    invalidatePublicCatalogCache(safeBookId);
     if (actor.uid) {
       // Quiet write — batch uploads log once after completion
     }
@@ -2422,6 +2758,7 @@ export async function reorderBookPages(
       totalPages: orderedPages.length,
       updatedAt: serverTimestamp(),
     });
+    invalidatePublicCatalogCache(safeBookId);
     await writeAuditLog(
       actor,
       'pages_reordered',
@@ -2444,6 +2781,7 @@ export async function deleteBookPage(
   const path = `books/${safeBookId}/pages/${page.id}`;
   try {
     await deleteDoc(doc(db, 'books', safeBookId, 'pages', page.id));
+    invalidatePublicCatalogCache(safeBookId);
     if (page.storagePath) await safeDeleteStoragePath(page.storagePath);
     if (page.thumbStoragePath) await safeDeleteStoragePath(page.thumbStoragePath);
     await writeAuditLog(
@@ -2463,34 +2801,67 @@ export async function deleteBookPage(
 /*                               Chapters (TOC)                               */
 /* -------------------------------------------------------------------------- */
 
-export async function listBookChapters(bookId: string): Promise<CmsChapterRecord[]> {
+export async function listBookChapters(
+  bookId: string,
+  options?: { useCache?: boolean }
+): Promise<CmsChapterRecord[]> {
   const safeId = sanitizeBookId(bookId);
   if (!safeId) return [];
-  const path = `books/${safeId}/chapters`;
-  try {
-    const snap = await getDocs(query(collection(db, 'books', safeId, 'chapters'), limit(500)));
-    return snap.docs
-      .map((d) => {
-        const data = d.data();
-        const sectionRaw = data.section;
-        const section: 'front' | 'chapter' | 'back' =
-          sectionRaw === 'front' || sectionRaw === 'back' ? sectionRaw : 'chapter';
-        return {
-          id: d.id,
-          bookId: safeId,
-          title: String(data.title || ''),
-          pdfPage: typeof data.pdfPage === 'number' ? Math.floor(data.pdfPage) : 1,
-          printedPage: typeof data.printedPage === 'number' ? Math.floor(data.printedPage) : 0,
-          section,
-          orderIndex: typeof data.orderIndex === 'number' ? Math.floor(data.orderIndex) : 0,
-          createdAtMs: toMillis(data.createdAt),
-          updatedAtMs: toMillis(data.updatedAt),
-        };
-      })
-      .sort((a, b) => a.orderIndex - b.orderIndex || a.pdfPage - b.pdfPage);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  const useCache = options?.useCache ?? false;
+  if (useCache) {
+    const cached = publicBookChaptersCache.get(safeId);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.value;
+    }
+    const existing = inFlightBookChapters.get(safeId);
+    if (existing) {
+      return existing;
+    }
   }
+  const path = `books/${safeId}/chapters`;
+  const run = (async (): Promise<CmsChapterRecord[]> => {
+    try {
+      const snap = await getDocs(query(collection(db, 'books', safeId, 'chapters'), limit(500)));
+      const sorted = snap.docs
+        .map((d) => {
+          const data = d.data();
+          const sectionRaw = data.section;
+          const section: 'front' | 'chapter' | 'back' =
+            sectionRaw === 'front' || sectionRaw === 'back' ? sectionRaw : 'chapter';
+          return {
+            id: d.id,
+            bookId: safeId,
+            title: String(data.title || ''),
+            pdfPage: typeof data.pdfPage === 'number' ? Math.floor(data.pdfPage) : 1,
+            printedPage: typeof data.printedPage === 'number' ? Math.floor(data.printedPage) : 0,
+            section,
+            orderIndex: typeof data.orderIndex === 'number' ? Math.floor(data.orderIndex) : 0,
+            createdAtMs: toMillis(data.createdAt),
+            updatedAtMs: toMillis(data.updatedAt),
+          };
+        })
+        .sort((a, b) => a.orderIndex - b.orderIndex || a.pdfPage - b.pdfPage);
+      publicBookChaptersCache.set(safeId, {
+        value: sorted,
+        expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+      });
+      return sorted;
+    } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        recordPublicQuotaError();
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  })().finally(() => {
+    if (useCache) {
+      inFlightBookChapters.delete(safeId);
+    }
+  });
+
+  if (useCache) {
+    inFlightBookChapters.set(safeId, run);
+  }
+  return run;
 }
 
 export async function saveBookChapter(
@@ -2520,6 +2891,7 @@ export async function saveBookChapter(
     } else {
       await updateDoc(docRef, payload);
     }
+    invalidatePublicCatalogCache(safeBookId);
     await writeAuditLog(
       actor,
       isNew ? 'chapter_created' : 'chapter_updated',
@@ -2543,6 +2915,7 @@ export async function deleteBookChapter(
   const path = `books/${safeBookId}/chapters/${chapterId}`;
   try {
     await deleteDoc(doc(db, 'books', safeBookId, 'chapters', chapterId));
+    invalidatePublicCatalogCache(safeBookId);
     await writeAuditLog(actor, 'chapter_deleted', 'chapter', chapterId, chapterTitle, `Book: ${safeBookId}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -2710,31 +3083,63 @@ export async function deleteCategory(actor: AdminActor, id: string, name: string
   }
 }
 
-export async function listAuthors(): Promise<CmsAuthorRecord[]> {
-  const path = 'authors';
-  try {
-    const snap = await getDocs(query(collection(db, 'authors'), limit(200)));
-    const sorted = snap.docs
-      .map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          name: String(data.name || ''),
-          bio: String(data.bio || ''),
-          photoUrl: String(data.photoUrl || ''),
-          whatsappNumber: (() => {
-            const digits = String(data.whatsappNumber || '').replace(/\D/g, '');
-            return digits.length >= 8 && digits.length <= 15 ? digits : '';
-          })(),
-          createdAtMs: toMillis(data.createdAt),
-          updatedAtMs: toMillis(data.updatedAt),
-        };
-      })
-      .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-    return await hydrateAuthorsSignedUrls(sorted);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+export async function listAuthors(options?: { useCache?: boolean }): Promise<CmsAuthorRecord[]> {
+  const useCache = options?.useCache ?? true;
+  if (useCache) {
+    if (publicAuthorsCache && Date.now() < publicAuthorsCache.expiresAt) {
+      return publicAuthorsCache.value;
+    }
+    if (isPublicQuotaCooldownActive()) {
+      return publicAuthorsCache?.value ?? [];
+    }
+    if (inFlightAuthors) {
+      return inFlightAuthors;
+    }
   }
+  const path = 'authors';
+  const run = (async (): Promise<CmsAuthorRecord[]> => {
+    try {
+      const snap = await getDocs(query(collection(db, 'authors'), limit(200)));
+      const sorted = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name || ''),
+            bio: String(data.bio || ''),
+            photoUrl: String(data.photoUrl || ''),
+            whatsappNumber: (() => {
+              const digits = String(data.whatsappNumber || '').replace(/\D/g, '');
+              return digits.length >= 8 && digits.length <= 15 ? digits : '';
+            })(),
+            createdAtMs: toMillis(data.createdAt),
+            updatedAtMs: toMillis(data.updatedAt),
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+      const hydrated = await hydrateAuthorsSignedUrls(sorted);
+      publicAuthorsCache = { value: hydrated, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+      return hydrated;
+    } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        recordPublicQuotaError();
+        if (useCache) {
+          console.warn('[Authors] Quota exceeded while loading authors list.');
+          return publicAuthorsCache?.value ?? [];
+        }
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  })().finally(() => {
+    if (useCache) {
+      inFlightAuthors = null;
+    }
+  });
+
+  if (useCache) {
+    inFlightAuthors = run;
+  }
+  return run;
 }
 
 export async function renameAuthorOnBooks(
@@ -2803,6 +3208,7 @@ export async function saveAuthor(
     } else {
       await updateDoc(docRef, payload);
     }
+    invalidatePublicAuthorsCache();
     let syncedBooks = 0;
     if (
       !isNew &&
@@ -2811,6 +3217,7 @@ export async function saveAuthor(
       options.previousName.trim() !== cleanName
     ) {
       syncedBooks = await renameAuthorOnBooks(actor, options.previousName, cleanName, options.books);
+      invalidatePublicCatalogCache();
     }
     await writeAuditLog(
       actor,
@@ -2840,6 +3247,7 @@ export async function deleteAuthor(
   const path = `authors/${id}`;
   try {
     await deleteDoc(doc(db, 'authors', id));
+    invalidatePublicAuthorsCache();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -2893,29 +3301,62 @@ export async function listAllReleaseAlerts(): Promise<ReleaseAlertRecord[]> {
   }
 }
 
-export async function listActivePublicReleaseAlerts(): Promise<ReleaseAlertRecord[]> {
-  try {
-    const now = Date.now();
-    const clockToleranceMs = 2 * 60 * 1000;
-    const publishCutoff = Timestamp.fromMillis(now - clockToleranceMs);
-    const expiryCutoff = Timestamp.fromMillis(now);
-    const q = query(
-      collection(db, 'releaseAlerts'),
-      where('status', '==', 'published'),
-      where('publishAt', '<=', publishCutoff),
-      where('expiresAt', '>', expiryCutoff),
-      limit(15)
-    );
-    const snap = await getDocs(q);
-    if (snap.empty) return [];
-    return snap.docs
-      .map((d) => mapDocToReleaseAlert(d.id, d.data() as Record<string, unknown>))
-      .filter((a) => a.publishAtMs <= now && now < a.expiresAtMs)
-      .sort((a, b) => b.publishAtMs - a.publishAtMs);
-  } catch (error) {
-    console.error('[ReleaseAlerts] Failed to load public alerts:', error);
-    return [];
+export async function listActivePublicReleaseAlerts(options?: {
+  useCache?: boolean;
+}): Promise<ReleaseAlertRecord[]> {
+  const useCache = options?.useCache ?? true;
+  if (useCache) {
+    if (publicReleaseAlertsCache && Date.now() < publicReleaseAlertsCache.expiresAt) {
+      return publicReleaseAlertsCache.value;
+    }
+    if (isPublicQuotaCooldownActive()) {
+      return publicReleaseAlertsCache?.value ?? [];
+    }
+    if (inFlightReleaseAlerts) {
+      return inFlightReleaseAlerts;
+    }
   }
+  const run = (async (): Promise<ReleaseAlertRecord[]> => {
+    try {
+      const now = Date.now();
+      const clockToleranceMs = 2 * 60 * 1000;
+      const publishCutoff = Timestamp.fromMillis(now - clockToleranceMs);
+      const expiryCutoff = Timestamp.fromMillis(now);
+      const q = query(
+        collection(db, 'releaseAlerts'),
+        where('status', '==', 'published'),
+        where('publishAt', '<=', publishCutoff),
+        where('expiresAt', '>', expiryCutoff),
+        limit(15)
+      );
+      const snap = await getDocs(q);
+      const list = snap.empty
+        ? []
+        : snap.docs
+            .map((d) => mapDocToReleaseAlert(d.id, d.data() as Record<string, unknown>))
+            .filter((a) => a.publishAtMs <= now && now < a.expiresAtMs)
+            .sort((a, b) => b.publishAtMs - a.publishAtMs);
+      publicReleaseAlertsCache = { value: list, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+      return list;
+    } catch (error) {
+      if (isFirestoreQuotaError(error)) {
+        recordPublicQuotaError();
+        console.warn('[ReleaseAlerts] Quota exceeded while loading public alerts.');
+      } else {
+        console.error('[ReleaseAlerts] Failed to load public alerts:', error);
+      }
+      return publicReleaseAlertsCache?.value ?? [];
+    }
+  })().finally(() => {
+    if (useCache) {
+      inFlightReleaseAlerts = null;
+    }
+  });
+
+  if (useCache) {
+    inFlightReleaseAlerts = run;
+  }
+  return run;
 }
 
 export async function saveReleaseAlert(
@@ -2979,6 +3420,7 @@ export async function saveReleaseAlert(
         await updateDoc(docRef, common);
       }
     }
+    invalidatePublicReleaseAlertsCache();
     await writeAuditLog(
       actor,
       isNew ? 'alert_created' : 'alert_updated',
@@ -3016,6 +3458,7 @@ export async function updateReleaseAlertStatus(
       status: newStatus,
       updatedAt: serverTimestamp(),
     });
+    invalidatePublicReleaseAlertsCache();
     await writeAuditLog(
       actor,
       newStatus === 'published'
@@ -3041,6 +3484,7 @@ export async function deleteReleaseAlert(
   const path = `releaseAlerts/${alert.id}`;
   try {
     await deleteDoc(doc(db, 'releaseAlerts', alert.id));
+    invalidatePublicReleaseAlertsCache();
     await writeAuditLog(actor, 'alert_deleted', 'alert', alert.id, alert.title, '', {
       result: 'success',
       previousValue: alert.status,

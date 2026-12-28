@@ -69,12 +69,12 @@ import {
   DEFAULT_FEATURED_LIMIT,
   DEFAULT_SHELVES_PER_PAGE,
   buildPurchaseKey,
-  fetchMyAdminRole,
   getLibraryDisplayConfig,
   listActivePublicReleaseAlerts,
   listAuthors,
   listPublicCatalogBooks,
   loadMyPurchaseAccess,
+  loadPublicBookContent,
   submitBookPurchaseRequest,
 } from './lib/cmsService';
 import { trackBookView, trackPageView, trackReadStart } from './lib/analyticsTracker';
@@ -169,7 +169,14 @@ function ReaderApp() {
   const [catalogAuthors, setCatalogAuthors] = useState<CmsAuthorRecord[]>([]);
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [purchaseGateBook, setPurchaseGateBook] = useState<LibraryBookEntry | null>(null);
-  const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
+  const [isAdminUser] = useState<boolean>(false);
+  const adminViewRef = useRef<boolean>(adminView);
+  const hasLoadedPublicCatalogRef = useRef(false);
+  const hasLoadedReleaseAlertsRef = useRef(false);
+  const catalogDirtyRef = useRef(false);
+  const hydratedReaderUidRef = useRef<string | null>(null);
+  const hydratedPurchaseUidRef = useRef<string | null>(null);
+  const loadedBookContentIdsRef = useRef<Set<string>>(new Set());
   const [activeBookId, setActiveBookId] = useState<string | null>(initialBookIdRef.current);
   const [lastBookId, setLastBookId] = useState<string>(() => loadLastOpenedBookId());
   const [currentPage, setCurrentPage] = useState<number>(() =>
@@ -258,12 +265,17 @@ function ReaderApp() {
     return getBookById(activeBookId, catalogBooks);
   }, [activeBookId, catalogBooks, previewBook]);
 
+  useEffect(() => {
+    adminViewRef.current = adminView;
+  }, [adminView]);
+
   const refreshMyPurchaseAccess = useCallback(async (uid: string) => {
     const access = await loadMyPurchaseAccess(uid);
     setCustomerSuspended(access.suspended);
     setUnlockedBookIds(access.unlockedBookIds);
     setPendingPurchaseBookIds(access.pendingBookIds);
     setPurchaseAccessUid(uid);
+    hydratedPurchaseUidRef.current = uid;
     return access;
   }, []);
 
@@ -274,6 +286,10 @@ function ReaderApp() {
       setPendingPurchaseBookIds([]);
       setPurchaseAccessUid(null);
       setPurchaseRegisteredKey(null);
+      hydratedPurchaseUidRef.current = null;
+      return;
+    }
+    if (adminView || hydratedPurchaseUidRef.current === user.uid) {
       return;
     }
     let cancelled = false;
@@ -283,11 +299,12 @@ function ReaderApp() {
       setUnlockedBookIds(access.unlockedBookIds);
       setPendingPurchaseBookIds(access.pendingBookIds);
       setPurchaseAccessUid(user.uid);
+      hydratedPurchaseUidRef.current = user.uid;
     });
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, adminView]);
 
   const purchaseAccessReady = !authLoading && (!user || purchaseAccessUid === user.uid);
 
@@ -373,13 +390,19 @@ function ReaderApp() {
     return catalogAuthors.find((a) => a.name.trim() === targetName) ?? null;
   }, [activeBook?.author, catalogAuthors]);
 
-  const refreshPublicCatalog = useCallback(async () => {
+  const refreshPublicCatalog = useCallback(async (options?: { forceRefresh?: boolean }) => {
+    const forceRefresh = options?.forceRefresh ?? false;
     try {
       const [cloudEntries, displayCfg, publicAuthors] = await Promise.all([
-        listPublicCatalogBooks(),
-        getLibraryDisplayConfig(),
-        listAuthors().catch(() => [] as CmsAuthorRecord[]),
+        listPublicCatalogBooks({ useCache: !forceRefresh }),
+        getLibraryDisplayConfig({ useCache: !forceRefresh }),
+        listAuthors({ useCache: !forceRefresh }).catch(() => [] as CmsAuthorRecord[]),
       ]);
+      hasLoadedPublicCatalogRef.current = true;
+      catalogDirtyRef.current = false;
+      if (forceRefresh) {
+        loadedBookContentIdsRef.current.clear();
+      }
       setFeaturedLimit(displayCfg.featuredLimit);
       setShelvesPerPage(displayCfg.shelvesPerPage);
       setShowShelfPagination(displayCfg.showShelfPagination);
@@ -404,20 +427,63 @@ function ReaderApp() {
   }, []);
 
   useEffect(() => {
-    void refreshPublicCatalog();
-  }, [refreshPublicCatalog]);
+    if (adminView) return;
+    if (hasLoadedPublicCatalogRef.current && !catalogDirtyRef.current) return;
+    void refreshPublicCatalog({ forceRefresh: catalogDirtyRef.current });
+  }, [adminView, refreshPublicCatalog]);
 
   useEffect(() => {
+    if (adminView || hasLoadedReleaseAlertsRef.current) return;
     let active = true;
+    hasLoadedReleaseAlertsRef.current = true;
     void listActivePublicReleaseAlerts()
       .then((list) => {
         if (active) setReleaseAlerts(list);
       })
-      .catch(() => {});
+      .catch(() => {
+        hasLoadedReleaseAlertsRef.current = false;
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [adminView]);
+
+  // Lazy-load full pages & chapters only when a reader opens an unlocked published book.
+  useEffect(() => {
+    if (adminView || previewBook || !activeBookId) return;
+    if (activeBook?.isPaid && (!purchaseAccessReady || isBookLockedForCurrentUser(activeBook))) {
+      return;
+    }
+    if (loadedBookContentIdsRef.current.has(activeBookId)) return;
+
+    let cancelled = false;
+    const requestedBookId = activeBookId;
+    void loadPublicBookContent(requestedBookId)
+      .then((hydratedEntry) => {
+        if (cancelled || !hydratedEntry) return;
+        loadedBookContentIdsRef.current.add(requestedBookId);
+        setCatalogBooks((prev) => {
+          const exists = prev.some((b) => b.id === hydratedEntry.id);
+          const next = exists
+            ? prev.map((b) => (b.id === hydratedEntry.id ? hydratedEntry : b))
+            : [...prev, hydratedEntry];
+          setRuntimeCatalogBooks(next);
+          return next;
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    adminView,
+    previewBook,
+    activeBookId,
+    activeBook,
+    purchaseAccessReady,
+    isBookLockedForCurrentUser,
+  ]);
 
   // Privacy-safe refresh-deduplicated analytics for readers (skipped for admin & draft previews)
   useEffect(() => {
@@ -433,20 +499,6 @@ function ReaderApp() {
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [activeBookId, currentPage, adminView, previewBook]);
-
-  useEffect(() => {
-    let active = true;
-    if (!user) {
-      setIsAdminUser(false);
-      return;
-    }
-    void fetchMyAdminRole(user).then((r) => {
-      if (active) setIsAdminUser(Boolean(r));
-    });
-    return () => {
-      active = false;
-    };
-  }, [user]);
 
   // Announce page and chapter changes politely for screen readers
   useEffect(() => {
@@ -713,7 +765,86 @@ function ReaderApp() {
     }, 2200);
   }, [isFullscreen]);
 
-  // Firebase Auth listener & initial cloud hydration (with race-condition guard)
+  const hydrateReaderCloudSession = useCallback(
+    async (nextUser: User, seq: number, isMounted: () => boolean) => {
+      if (hydratedReaderUidRef.current === nextUser.uid) return;
+      hydratedReaderUidRef.current = nextUser.uid;
+      try {
+        const currentBookKey = activeBookIdRef.current ?? DEFAULT_BOOK_ID;
+        const localDefaultPage = loadLocalPage(DEFAULT_BOOK_ID);
+        const localPrefs = loadLocalPrefs();
+        const profile = await ensureAndLoadReaderProfile(nextUser, localDefaultPage, localPrefs);
+        if (!isMounted() || seq !== authSessionSeqRef.current) return;
+
+        const cloudMarks = await loadCloudBookmarks(nextUser);
+        if (!isMounted() || seq !== authSessionSeqRef.current) return;
+
+        const cloudWishlist = await loadCloudWishlist(nextUser).catch(() => []);
+        if (!isMounted() || seq !== authSessionSeqRef.current) return;
+
+        // Preserve local reading progress if cloud profile is still at cover (page 1)
+        const resolvedDefaultPage =
+          profile.currentPage === 1 && localDefaultPage > 1
+            ? localDefaultPage
+            : profile.currentPage;
+
+        lastSavedCloudPageRef.current = profile.currentPage;
+        lastSavedCloudBookPagesRef.current.set(DEFAULT_BOOK_ID, profile.currentPage);
+        saveLocalPage(resolvedDefaultPage, DEFAULT_BOOK_ID);
+        saveLocalBookmarks(cloudMarks, DEFAULT_BOOK_ID);
+
+        let toastPage = 1;
+        if (currentBookKey === DEFAULT_BOOK_ID) {
+          setCurrentPage(resolvedDefaultPage);
+          setBookmarks(cloudMarks);
+          toastPage = resolvedDefaultPage;
+        } else {
+          const bookCloudProg = await loadCloudBookProgress(nextUser, currentBookKey).catch(() => null);
+          if (!isMounted() || seq !== authSessionSeqRef.current) return;
+          const localBookPage = loadLocalPage(currentBookKey);
+          if (bookCloudProg) {
+            lastSavedCloudBookPagesRef.current.set(currentBookKey, bookCloudProg.currentPage);
+            if (localBookPage <= 1 && bookCloudProg.currentPage > 1) {
+              setCurrentPage(bookCloudProg.currentPage);
+              saveLocalPage(bookCloudProg.currentPage, currentBookKey);
+              toastPage = bookCloudProg.currentPage;
+            }
+          }
+        }
+
+        setPrefs((prev) => ({
+          ...profile.prefs,
+          watermarkEnabled: prev.watermarkEnabled,
+        }));
+        saveLocalPrefs({
+          ...profile.prefs,
+          watermarkEnabled: localPrefs.watermarkEnabled,
+        });
+        if (cloudWishlist.length > 0) {
+          setWishlistIds((prev) => {
+            const merged = Array.from(new Set([...prev, ...cloudWishlist]));
+            saveLocalWishlist(merged);
+            return merged;
+          });
+        }
+        setCloudReady(true);
+
+        if (toastPage > 1) {
+          showToast(`تمت مزامنة موقع قراءتك (صفحة ${toastPage})`);
+        } else {
+          showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
+        }
+      } catch {
+        if (!isMounted() || seq !== authSessionSeqRef.current) return;
+        hydratedReaderUidRef.current = null;
+        setCloudReady(false);
+        showToast('تعذرت مزامنة البيانات السحابية مؤقتاً');
+      }
+    },
+    [showToast]
+  );
+
+  // Firebase Auth listener (reader cloud hydration runs strictly outside /admin)
   useEffect(() => {
     let mounted = true;
     let settled = false;
@@ -732,93 +863,31 @@ function ReaderApp() {
         if (!mounted) return;
         setUser(nextUser);
         setEmailVerifiedStatus(
-  nextUser
-    ? `emailVerified = ${String(nextUser.emailVerified)}`
-    : 'لا يوجد مستخدم مسجل الدخول'
-);
-setAuthLoading(false);
+          nextUser
+            ? `emailVerified = ${String(nextUser.emailVerified)}`
+            : 'لا يوجد مستخدم مسجل الدخول'
+        );
+        setAuthLoading(false);
         if (nextUser) {
           setAuthError(null);
         }
         if (!nextUser) {
+          hydratedReaderUidRef.current = null;
           setCloudReady(false);
           return;
         }
         if (!nextUser.emailVerified) {
+          hydratedReaderUidRef.current = null;
           setCloudReady(false);
-          showToast('يرجى توثيق بريد حساب Google لتفعيل المزامنة السحابية');
+          if (!adminViewRef.current && !isAdminRoute()) {
+            showToast('يرجى توثيق بريد حساب Google لتفعيل المزامنة السحابية');
+          }
           return;
         }
-        try {
-          const currentBookKey = activeBookIdRef.current ?? DEFAULT_BOOK_ID;
-          const localDefaultPage = loadLocalPage(DEFAULT_BOOK_ID);
-          const localPrefs = loadLocalPrefs();
-          const profile = await ensureAndLoadReaderProfile(nextUser, localDefaultPage, localPrefs);
-          if (!mounted || seq !== authSessionSeqRef.current) return;
-
-          const cloudMarks = await loadCloudBookmarks(nextUser);
-          if (!mounted || seq !== authSessionSeqRef.current) return;
-
-          const cloudWishlist = await loadCloudWishlist(nextUser).catch(() => []);
-          if (!mounted || seq !== authSessionSeqRef.current) return;
-
-          // Preserve local reading progress if cloud profile is still at cover (page 1)
-          const resolvedDefaultPage =
-            profile.currentPage === 1 && localDefaultPage > 1
-              ? localDefaultPage
-              : profile.currentPage;
-
-          lastSavedCloudPageRef.current = profile.currentPage;
-          lastSavedCloudBookPagesRef.current.set(DEFAULT_BOOK_ID, profile.currentPage);
-          saveLocalPage(resolvedDefaultPage, DEFAULT_BOOK_ID);
-          saveLocalBookmarks(cloudMarks, DEFAULT_BOOK_ID);
-
-          let toastPage = 1;
-          if (currentBookKey === DEFAULT_BOOK_ID) {
-            setCurrentPage(resolvedDefaultPage);
-            setBookmarks(cloudMarks);
-            toastPage = resolvedDefaultPage;
-          } else {
-            const bookCloudProg = await loadCloudBookProgress(nextUser, currentBookKey).catch(() => null);
-            if (!mounted || seq !== authSessionSeqRef.current) return;
-            const localBookPage = loadLocalPage(currentBookKey);
-            if (bookCloudProg) {
-              lastSavedCloudBookPagesRef.current.set(currentBookKey, bookCloudProg.currentPage);
-              if (localBookPage <= 1 && bookCloudProg.currentPage > 1) {
-                setCurrentPage(bookCloudProg.currentPage);
-                saveLocalPage(bookCloudProg.currentPage, currentBookKey);
-                toastPage = bookCloudProg.currentPage;
-              }
-            }
-          }
-
-          setPrefs((prev) => ({
-            ...profile.prefs,
-            watermarkEnabled: prev.watermarkEnabled,
-          }));
-          saveLocalPrefs({
-            ...profile.prefs,
-            watermarkEnabled: localPrefs.watermarkEnabled,
-          });
-          if (cloudWishlist.length > 0) {
-            setWishlistIds((prev) => {
-              const merged = Array.from(new Set([...prev, ...cloudWishlist]));
-              saveLocalWishlist(merged);
-              return merged;
-            });
-          }
-          setCloudReady(true);
-
-          if (toastPage > 1) {
-            showToast(`تمت مزامنة موقع قراءتك (صفحة ${toastPage})`);
-          } else {
-            showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
-          }
-        } catch {
-          if (!mounted || seq !== authSessionSeqRef.current) return;
-          setCloudReady(false);
-          showToast('تعذرت مزامنة البيانات السحابية مؤقتاً');
+        if (adminViewRef.current || isAdminRoute()) {
+          return;
         }
+        await hydrateReaderCloudSession(nextUser, seq, () => mounted);
       },
       (error) => {
         settled = true;
@@ -836,7 +905,19 @@ setAuthLoading(false);
       authSessionSeqRef.current += 1;
       unsub();
     };
-  }, [showToast]);
+  }, [showToast, hydrateReaderCloudSession]);
+
+  // If the user opened /admin first and later returns to the public library, hydrate once.
+  useEffect(() => {
+    if (adminView || !user || !user.emailVerified) return;
+    if (hydratedReaderUidRef.current === user.uid) return;
+    let mounted = true;
+    const seq = ++authSessionSeqRef.current;
+    void hydrateReaderCloudSession(user, seq, () => mounted);
+    return () => {
+      mounted = false;
+    };
+  }, [adminView, user, hydrateReaderCloudSession]);
 
   // Persist current page locally + debounced Firestore write (>= 1.2s)
   useEffect(() => {
@@ -1374,7 +1455,12 @@ setAuthLoading(false);
               onExitToLibrary={handleExitAdmin}
               onPreviewBook={handlePreviewBookFromAdmin}
               onCatalogChanged={() => {
-                void refreshPublicCatalog();
+                catalogDirtyRef.current = true;
+                loadedBookContentIdsRef.current.clear();
+                hasLoadedReleaseAlertsRef.current = false;
+                if (!adminViewRef.current) {
+                  void refreshPublicCatalog({ forceRefresh: true });
+                }
               }}
             />
           </Suspense>

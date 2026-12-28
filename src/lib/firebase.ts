@@ -12,7 +12,6 @@ import {
   initializeFirestore,
   doc,
   getDoc,
-  getDocFromServer,
   getDocs,
   setDoc,
   updateDoc,
@@ -105,11 +104,31 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isFirestoreQuotaError(error: unknown): boolean {
+  if (!error) return false;
+  const code = String((error as { code?: unknown } | null)?.code || '').toLowerCase();
+  if (code === 'resource-exhausted') return true;
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return msg.includes('quota exceeded') || msg.includes('resource-exhausted');
+}
+
+export function isFirestoreNetworkError(error: unknown): boolean {
+  if (!error) return false;
+  const code = String((error as { code?: unknown } | null)?.code || '').toLowerCase();
+  if (code === 'unavailable' || code === 'deadline-exceeded') return true;
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return msg.includes('the client is offline') || msg.includes('failed to get document because');
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
+  if (isFirestoreQuotaError(error)) {
+    console.warn('[Firestore quota exceeded]', { operationType, path });
+    throw new Error('خدمة قاعدة البيانات غير متاحة مؤقتاً بسبب بلوغ الحد اليومي المجاني.');
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -133,20 +152,8 @@ export function handleFirestoreError(
   throw new Error('تعذر إتمام العملية. يرجى المحاولة مرة أخرى.');
 }
 
-let connectionTested = false;
-async function testConnection(): Promise<void> {
-  if (connectionTested) return;
-  connectionTested = true;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();
+// Startup getDocFromServer('test/connection') is intentionally disabled to avoid
+// burning an uncached server read unit on every single visit under the free quota.
 
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);

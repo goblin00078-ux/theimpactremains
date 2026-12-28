@@ -263,6 +263,7 @@ export function AdminDashboard({
   onCatalogChanged,
 }: AdminDashboardProps) {
   const [access, setAccess] = useState<ResolvedAdminAccess | null>(null);
+  const [accessFetchFailed, setAccessFetchFailed] = useState(false);
   const [roleChecked, setRoleChecked] = useState(false);
   const [accessRefreshKey, setAccessRefreshKey] = useState(0);
   const [acceptingFlow, setAcceptingFlow] = useState(false);
@@ -347,6 +348,7 @@ export function AdminDashboard({
 
     if (!user) {
       setAccess(null);
+      setAccessFetchFailed(false);
       setOwnership(null);
       setPendingTransfer(null);
       setRoleChecked(true);
@@ -354,12 +356,14 @@ export function AdminDashboard({
     }
 
     setRoleChecked(false);
+    setAccessFetchFailed(false);
 
     void fetchMyAdminAccess(user)
       .then((res) => {
         if (!active) return;
 
         setAccess(res);
+        setAccessFetchFailed(false);
         setOwnership(res.ownership);
         setPendingTransfer(res.pendingTransfer);
         setRoleChecked(true);
@@ -370,6 +374,7 @@ export function AdminDashboard({
         if (!active) return;
 
         setAccess(null);
+        setAccessFetchFailed(true);
         setOwnership(null);
         setPendingTransfer(null);
         setRoleChecked(true);
@@ -398,9 +403,9 @@ export function AdminDashboard({
       const [booksRes, catsRes, authorsRes, alertsRes, displayCfgRes] = await Promise.allSettled([
         listAllCatalogBooks(),
         listCategories(),
-        listAuthors(),
+        listAuthors({ useCache: false }),
         listAllReleaseAlerts(),
-        getLibraryDisplayConfig(),
+        getLibraryDisplayConfig({ useCache: false }),
       ]);
 
       if (booksRes.status === 'fulfilled') {
@@ -472,14 +477,12 @@ export function AdminDashboard({
         const [
           rolesRes,
           invitesRes,
-          freshAccessRes,
           customersRes,
           requestsRes,
           entitlementsRes,
         ] = await Promise.allSettled([
           listAdminRoles(),
           listAdminInvites(),
-          fetchMyAdminAccess(user),
           listCustomers(),
           listBookPurchaseRequests(),
           listBookEntitlements(),
@@ -518,14 +521,6 @@ export function AdminDashboard({
         } else {
           logRejected('entitlements', entitlementsRes.reason);
           nextErrors.customers = nextErrors.customers || formatErr('صلاحيات الكتب');
-        }
-
-        if (freshAccessRes.status === 'fulfilled' && freshAccessRes.value) {
-          setAccess(freshAccessRes.value);
-          setOwnership(freshAccessRes.value.ownership);
-          setPendingTransfer(freshAccessRes.value.pendingTransfer);
-        } else if (freshAccessRes.status === 'rejected') {
-          logRejected('refresh admin access', freshAccessRes.reason);
         }
       }
 
@@ -1345,39 +1340,66 @@ export function AdminDashboard({
       );
     }
 
+    const diagnostic = access?.diagnosticCode;
+    const isQuotaError = diagnostic === 'quota_exceeded';
+    const isNetworkError = diagnostic === 'network_error';
+    const isTempError = isQuotaError || isNetworkError || diagnostic === 'other_error' || accessFetchFailed;
+
+    const statusTitle = isQuotaError
+      ? 'خدمة قاعدة البيانات غير متاحة مؤقتًا'
+      : isNetworkError
+      ? 'تعذر الاتصال بقاعدة البيانات مؤقتًا'
+      : isTempError
+      ? 'تعذر التحقق من الصلاحية مؤقتًا'
+      : 'غير مصرح لك بالوصول';
+
+    const statusMessage = isQuotaError
+      ? 'تم بلوغ الحد اليومي المجاني للقراءات في Firestore مؤقتًا، لذلك تعذر التحقق من صلاحية حسابك الآن. لا يعني ذلك فقدان صلاحيتك؛ تُجدد الحصة اليومية تلقائيًا (منتصف الليل بتوقيت المحيط الهادئ)، ويمكنك إعادة المحاولة لاحقًا.'
+      : isNetworkError
+      ? 'تعذر الوصول إلى Firestore للتحقق من صلاحية الحساب بسبب انقطاع أو بطء الاتصال. يرجى التحقق من الإنترنت وإعادة المحاولة.'
+      : isTempError
+      ? 'حدث تعذر مؤقت أثناء التحقق من صلاحية الحساب. يرجى المحاولة مرة أخرى بعد قليل.'
+      : 'لا تملك صلاحية الدخول إلى لوحة الإدارة.';
+
     return (
       <div
         dir="rtl"
         className="fixed inset-0 flex items-center justify-center overflow-y-auto quiet-scroll bg-[var(--canvas)] p-5"
       >
         <div className="luxury-panel brass-hairline-top w-full max-w-md rounded-2xl p-8 text-center">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/12 text-red-700 dark:text-red-400">
+          <div
+            className={`mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl ${
+              isTempError
+                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                : 'bg-red-500/12 text-red-700 dark:text-red-400'
+            }`}
+          >
             <Shield className="h-6 w-6" />
           </div>
 
-          <h1 className="text-lg font-bold text-[var(--ink)]">
-            غير مصرح لك بالوصول
-          </h1>
+          <h1 className="text-lg font-bold text-[var(--ink)]">{statusTitle}</h1>
 
           <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
-            لا تملك صلاحية الدخول إلى لوحة الإدارة.
+            {statusMessage}
           </p>
 
           <div className="mt-6 flex flex-col gap-2.5">
             <button
               type="button"
               onClick={async () => {
-                try {
-                  await user.getIdToken(true);
-                } catch (error) {
-                  console.error('[AdminDashboard] Token refresh failed:', error);
+                if (!isTempError) {
+                  try {
+                    await user.getIdToken(true);
+                  } catch (error) {
+                    console.error('[AdminDashboard] Token refresh failed:', error);
+                  }
                 }
 
                 setAccessRefreshKey((k) => k + 1);
               }}
               className="admin-btn-primary w-full !py-2.5"
             >
-              إعادة التحقق
+              {isTempError ? 'إعادة المحاولة' : 'إعادة التحقق'}
             </button>
 
             <button
