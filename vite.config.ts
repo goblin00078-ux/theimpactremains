@@ -35,6 +35,7 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [],
+        includeManifestIcons: false,
         manifest: {
           id: '/',
           name: 'يبقى الأثر — خالد بن محمد البلاهدي',
@@ -72,6 +73,14 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: [
+            '**/assets/AdminDashboard-*.js',
+            '**/assets/pdf-*.js',
+            '**/assets/pdf.worker*.mjs',
+            '**/assets/FlipBook-*.js',
+            '**/assets/vendor-qrcode-*.js',
+            '**/assets/ShareQrModal-*.js',
+          ],
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           skipWaiting: true,
@@ -196,7 +205,10 @@ export default defineConfig(() => {
             }
 
             if (id.includes('node_modules/framer-motion')) return 'vendor-motion';
-            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
+            if (id.includes('node_modules/qrcode')) return 'vendor-qrcode';
+            if (
+              /\/node_modules\/(react|react-dom|scheduler)\//.test(id)
+            ) {
               return 'vendor-react';
             }
             if (id.includes('node_modules/lucide-react')) return 'vendor-icons';

@@ -73,7 +73,17 @@ interface CachedSignedUrl {
 }
 
 const signedUrlCache = new Map<string, CachedSignedUrl>();
+let signedUrlCacheOwnerUid = 'anon';
 const inFlightSignRequests = new Map<string, Promise<Map<string, string>>>();
+
+function syncSignedUrlCacheOwner(): string {
+  const currentUid = auth.currentUser?.uid || 'anon';
+  if (signedUrlCacheOwnerUid !== currentUid) {
+    signedUrlCache.clear();
+    signedUrlCacheOwnerUid = currentUid;
+  }
+  return currentUid;
+}
 
 export function getSupabaseBaseUrl(): string {
   return SUPABASE_URL;
@@ -452,6 +462,7 @@ export async function signSupabaseReadUrls(
   paths: string[],
   expiresInSeconds: number = DEFAULT_READ_EXPIRES_SECONDS
 ): Promise<Map<string, string>> {
+  const ownerUid = syncSignedUrlCacheOwner();
   const result = new Map<string, string>();
   const now = Date.now();
   const missing: string[] = [];
@@ -473,7 +484,7 @@ export async function signSupabaseReadUrls(
   const chunkSize = 100;
   for (let i = 0; i < missing.length; i += chunkSize) {
     const chunk = missing.slice(i, i + chunkSize);
-    const cacheKey = `${auth.currentUser?.uid || 'anon'}:${chunk.join(',')}`;
+    const cacheKey = `${ownerUid}:${chunk.join(',')}`;
 
     let promise = inFlightSignRequests.get(cacheKey);
     if (!promise) {
@@ -496,14 +507,17 @@ export async function signSupabaseReadUrls(
               ? res.expiresIn
               : expiresInSeconds) * 1000;
           const urls = res.urls || {};
+          const stillSameUser = (auth.currentUser?.uid || 'anon') === ownerUid;
           for (const [p, signedUrl] of Object.entries(urls)) {
             const normKey =
               resolveCanonicalStoragePath(p, SUPABASE_URL, SUPABASE_BUCKET_NAME) || p.trim();
             if (typeof signedUrl === 'string' && signedUrl.startsWith('https://')) {
-              signedUrlCache.set(normKey, {
-                url: signedUrl,
-                expiresAtMs: Date.now() + ttlMs,
-              });
+              if (stillSameUser) {
+                signedUrlCache.set(normKey, {
+                  url: signedUrl,
+                  expiresAtMs: Date.now() + ttlMs,
+                });
+              }
               map.set(normKey, signedUrl);
             }
           }
@@ -550,6 +564,7 @@ export async function refreshExpiredSignedUrl(
 export function invalidateSignedUrlCache(storagePath?: string): void {
   if (!storagePath) {
     signedUrlCache.clear();
+    signedUrlCacheOwnerUid = auth.currentUser?.uid || 'anon';
     return;
   }
   const clean = resolveCanonicalStoragePath(storagePath, SUPABASE_URL, SUPABASE_BUCKET_NAME);
@@ -861,6 +876,7 @@ export function uploadFileToSupabaseStorage(
       );
     }
 
+    syncSignedUrlCacheOwner();
     signedUrlCache.set(finalStoragePath, {
       url: downloadUrl,
       expiresAtMs: Date.now() + readExpiresIn * 1000,

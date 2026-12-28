@@ -13,14 +13,35 @@ export function getThumbsCacheNameForBook(bookId: string): string {
   return bookId === DEFAULT_BOOK_ID ? 'book-thumbs-cache' : `book-thumbs-cache-${bookId}`;
 }
 
+/**
+ * Best-effort cleanup of local browser Cache Storage entries for paid books
+ * on sign-out or account switch. Cannot revoke already-saved offline copies remotely.
+ */
+export async function clearPaidOfflineCaches(bookIds: string[]): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window) || bookIds.length === 0) return;
+  try {
+    const targets = new Set<string>();
+    for (const id of bookIds) {
+      if (!id) continue;
+      targets.add(getCacheNameForBook(id));
+      targets.add(getThumbsCacheNameForBook(id));
+    }
+    await Promise.all(Array.from(targets).map((name) => caches.delete(name).catch(() => false)));
+  } catch {
+    // ignore cache cleanup failures
+  }
+}
+
 export type OfflinePackStatus = 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
 
 export function useOfflinePack(
   bookId: string = DEFAULT_BOOK_ID,
-  bookEntry?: LibraryBookEntry | null
+  bookEntry?: LibraryBookEntry | null,
+  options?: { offlineBlocked?: boolean }
 ) {
   const book = bookEntry ?? getBookById(bookId);
-  const offlineEnabled = book?.offlineEnabled !== false;
+  const offlineBlocked = Boolean(options?.offlineBlocked);
+  const offlineEnabled = book?.offlineEnabled !== false && !offlineBlocked;
   const totalPages = book?.totalPages ?? 0;
   const pageUrlFn = book?.getPageImageUrl;
   const thumbUrlFn = book?.getPageThumbUrl;
@@ -83,6 +104,10 @@ export function useOfflinePack(
   }, [checkCachedCount]);
 
   const startDownload = useCallback(async () => {
+    if (offlineBlocked || !offlineEnabled) {
+      setStatus('error');
+      return;
+    }
     if (typeof window === 'undefined' || !('caches' in window)) {
       setSupported(false);
       setStatus('error');
@@ -172,7 +197,7 @@ export function useOfflinePack(
       }
       setStatus('error');
     }
-  }, [status, cacheName, thumbsCacheName, totalPages, pageUrlFn, thumbUrlFn]);
+  }, [offlineBlocked, offlineEnabled, status, cacheName, thumbsCacheName, totalPages, pageUrlFn, thumbUrlFn]);
 
   const cancelDownload = useCallback(() => {
     abortRef.current?.abort();

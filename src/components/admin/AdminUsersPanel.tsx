@@ -645,7 +645,7 @@ export function AdminUsersPanel({
             </p>
             {addMode === 'invite' && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
-                <strong>ملاحظة مهمة:</strong> لا يوجد مزوّد بريد إلكتروني تلقائي (SMTP / Resend) مربوط حالياً، لذا لا تصل الدعوة تلقائياً إلى صندوق بريد المدعو. بعد الإنشاء يمكنك نسخ الرابط وإرساله فوراً عبر البريد أو واتساب.
+                <strong>ملاحظة مهمة:</strong> يمكنك إرسال الدعوة تلقائياً عبر ربط Gmail (Cloudflare Worker) بعد إتمام ربطه من قسم «ربط Gmail»، أو نسخ رابط الدعوة وإرساله يدوياً عبر البريد أو واتساب.
               </div>
             )}
 
@@ -824,7 +824,7 @@ export function AdminUsersPanel({
                                       }
                                     }}
                                     className="admin-btn-primary h-8 !px-2.5"
-                                    title="إرسال الدعوة عبر خادم البريد (Resend)"
+                                    title="إرسال الدعوة عبر Gmail (Cloudflare Worker)"
                                   >
                                     <Mail className="h-3.5 w-3.5" />
                                     {sendingInviteId === inv.id ? 'جارٍ الإرسال...' : 'إرسال بالبريد'}

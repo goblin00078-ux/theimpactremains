@@ -28,7 +28,9 @@ interface AdminAuditLogsPanelProps {
 }
 
 function escapeCsvCell(value: string): string {
-  return `"${String(value || '').replace(/"/g, '""')}"`;
+  const str = String(value || '');
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 export function AdminAuditLogsPanel({

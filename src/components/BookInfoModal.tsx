@@ -13,6 +13,7 @@ interface BookInfoModalProps {
   open: boolean;
   bookId?: string;
   authorProfile?: CmsAuthorRecord | null;
+  offlineBlocked?: boolean;
   watermarkEnabled?: boolean;
   onToggleWatermark?: () => void;
   onOpenCertificate?: () => void;
@@ -25,6 +26,7 @@ export function BookInfoModal({
   open,
   bookId = DEFAULT_BOOK_ID,
   authorProfile = null,
+  offlineBlocked = false,
   watermarkEnabled = false,
   onToggleWatermark,
   onOpenCertificate,
@@ -38,7 +40,7 @@ export function BookInfoModal({
   useEffect(() => {
     if (!open) setAuthorBioOpen(false);
   }, [open, bookId]);
-  const offline = useOfflinePack(bookId);
+  const offline = useOfflinePack(bookId, undefined, { offlineBlocked });
   const book = getBookById(bookId);
   if (!book) return null;
   const coverUrl = book.coverThumbUrl ?? book.getPageThumbUrl?.(1) ?? '';

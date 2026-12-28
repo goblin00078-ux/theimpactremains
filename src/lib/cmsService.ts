@@ -451,24 +451,26 @@ export async function fetchMyAdminAccess(user: User | null): Promise<ResolvedAdm
     let roleNetworkError = false;
     let roleQuotaError = false;
     let roleErrorCode = '';
-    let roleStatus = 'missing';
-    try {
-      const roleSnap = await getDoc(doc(db, 'adminRoles', user.uid));
-      if (roleSnap.exists()) {
-        roleDoc = roleSnap.data() as Record<string, unknown>;
-        roleStatus = 'present';
+    let roleStatus = ownership?.ownerUid === user.uid ? 'skipped_owner' : 'missing';
+    if (ownership?.ownerUid !== user.uid) {
+      try {
+        const roleSnap = await getDoc(doc(db, 'adminRoles', user.uid));
+        if (roleSnap.exists()) {
+          roleDoc = roleSnap.data() as Record<string, unknown>;
+          roleStatus = 'present';
+        }
+      } catch (err) {
+        roleDoc = null;
+        const code = String((err as { code?: unknown } | null)?.code || 'unknown');
+        roleErrorCode = code;
+        roleStatus = code;
+        if (isFirestoreQuotaError(err)) {
+          roleQuotaError = true;
+        } else if (isFirestoreNetworkError(err)) {
+          roleNetworkError = true;
+        }
+        console.warn('Admin access check failed on adminRoles/{uid}:', code);
       }
-    } catch (err) {
-      roleDoc = null;
-      const code = String((err as { code?: unknown } | null)?.code || 'unknown');
-      roleErrorCode = code;
-      roleStatus = code;
-      if (isFirestoreQuotaError(err)) {
-        roleQuotaError = true;
-      } else if (isFirestoreNetworkError(err)) {
-        roleNetworkError = true;
-      }
-      console.warn('Admin access check failed on adminRoles/{uid}:', code);
     }
 
     // If ownership did not match and adminRoles failed with quota/network error,
@@ -1580,16 +1582,22 @@ export async function safeDeleteStoragePath(storagePathOrUrl: string): Promise<S
  * Hydrates fresh short-lived Signed URLs for books whose assets are stored in the private Supabase bucket.
  * Leaves legacy Firebase Storage URLs and local static paths untouched.
  */
-async function hydrateBookSignedUrls(records: CmsBookRecord[]): Promise<CmsBookRecord[]> {
+async function hydrateBookSignedUrls(
+  records: CmsBookRecord[],
+  options?: { includePdf?: boolean }
+): Promise<CmsBookRecord[]> {
   if (records.length === 0) return records;
+  const includePdf = options?.includePdf ?? true;
   const paths: string[] = [];
   for (const r of records) {
     const coverPath = resolveCanonicalStoragePath(r.coverStoragePath)
       || extractSupabaseStoragePathFromUrl(r.coverUrl);
     const thumbPath = resolveCanonicalStoragePath(r.coverThumbStoragePath)
       || extractSupabaseStoragePathFromUrl(r.coverThumbUrl);
-    const pdfPath = resolveCanonicalStoragePath(r.pdfStoragePath)
-      || extractSupabaseStoragePathFromUrl(r.pdfUrl);
+    const pdfPath = includePdf
+      ? (resolveCanonicalStoragePath(r.pdfStoragePath)
+        || extractSupabaseStoragePathFromUrl(r.pdfUrl))
+      : '';
     const barcodePath = resolveCanonicalStoragePath(r.isbnBarcodeStoragePath || '')
       || extractSupabaseStoragePathFromUrl(r.isbnBarcodeUrl || '');
     if (coverPath) paths.push(coverPath);
@@ -1599,22 +1607,23 @@ async function hydrateBookSignedUrls(records: CmsBookRecord[]): Promise<CmsBookR
   }
   if (paths.length === 0) return records;
   const signedMap = await signSupabaseReadUrls(paths);
-  if (signedMap.size === 0) return records;
 
   return records.map((r) => {
     const coverPath = resolveCanonicalStoragePath(r.coverStoragePath)
       || extractSupabaseStoragePathFromUrl(r.coverUrl);
     const thumbPath = resolveCanonicalStoragePath(r.coverThumbStoragePath)
       || extractSupabaseStoragePathFromUrl(r.coverThumbUrl);
-    const pdfPath = resolveCanonicalStoragePath(r.pdfStoragePath)
-      || extractSupabaseStoragePathFromUrl(r.pdfUrl);
+    const pdfPath = includePdf
+      ? (resolveCanonicalStoragePath(r.pdfStoragePath)
+        || extractSupabaseStoragePathFromUrl(r.pdfUrl))
+      : '';
     const barcodePath = resolveCanonicalStoragePath(r.isbnBarcodeStoragePath || '')
       || extractSupabaseStoragePathFromUrl(r.isbnBarcodeUrl || '');
     return {
       ...r,
       coverUrl: (coverPath && signedMap.get(coverPath)) || r.coverUrl,
       coverThumbUrl: (thumbPath && signedMap.get(thumbPath)) || r.coverThumbUrl,
-      pdfUrl: (pdfPath && signedMap.get(pdfPath)) || r.pdfUrl,
+      pdfUrl: pdfPath ? (signedMap.get(pdfPath) || '') : r.pdfUrl,
       isbnBarcodeUrl: (barcodePath && signedMap.get(barcodePath)) || r.isbnBarcodeUrl,
     };
   });
@@ -1633,7 +1642,6 @@ async function hydratePagesSignedUrls(pages: CmsBookPageRecord[]): Promise<CmsBo
   }
   if (paths.length === 0) return pages;
   const signedMap = await signSupabaseReadUrls(paths);
-  if (signedMap.size === 0) return pages;
 
   return pages.map((p) => {
     const imgPath = resolveCanonicalStoragePath(p.storagePath)
@@ -1642,8 +1650,8 @@ async function hydratePagesSignedUrls(pages: CmsBookPageRecord[]): Promise<CmsBo
       || extractSupabaseStoragePathFromUrl(p.thumbUrl);
     return {
       ...p,
-      imageUrl: (imgPath && signedMap.get(imgPath)) || p.imageUrl,
-      thumbUrl: (thumbPath && signedMap.get(thumbPath)) || p.thumbUrl,
+      imageUrl: imgPath ? (signedMap.get(imgPath) || '') : p.imageUrl,
+      thumbUrl: thumbPath ? (signedMap.get(thumbPath) || '') : p.thumbUrl,
     };
   });
 }
@@ -1820,10 +1828,12 @@ export async function listPublicCatalogBooks(options?: {
       const rawRecords = snap.docs.map((d) =>
         mapDocToCmsBook(d.id, d.data() as Record<string, unknown>)
       );
-      const records = await hydrateBookSignedUrls(rawRecords);
+      const records = await hydrateBookSignedUrls(rawRecords, { includePdf: false });
       const expiresAt = Date.now() + PUBLIC_CACHE_TTL_MS;
       for (const rec of records) {
-        publicBookRecordsCache.set(rec.id, { value: rec, expiresAt });
+        if (!rec.isPaid) {
+          publicBookRecordsCache.set(rec.id, { value: rec, expiresAt });
+        }
       }
 
       // Lazy-load pages and chapters only when a reader actually opens a book,
@@ -1880,19 +1890,27 @@ export async function loadPublicBookContent(
     try {
       const cachedRec = publicBookRecordsCache.get(safeId);
       let record: CmsBookRecord | null =
-        useCache && cachedRec && Date.now() < cachedRec.expiresAt ? cachedRec.value : null;
+        useCache &&
+        cachedRec &&
+        Date.now() < cachedRec.expiresAt &&
+        !cachedRec.value.isPaid &&
+        !cachedRec.value.pdfStoragePath
+          ? cachedRec.value
+          : null;
 
       if (!record) {
         const snap = await getDoc(doc(db, 'books', safeId));
         if (!snap.exists()) return null;
         const raw = mapDocToCmsBook(snap.id, snap.data() as Record<string, unknown>);
         if (raw.status !== 'published' && raw.status !== 'coming-soon') return null;
-        const [hydrated] = await hydrateBookSignedUrls([raw]);
+        const [hydrated] = await hydrateBookSignedUrls([raw], { includePdf: true });
         record = hydrated ?? raw;
-        publicBookRecordsCache.set(safeId, {
-          value: record,
-          expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
-        });
+        if (!raw.isPaid) {
+          publicBookRecordsCache.set(safeId, {
+            value: record,
+            expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+          });
+        }
       }
 
       if (record.status !== 'published') {
@@ -1905,14 +1923,16 @@ export async function loadPublicBookContent(
       }
 
       const [pages, chapters] = await Promise.all([
-        listBookPages(safeId, { useCache }),
-        listBookChapters(safeId, { useCache }),
+        listBookPages(safeId, { useCache: useCache && !record.isPaid }),
+        listBookChapters(safeId, { useCache: useCache && !record.isPaid }),
       ]);
       const entry = convertCmsBookToLibraryEntry(record, pages, chapters);
-      publicBookContentCache.set(safeId, {
-        value: entry,
-        expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
-      });
+      if (!record.isPaid) {
+        publicBookContentCache.set(safeId, {
+          value: entry,
+          expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+        });
+      }
       return entry;
     } catch (error) {
       if (isFirestoreQuotaError(error)) {
@@ -2334,7 +2354,18 @@ export async function saveCatalogBook(
     coverThumbUrl: sanitizeUrl(book.coverThumbUrl),
     coverStoragePath: sanitizeStoragePath(book.coverStoragePath),
     coverThumbStoragePath: sanitizeStoragePath(book.coverThumbStoragePath),
-    pdfUrl: sanitizeUrl(book.pdfUrl),
+    pdfUrl: (() => {
+      const cleanPdfStoragePath = sanitizeStoragePath(book.pdfStoragePath);
+      const rawPdfUrl = sanitizeUrl(book.pdfUrl);
+      if (
+        cleanPdfStoragePath &&
+        (extractSupabaseStoragePathFromUrl(rawPdfUrl) ||
+          rawPdfUrl.includes('/storage/v1/object/sign/'))
+      ) {
+        return '';
+      }
+      return rawPdfUrl;
+    })(),
     pdfStoragePath: sanitizeStoragePath(book.pdfStoragePath),
     pdfFilename: sanitizePlainText(book.pdfFilename, 180),
     wordmarkDarkUrl: sanitizeUrl(book.wordmarkDarkUrl),
@@ -2671,10 +2702,12 @@ export async function listBookPages(
         })
         .sort((a, b) => a.pageNumber - b.pageNumber);
       const hydrated = await hydratePagesSignedUrls(sorted);
-      publicBookPagesCache.set(safeId, {
-        value: hydrated,
-        expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
-      });
+      if (useCache) {
+        publicBookPagesCache.set(safeId, {
+          value: hydrated,
+          expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+        });
+      }
       return hydrated;
     } catch (error) {
       if (isFirestoreQuotaError(error)) {
@@ -2704,13 +2737,29 @@ export async function upsertBookPage(
   const path = `books/${safeBookId}/pages/${page.id}`;
   try {
     const existing = await getDoc(docRef);
+    const cleanStoragePath = sanitizeStoragePath(page.storagePath);
+    const cleanThumbStoragePath = sanitizeStoragePath(page.thumbStoragePath);
+    const rawImageUrl = sanitizeUrl(page.imageUrl);
+    const rawThumbUrl = sanitizeUrl(page.thumbUrl);
+    const safeImageUrl =
+      cleanStoragePath &&
+      (extractSupabaseStoragePathFromUrl(rawImageUrl) ||
+        rawImageUrl.includes('/storage/v1/object/sign/'))
+        ? ''
+        : rawImageUrl;
+    const safeThumbUrl =
+      cleanThumbStoragePath &&
+      (extractSupabaseStoragePathFromUrl(rawThumbUrl) ||
+        rawThumbUrl.includes('/storage/v1/object/sign/'))
+        ? ''
+        : rawThumbUrl;
     const payload = {
       bookId: safeBookId,
       pageNumber: Math.max(1, Math.min(2000, Math.floor(page.pageNumber))),
-      imageUrl: sanitizeUrl(page.imageUrl),
-      thumbUrl: sanitizeUrl(page.thumbUrl),
-      storagePath: sanitizeStoragePath(page.storagePath),
-      thumbStoragePath: sanitizeStoragePath(page.thumbStoragePath),
+      imageUrl: safeImageUrl,
+      thumbUrl: safeThumbUrl,
+      storagePath: cleanStoragePath,
+      thumbStoragePath: cleanThumbStoragePath,
       fileName: sanitizePlainText(page.fileName, 180),
       sizeBytes: Math.max(0, Math.min(52428800, Math.floor(page.sizeBytes || 0))),
       updatedAt: serverTimestamp(),
@@ -2841,10 +2890,12 @@ export async function listBookChapters(
           };
         })
         .sort((a, b) => a.orderIndex - b.orderIndex || a.pdfPage - b.pdfPage);
-      publicBookChaptersCache.set(safeId, {
-        value: sorted,
-        expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
-      });
+      if (useCache) {
+        publicBookChaptersCache.set(safeId, {
+          value: sorted,
+          expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+        });
+      }
       return sorted;
     } catch (error) {
       if (isFirestoreQuotaError(error)) {
@@ -2938,6 +2989,7 @@ export async function reorderBookChapters(
       });
     });
     await batch.commit();
+    invalidatePublicCatalogCache(safeBookId);
     await writeAuditLog(
       actor,
       'chapters_reordered',
@@ -3002,6 +3054,7 @@ export async function reassignBooksCategory(
       }
       await batch.commit();
     }
+    invalidatePublicCatalogCache();
     await writeAuditLog(
       actor,
       'category_reassigned',
@@ -3817,20 +3870,35 @@ export async function loadMyPurchaseAccess(userId: string): Promise<{
   suspended: boolean;
   unlockedBookIds: string[];
   pendingBookIds: string[];
+  errorCode?: 'quota_exceeded' | 'network_error';
 }> {
   const safeUid = sanitizeEntityDocId(userId);
   if (!safeUid) {
     return { suspended: false, unlockedBookIds: [], pendingBookIds: [] };
   }
+  let quotaError = false;
+  let networkError = false;
+  const captureErr = (label: string, err: unknown) => {
+    if (isFirestoreQuotaError(err)) {
+      quotaError = true;
+      console.warn(`[PurchaseAccess] Quota exceeded while reading ${label}.`);
+    } else if (isFirestoreNetworkError(err)) {
+      networkError = true;
+      console.warn(`[PurchaseAccess] Network error while reading ${label}.`);
+    } else {
+      console.warn(`[PurchaseAccess] Failed to read ${label}:`, (err as { code?: unknown } | null)?.code ?? 'unknown');
+    }
+    return null;
+  };
   try {
     const [customerSnap, entSnap, reqSnap] = await Promise.all([
-      getDoc(doc(db, 'customers', safeUid)).catch(() => null),
+      getDoc(doc(db, 'customers', safeUid)).catch((err) => captureErr('customers/{uid}', err)),
       getDocs(
         query(collection(db, 'bookEntitlements'), where('userId', '==', safeUid), limit(200))
-      ).catch(() => null),
+      ).catch((err) => captureErr('bookEntitlements', err)),
       getDocs(
         query(collection(db, 'bookPurchaseRequests'), where('userId', '==', safeUid), limit(200))
-      ).catch(() => null),
+      ).catch((err) => captureErr('bookPurchaseRequests', err)),
     ]);
 
     const suspended = Boolean(
@@ -3858,8 +3926,22 @@ export async function loadMyPurchaseAccess(userId: string): Promise<{
       }
     }
 
-    return { suspended, unlockedBookIds, pendingBookIds };
-  } catch {
+    const errorCode = quotaError ? 'quota_exceeded' : networkError ? 'network_error' : undefined;
+    return {
+      suspended,
+      unlockedBookIds,
+      pendingBookIds,
+      ...(errorCode ? { errorCode } : {}),
+    };
+  } catch (err) {
+    if (isFirestoreQuotaError(err)) {
+      console.warn('[PurchaseAccess] Quota exceeded while loading purchase access.');
+      return { suspended: false, unlockedBookIds: [], pendingBookIds: [], errorCode: 'quota_exceeded' };
+    }
+    if (isFirestoreNetworkError(err)) {
+      console.warn('[PurchaseAccess] Network error while loading purchase access.');
+      return { suspended: false, unlockedBookIds: [], pendingBookIds: [], errorCode: 'network_error' };
+    }
     return { suspended: false, unlockedBookIds: [], pendingBookIds: [] };
   }
 }

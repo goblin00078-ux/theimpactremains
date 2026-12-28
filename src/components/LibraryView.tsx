@@ -516,6 +516,7 @@ export function LibraryView({
                       src={user.photoURL}
                       alt={user.displayName || 'حساب القارئ'}
                       referrerPolicy="no-referrer"
+                      decoding="async"
                       className="h-7 w-7 rounded-full object-cover ring-1 ring-[var(--border-strong)]"
                     />
                   ) : (
@@ -757,6 +758,8 @@ export function LibraryView({
                     alt={`غلاف كتاب ${primaryBook.title}`}
                     draggable={false}
                     referrerPolicy="no-referrer"
+                    fetchPriority="high"
+                    decoding="async"
                     className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
                   />
                 ) : (
@@ -871,6 +874,8 @@ export function LibraryView({
                           alt={`غلاف كتاب ${book.title}`}
                           draggable={false}
                           referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
                           className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover"
                         />
                       ) : (
@@ -1275,6 +1280,8 @@ export function LibraryView({
                                           alt={`غلاف كتاب ${book.title}`}
                                           draggable={false}
                                           referrerPolicy="no-referrer"
+                                          loading="lazy"
+                                          decoding="async"
                                           className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover"
                                         />
                                       ) : (

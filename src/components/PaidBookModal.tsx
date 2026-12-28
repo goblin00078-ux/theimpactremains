@@ -17,6 +17,7 @@ import type { LibraryBookEntry } from '../types';
 
 interface PaidBookModalProps {
   book: LibraryBookEntry | null;
+  authorWhatsappNumber?: string | null;
   userEmail?: string | null;
   isAdminUser?: boolean;
   onSignIn: () => void;
@@ -26,6 +27,7 @@ interface PaidBookModalProps {
 
 export function PaidBookModal({
   book,
+  authorWhatsappNumber,
   userEmail,
   isAdminUser = false,
   onSignIn,
@@ -170,17 +172,28 @@ export function PaidBookModal({
 
               {/* Direct Purchase Actions */}
               <div className="space-y-2">
-                <a
-                  href={`${DEVELOPER_INFO.whatsappHref}?text=${encodeURIComponent(
+                {(() => {
+                  const rawBookWa = String(book.whatsappNumber ?? '').replace(/\D/g, '');
+                  const rawAuthorWa = String(authorWhatsappNumber ?? '').replace(/\D/g, '');
+                  const resolvedWa =
+                    (rawBookWa.length >= 8 && rawBookWa.length <= 15 ? rawBookWa : '') ||
+                    (rawAuthorWa.length >= 8 && rawAuthorWa.length <= 15 ? rawAuthorWa : '') ||
+                    DEVELOPER_INFO.whatsappNumber;
+                  const waHref = `https://wa.me/${resolvedWa}?text=${encodeURIComponent(
                     buildOrderMessage(book)
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-brass flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold"
-                >
-                  <MessageCircle className="h-4 w-4" />
-                  طلب الشراء عبر واتساب
-                </a>
+                  )}`;
+                  return (
+                    <a
+                      href={waHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-brass flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      طلب الشراء عبر واتساب
+                    </a>
+                  );
+                })()}
 
                 <div className="grid grid-cols-2 gap-2">
                   <a

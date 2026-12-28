@@ -77,6 +77,8 @@ import {
   loadPublicBookContent,
   submitBookPurchaseRequest,
 } from './lib/cmsService';
+import { formatBookPrice } from './lib/bookPricing';
+import { invalidateSignedUrlCache } from './lib/supabaseStorage';
 import { trackBookView, trackPageView, trackReadStart } from './lib/analyticsTracker';
 import { pageFlipAudio } from './lib/pageFlipAudio';
 import {
@@ -100,22 +102,15 @@ import {
   LeftSpreadRail,
   SpreadTopProgressHairline,
 } from './components/SpreadSideRails';
-import { TableOfContentsDrawer } from './components/TableOfContentsDrawer';
-import { BookmarksDrawer } from './components/BookmarksDrawer';
-import { ThumbnailsModal } from './components/ThumbnailsModal';
-import { BookInfoModal } from './components/BookInfoModal';
-import { ShareQrModal } from './components/ShareQrModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ResumeReadingBanner } from './components/ResumeReadingBanner';
 import { LibraryView, UpcomingBookCover } from './components/LibraryView';
-import { PrivacyModal } from './components/PrivacyModal';
-import { ReleaseAlertModal } from './components/ReleaseAlertModal';
-import { CompletionCertificateModal } from './components/CompletionCertificateModal';
 import { useContentProtection } from './hooks/useContentProtection';
+import { clearPaidOfflineCaches } from './hooks/useOfflinePack';
 
 import { lazyWithRetry } from './lib/lazyWithRetry';
 
-// Code-split the heavy 3D FlipBook engine and standalone /admin dashboard
+// Code-split the heavy 3D FlipBook engine, standalone /admin dashboard, and secondary modals/drawers
 const FlipBook = lazyWithRetry(
   () => import('./components/FlipBook').then((m) => ({ default: m.FlipBook })),
   'flipbook'
@@ -123,6 +118,41 @@ const FlipBook = lazyWithRetry(
 const AdminDashboard = lazyWithRetry(
   () => import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
   'admin-dashboard'
+);
+const TableOfContentsDrawer = lazyWithRetry(
+  () => import('./components/TableOfContentsDrawer').then((m) => ({ default: m.TableOfContentsDrawer })),
+  'toc-drawer'
+);
+const BookmarksDrawer = lazyWithRetry(
+  () => import('./components/BookmarksDrawer').then((m) => ({ default: m.BookmarksDrawer })),
+  'bookmarks-drawer'
+);
+const ThumbnailsModal = lazyWithRetry(
+  () => import('./components/ThumbnailsModal').then((m) => ({ default: m.ThumbnailsModal })),
+  'thumbnails-modal'
+);
+const BookInfoModal = lazyWithRetry(
+  () => import('./components/BookInfoModal').then((m) => ({ default: m.BookInfoModal })),
+  'book-info-modal'
+);
+const ShareQrModal = lazyWithRetry(
+  () => import('./components/ShareQrModal').then((m) => ({ default: m.ShareQrModal })),
+  'share-qr-modal'
+);
+const PrivacyModal = lazyWithRetry(
+  () => import('./components/PrivacyModal').then((m) => ({ default: m.PrivacyModal })),
+  'privacy-modal'
+);
+const ReleaseAlertModal = lazyWithRetry(
+  () => import('./components/ReleaseAlertModal').then((m) => ({ default: m.ReleaseAlertModal })),
+  'release-alert-modal'
+);
+const CompletionCertificateModal = lazyWithRetry(
+  () =>
+    import('./components/CompletionCertificateModal').then((m) => ({
+      default: m.CompletionCertificateModal,
+    })),
+  'completion-certificate-modal'
 );
 
 function useViewportLayout(): {
@@ -161,6 +191,8 @@ function ReaderApp() {
   const initialBookIdRef = useRef<string | null>(getInitialBookIdFromUrl());
   const [adminView, setAdminView] = useState<boolean>(() => isAdminRoute());
   const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => LIBRARY_BOOKS);
+  const catalogBooksRef = useRef<LibraryBookEntry[]>(catalogBooks);
+  catalogBooksRef.current = catalogBooks;
   const [featuredLimit, setFeaturedLimit] = useState<number>(DEFAULT_FEATURED_LIMIT);
   const [shelvesPerPage, setShelvesPerPage] = useState<number>(DEFAULT_SHELVES_PER_PAGE);
   const [showShelfPagination, setShowShelfPagination] = useState(true);
@@ -276,6 +308,12 @@ function ReaderApp() {
     setPendingPurchaseBookIds(access.pendingBookIds);
     setPurchaseAccessUid(uid);
     hydratedPurchaseUidRef.current = uid;
+    if (access.errorCode === 'quota_exceeded') {
+      sonnerToast.warning(
+        'خدمة التحقق من المشتريات غير متاحة مؤقتاً بسبب بلوغ الحد اليومي المجاني.',
+        { duration: 5000 }
+      );
+    }
     return access;
   }, []);
 
@@ -300,6 +338,12 @@ function ReaderApp() {
       setPendingPurchaseBookIds(access.pendingBookIds);
       setPurchaseAccessUid(user.uid);
       hydratedPurchaseUidRef.current = user.uid;
+      if (access.errorCode === 'quota_exceeded') {
+        sonnerToast.warning(
+          'خدمة التحقق من المشتريات غير متاحة مؤقتاً بسبب بلوغ الحد اليومي المجاني.',
+          { duration: 5000 }
+        );
+      }
     });
     return () => {
       cancelled = true;
@@ -359,12 +403,16 @@ function ReaderApp() {
       ? buildPurchaseKey(purchaseGateDisplayBook.id, user.uid)
       : '';
 
+  const purchasePriceLabel = purchaseGateDisplayBook
+    ? formatBookPrice(purchaseGateDisplayBook.price, purchaseGateDisplayBook.currency)
+    : '';
+
   const purchaseMessage = purchaseGateDisplayBook
     ? [
         'السلام عليكم، أرغب في طلب شراء الكتاب التالي:',
         `عنوان الكتاب: ${purchaseGateDisplayBook.title}`,
         `المؤلف: ${purchaseGateDisplayBook.author || 'غير محدد'}`,
-        `السعر: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(purchaseGateDisplayBook.price || 0))} \u20C1`,
+        `السعر: ${purchasePriceLabel}`,
         `معرّف الكتاب: ${purchaseGateDisplayBook.id}`,
         ...(user
           ? [
@@ -872,10 +920,40 @@ function ReaderApp() {
           setAuthError(null);
         }
         if (!nextUser) {
+          invalidateSignedUrlCache();
+          loadedBookContentIdsRef.current.clear();
+          void clearPaidOfflineCaches(
+            catalogBooksRef.current.filter((b) => b.isPaid).map((b) => b.id)
+          );
+          setCatalogBooks((prev) => {
+            const next = prev.map((b) =>
+              b.isPaid
+                ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '' }
+                : b
+            );
+            setRuntimeCatalogBooks(next);
+            return next;
+          });
           hydratedReaderUidRef.current = null;
+          setPurchasePhone('');
+          setPurchaseRegisteredKey(null);
           setCloudReady(false);
           return;
         }
+        invalidateSignedUrlCache();
+        loadedBookContentIdsRef.current.clear();
+        void clearPaidOfflineCaches(
+          catalogBooksRef.current.filter((b) => b.isPaid).map((b) => b.id)
+        );
+        setCatalogBooks((prev) => {
+          const next = prev.map((b) =>
+            b.isPaid
+              ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '' }
+              : b
+          );
+          setRuntimeCatalogBooks(next);
+          return next;
+        });
         if (!nextUser.emailVerified) {
           hydratedReaderUidRef.current = null;
           setCloudReady(false);
@@ -1304,6 +1382,22 @@ function ReaderApp() {
 
   const handleSignOut = useCallback(async () => {
     try {
+      invalidateSignedUrlCache();
+      loadedBookContentIdsRef.current.clear();
+      void clearPaidOfflineCaches(
+        catalogBooksRef.current.filter((b) => b.isPaid).map((b) => b.id)
+      );
+      setCatalogBooks((prev) => {
+        const next = prev.map((b) =>
+          b.isPaid
+            ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '' }
+            : b
+        );
+        setRuntimeCatalogBooks(next);
+        return next;
+      });
+      setPurchasePhone('');
+      setPurchaseRegisteredKey(null);
       await signOutReader();
       showToast('تم تسجيل الخروج. يبقى تقدمك محفوظاً محلياً.');
     } catch {
@@ -1771,14 +1865,7 @@ function ReaderApp() {
           <div className="mt-0.5 text-[9px] text-[var(--ink-muted)]">قيمة اقتناء النسخة الرقمية</div>
         </div>
         <strong className="text-xl font-black tracking-tight text-[var(--accent)] sm:text-2xl">
-          <span dir="ltr">
-            {new Intl.NumberFormat("en-US", {
-              maximumFractionDigits: 2,
-            }).format(Number(purchaseGateDisplayBook.price || 0))}
-          </span>{" "}
-          <span className="text-lg font-bold sm:text-xl" aria-label="ريال سعودي">
-            {"\u20C1"}
-          </span>
+          {purchasePriceLabel}
         </strong>
       </div>
 
@@ -1883,7 +1970,7 @@ function ReaderApp() {
                         'السلام عليكم، أرغب في طلب شراء الكتاب التالي:',
                         `عنوان الكتاب: ${purchaseGateDisplayBook.title}`,
                         `المؤلف: ${purchaseGateDisplayBook.author || 'غير محدد'}`,
-                        `السعر: ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(purchaseGateDisplayBook.price || 0))} \u20C1`,
+                        `السعر: ${formatBookPrice(purchaseGateDisplayBook.price, purchaseGateDisplayBook.currency)}`,
                         `معرّف الكتاب: ${purchaseGateDisplayBook.id}`,
                         `اسم الحساب: ${signedInUser.displayName || 'مستخدم'}`,
                         `البريد الإلكتروني: ${signedInUser.email || ''}`,
@@ -1970,30 +2057,38 @@ function ReaderApp() {
           </div>
         )}
 
-        <ShareQrModal
-          open={libraryShareBookId !== null}
-          bookId={libraryShareBookId ?? DEFAULT_BOOK_ID}
-          onClose={() => setLibraryShareBookId(null)}
-        />
-        <ReleaseAlertModal
-          book={alertBook}
-          user={user}
-          defaultEmail={user?.email}
-          isWishlisted={Boolean(alertBook && wishlistIds.includes(alertBook.id))}
-          isSubscribed={Boolean(alertBook && subscribedBookIds.includes(alertBook.id))}
-          onSignIn={handleSignIn}
-          onToggleWishlist={handleToggleWishlist}
-          onSubscribed={handleSubscribedToRelease}
-          onUnsubscribed={handleUnsubscribedFromRelease}
-          onClose={() => setAlertBook(null)}
-        />
-        <PrivacyModal
-          open={privacyOpen}
-          isSignedIn={Boolean(user && cloudReady)}
-          userEmail={user?.email}
-          onClose={() => setPrivacyOpen(false)}
-          onDeleteAllData={handleDeleteAllData}
-        />
+        <Suspense fallback={null}>
+          {libraryShareBookId !== null && (
+            <ShareQrModal
+              open
+              bookId={libraryShareBookId}
+              onClose={() => setLibraryShareBookId(null)}
+            />
+          )}
+          {alertBook && (
+            <ReleaseAlertModal
+              book={alertBook}
+              user={user}
+              defaultEmail={user?.email}
+              isWishlisted={wishlistIds.includes(alertBook.id)}
+              isSubscribed={subscribedBookIds.includes(alertBook.id)}
+              onSignIn={handleSignIn}
+              onToggleWishlist={handleToggleWishlist}
+              onSubscribed={handleSubscribedToRelease}
+              onUnsubscribed={handleUnsubscribedFromRelease}
+              onClose={() => setAlertBook(null)}
+            />
+          )}
+          {privacyOpen && (
+            <PrivacyModal
+              open
+              isSignedIn={Boolean(user && cloudReady)}
+              userEmail={user?.email}
+              onClose={() => setPrivacyOpen(false)}
+              onDeleteAllData={handleDeleteAllData}
+            />
+          )}
+        </Suspense>
         <Toaster
           position="bottom-center"
           dir="rtl"
@@ -2317,74 +2412,91 @@ function ReaderApp() {
         </AnimatePresence>
       )}
 
-      <TableOfContentsDrawer
-        open={tocOpen}
-        bookId={activeBookId}
-        currentPage={currentPage}
-        theme={prefs.theme}
-        nightDim={nightDim}
-        onNightDimChange={handleNightDimChange}
-        onClose={() => setTocOpen(false)}
-        onSelectPage={handleJumpToPage}
-      />
+      <Suspense fallback={null}>
+        {tocOpen && (
+          <TableOfContentsDrawer
+            open
+            bookId={activeBookId}
+            currentPage={currentPage}
+            theme={prefs.theme}
+            nightDim={nightDim}
+            onNightDimChange={handleNightDimChange}
+            onClose={() => setTocOpen(false)}
+            onSelectPage={handleJumpToPage}
+          />
+        )}
 
-      <BookmarksDrawer
-        open={bookmarksOpen}
-        bookId={activeBookId}
-        currentPage={currentPage}
-        isSpread={isSpread}
-        bookmarks={bookmarks}
-        isSignedIn={Boolean(user && cloudReady)}
-        onClose={() => setBookmarksOpen(false)}
-        onSelectPage={handleJumpToPage}
-        onSaveBookmark={handleSaveBookmark}
-        onDeleteBookmark={handleDeleteBookmark}
-        onSignIn={handleSignIn}
-      />
+        {bookmarksOpen && (
+          <BookmarksDrawer
+            open
+            bookId={activeBookId}
+            currentPage={currentPage}
+            isSpread={isSpread}
+            bookmarks={bookmarks}
+            isSignedIn={Boolean(user && cloudReady)}
+            onClose={() => setBookmarksOpen(false)}
+            onSelectPage={handleJumpToPage}
+            onSaveBookmark={handleSaveBookmark}
+            onDeleteBookmark={handleDeleteBookmark}
+            onSignIn={handleSignIn}
+          />
+        )}
 
-      <ThumbnailsModal
-        open={thumbnailsOpen}
-        bookId={activeBookId}
-        book={activeBook}
-        currentPage={currentPage}
-        bookmarkedPages={bookmarkedPages}
-        isScreenShielded={isScreenShielded}
-        onClose={() => setThumbnailsOpen(false)}
-        onSelectPage={handleJumpToPage}
-      />
+        {thumbnailsOpen && (
+          <ThumbnailsModal
+            open
+            bookId={activeBookId}
+            book={activeBook}
+            currentPage={currentPage}
+            bookmarkedPages={bookmarkedPages}
+            isScreenShielded={isScreenShielded}
+            onClose={() => setThumbnailsOpen(false)}
+            onSelectPage={handleJumpToPage}
+          />
+        )}
 
-      <BookInfoModal
-        open={infoOpen}
-        bookId={activeBookId}
-        authorProfile={activeAuthorProfile}
-        watermarkEnabled={Boolean(prefs.watermarkEnabled)}
-        onToggleWatermark={handleToggleWatermark}
-        onOpenCertificate={() => setCertificateOpen(true)}
-        onOpenPrivacy={() => setPrivacyOpen(true)}
-        onClose={() => setInfoOpen(false)}
-        onOpenShare={() => setShareOpen(true)}
-      />
+        {infoOpen && (
+          <BookInfoModal
+            open
+            bookId={activeBookId}
+            authorProfile={activeAuthorProfile}
+            watermarkEnabled={Boolean(prefs.watermarkEnabled)}
+            offlineBlocked={Boolean(activeBook?.isPaid && isBookLockedForCurrentUser(activeBook))}
+            onToggleWatermark={handleToggleWatermark}
+            onOpenCertificate={() => setCertificateOpen(true)}
+            onOpenPrivacy={() => setPrivacyOpen(true)}
+            onClose={() => setInfoOpen(false)}
+            onOpenShare={() => setShareOpen(true)}
+          />
+        )}
 
-      <ShareQrModal
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        bookId={activeBookId}
-      />
+        {shareOpen && (
+          <ShareQrModal
+            open
+            onClose={() => setShareOpen(false)}
+            bookId={activeBookId}
+          />
+        )}
 
-      <CompletionCertificateModal
-        open={certificateOpen}
-        bookId={activeBookId}
-        defaultReaderName={user?.displayName}
-        onClose={() => setCertificateOpen(false)}
-      />
+        {certificateOpen && (
+          <CompletionCertificateModal
+            open
+            bookId={activeBookId}
+            defaultReaderName={user?.displayName}
+            onClose={() => setCertificateOpen(false)}
+          />
+        )}
 
-      <PrivacyModal
-        open={privacyOpen}
-        isSignedIn={Boolean(user && cloudReady)}
-        userEmail={user?.email}
-        onClose={() => setPrivacyOpen(false)}
-        onDeleteAllData={handleDeleteAllData}
-      />
+        {privacyOpen && (
+          <PrivacyModal
+            open
+            isSignedIn={Boolean(user && cloudReady)}
+            userEmail={user?.email}
+            onClose={() => setPrivacyOpen(false)}
+            onDeleteAllData={handleDeleteAllData}
+          />
+        )}
+      </Suspense>
     </div>
     <div dir="rtl" className="print-protection-notice">
       <p className="font-display text-xl font-bold">صفحات الكتاب محمية</p>

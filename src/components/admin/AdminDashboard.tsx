@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Archive,
@@ -92,6 +92,7 @@ import {
 } from '../../lib/cmsService';
 import { convertCmsBookToLibraryEntry, LIBRARY_BRAND, LIBRARY_BOOKS } from '../../data/library';
 import { formatBookPrice } from '../../lib/bookPricing';
+import { isFirestoreNetworkError, isFirestoreQuotaError } from '../../lib/firebase';
 import { AdminBookEditor, createEmptyBook } from './AdminBookEditor';
 import { AdminDeleteBookModal } from './AdminDeleteBookModal';
 import { AdminUsersPanel } from './AdminUsersPanel';
@@ -285,6 +286,8 @@ export function AdminDashboard({
   const [analyticsEvents, setAnalyticsEvents] = useState<AnalyticsEventRecord[]>([]);
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [sectionLoading, setSectionLoading] = useState(false);
+  const loadedSectionsRef = useRef<Set<string>>(new Set());
   const [overviewDays, setOverviewDays] = useState<7 | 30 | 90>(30);
   const [sectionErrors, setSectionErrors] = useState<Partial<Record<string, string>>>({});
 
@@ -385,16 +388,167 @@ export function AdminDashboard({
     };
   }, [authReady, user, accessRefreshKey]);
 
-  const loadDashboardData = useCallback(async () => {
+  const formatLoadErr = useCallback((label: string, reason?: unknown): string => {
+    if (isFirestoreQuotaError(reason)) {
+      return `تعذر تحميل ${label} مؤقتًا لبلوغ الحد اليومي المجاني للقراءات في Firestore.`;
+    }
+    if (isFirestoreNetworkError(reason)) {
+      return `تعذر تحميل ${label} بسبب انقطاع أو بطء الاتصال بقاعدة البيانات.`;
+    }
+    return `تعذر تحميل ${label}. يرجى المحاولة مرة أخرى.`;
+  }, []);
+
+  const loadSectionData = useCallback(
+    async (targetSection: AdminSection, force = false) => {
+      if (!actor || !user) return;
+      if (!force && loadedSectionsRef.current.has(targetSection)) return;
+
+      const logRejected = (sectionName: string, reason: unknown) => {
+        console.error(`[AdminDashboard] Failed to load ${sectionName}:`, reason);
+      };
+
+      const needsFetch =
+        (targetSection === 'subscribers' && canManageAdminActions(actor.role)) ||
+        (targetSection === 'analytics' && canManageAdminActions(actor.role)) ||
+        (targetSection === 'logs' && canManageAdminActions(actor.role)) ||
+        (targetSection === 'roles' && canManageUsersSection(actor.role)) ||
+        (targetSection === 'customers' && canManageUsersSection(actor.role));
+
+      if (!needsFetch) return;
+
+      setSectionLoading(true);
+      const patchErrors: Partial<Record<string, string>> = {};
+      try {
+        if (targetSection === 'subscribers') {
+          try {
+            const subs = await listReleaseSubscriptions();
+            setSubscribers(subs);
+            patchErrors.subscribers = undefined;
+            loadedSectionsRef.current.add('subscribers');
+          } catch (reason) {
+            logRejected('subscribers', reason);
+            patchErrors.subscribers = formatLoadErr('قائمة المشتركين', reason);
+          }
+        } else if (targetSection === 'analytics') {
+          try {
+            const events = await listAnalyticsEvents(90);
+            setAnalyticsEvents(events);
+            patchErrors.analytics = undefined;
+            loadedSectionsRef.current.add('analytics');
+          } catch (reason) {
+            logRejected('analytics', reason);
+            patchErrors.analytics = formatLoadErr('سجل المشاهدات', reason);
+          }
+        } else if (targetSection === 'logs') {
+          try {
+            const nextLogs = await listAuditLogs(150);
+            setLogs(nextLogs);
+            patchErrors.logs = undefined;
+            loadedSectionsRef.current.add('logs');
+          } catch (reason) {
+            logRejected('audit logs', reason);
+            patchErrors.logs = formatLoadErr('سجل العمليات', reason);
+          }
+        } else if (targetSection === 'roles') {
+          const shouldLoadLogs =
+            canManageAdminActions(actor.role) &&
+            (force || !loadedSectionsRef.current.has('logs'));
+          const [rolesRes, invitesRes, logsRes] = await Promise.allSettled([
+            listAdminRoles(),
+            listAdminInvites(),
+            shouldLoadLogs ? listAuditLogs(150) : Promise.resolve(null),
+          ]);
+          let allOk = true;
+          if (rolesRes.status === 'fulfilled') {
+            setRoles(rolesRes.value);
+            patchErrors.roles = undefined;
+          } else {
+            allOk = false;
+            logRejected('admin roles', rolesRes.reason);
+            patchErrors.roles = formatLoadErr('الأدوار الإدارية', rolesRes.reason);
+          }
+          if (invitesRes.status === 'fulfilled') {
+            setInvites(invitesRes.value);
+            patchErrors.invites = undefined;
+          } else {
+            allOk = false;
+            logRejected('admin invites', invitesRes.reason);
+            patchErrors.invites = formatLoadErr('الدعوات', invitesRes.reason);
+          }
+          if (shouldLoadLogs) {
+            if (logsRes.status === 'fulfilled' && logsRes.value !== null) {
+              setLogs(logsRes.value);
+              patchErrors.logs = undefined;
+              loadedSectionsRef.current.add('logs');
+            } else if (logsRes.status === 'rejected') {
+              logRejected('audit logs', logsRes.reason);
+              patchErrors.logs = formatLoadErr('سجل العمليات', logsRes.reason);
+            }
+          }
+          if (allOk) {
+            loadedSectionsRef.current.add('roles');
+          }
+        } else if (targetSection === 'customers') {
+          const [customersRes, requestsRes, entitlementsRes] = await Promise.allSettled([
+            listCustomers(),
+            listBookPurchaseRequests(),
+            listBookEntitlements(),
+          ]);
+          let allOk = true;
+          let custErr: string | undefined;
+          if (customersRes.status === 'fulfilled') {
+            setCustomers(customersRes.value);
+          } else {
+            allOk = false;
+            logRejected('customers', customersRes.reason);
+            custErr = formatLoadErr('المستخدمين', customersRes.reason);
+          }
+          if (requestsRes.status === 'fulfilled') {
+            setPurchaseRequests(requestsRes.value);
+          } else {
+            allOk = false;
+            logRejected('purchase requests', requestsRes.reason);
+            custErr = custErr || formatLoadErr('طلبات الشراء', requestsRes.reason);
+          }
+          if (entitlementsRes.status === 'fulfilled') {
+            setEntitlements(entitlementsRes.value);
+          } else {
+            allOk = false;
+            logRejected('entitlements', entitlementsRes.reason);
+            custErr = custErr || formatLoadErr('صلاحيات الكتب', entitlementsRes.reason);
+          }
+          patchErrors.customers = custErr;
+          if (allOk) {
+            loadedSectionsRef.current.add('customers');
+          }
+        }
+
+        if (Object.keys(patchErrors).length > 0) {
+          setSectionErrors((prev) => {
+            const next = { ...prev };
+            for (const [k, v] of Object.entries(patchErrors)) {
+              if (v === undefined) delete next[k];
+              else next[k] = v;
+            }
+            return next;
+          });
+          if (Object.values(patchErrors).some(Boolean)) {
+            showToast('تعذر تحميل بيانات هذا القسم. يرجى المحاولة مرة أخرى.', 'error');
+          }
+        }
+      } finally {
+        setSectionLoading(false);
+      }
+    },
+    [actor, user, formatLoadErr, showToast]
+  );
+
+  const loadCoreData = useCallback(async () => {
     if (!actor || !user) return;
 
     setLoading(true);
 
     const nextErrors: Partial<Record<string, string>> = {};
-
-    const formatErr = (label: string): string =>
-      `تعذر تحميل ${label}. يرجى المحاولة مرة أخرى.`;
-
     const logRejected = (sectionName: string, reason: unknown) => {
       console.error(`[AdminDashboard] Failed to load ${sectionName}:`, reason);
     };
@@ -412,28 +566,28 @@ export function AdminDashboard({
         setBooks(booksRes.value);
       } else {
         logRejected('books', booksRes.reason);
-        nextErrors.books = formatErr('قائمة الكتب');
+        nextErrors.books = formatLoadErr('قائمة الكتب', booksRes.reason);
       }
 
       if (catsRes.status === 'fulfilled') {
         setCategories(catsRes.value);
       } else {
         logRejected('categories', catsRes.reason);
-        nextErrors.categories = formatErr('التصنيفات');
+        nextErrors.categories = formatLoadErr('التصنيفات', catsRes.reason);
       }
 
       if (authorsRes.status === 'fulfilled') {
         setAuthors(authorsRes.value);
       } else {
         logRejected('authors', authorsRes.reason);
-        nextErrors.authors = formatErr('المؤلفين');
+        nextErrors.authors = formatLoadErr('المؤلفين', authorsRes.reason);
       }
 
       if (alertsRes.status === 'fulfilled') {
         setReleaseAlerts(alertsRes.value);
       } else {
         logRejected('release alerts', alertsRes.reason);
-        nextErrors.alerts = formatErr('تنبيهات الإصدار');
+        nextErrors.alerts = formatLoadErr('تنبيهات الإصدار', alertsRes.reason);
       }
 
       if (displayCfgRes.status === 'fulfilled') {
@@ -444,87 +598,13 @@ export function AdminDashboard({
         logRejected('display config', displayCfgRes.reason);
       }
 
-      if (canManageAdminActions(actor.role)) {
-        const [subsRes, logsRes, analyticsRes] = await Promise.allSettled([
-          listReleaseSubscriptions(),
-          listAuditLogs(150),
-          listAnalyticsEvents(90),
-        ]);
-
-        if (subsRes.status === 'fulfilled') {
-          setSubscribers(subsRes.value);
-        } else {
-          logRejected('subscribers', subsRes.reason);
-          nextErrors.subscribers = formatErr('قائمة المشتركين');
-        }
-
-        if (logsRes.status === 'fulfilled') {
-          setLogs(logsRes.value);
-        } else {
-          logRejected('audit logs', logsRes.reason);
-          nextErrors.logs = formatErr('سجل العمليات');
-        }
-
-        if (analyticsRes.status === 'fulfilled') {
-          setAnalyticsEvents(analyticsRes.value);
-        } else {
-          logRejected('analytics', analyticsRes.reason);
-          nextErrors.analytics = formatErr('سجل المشاهدات');
-        }
-      }
-
-      if (canManageUsersSection(actor.role)) {
-        const [
-          rolesRes,
-          invitesRes,
-          customersRes,
-          requestsRes,
-          entitlementsRes,
-        ] = await Promise.allSettled([
-          listAdminRoles(),
-          listAdminInvites(),
-          listCustomers(),
-          listBookPurchaseRequests(),
-          listBookEntitlements(),
-        ]);
-
-        if (rolesRes.status === 'fulfilled') {
-          setRoles(rolesRes.value);
-        } else {
-          logRejected('admin roles', rolesRes.reason);
-          nextErrors.roles = formatErr('الأدوار الإدارية');
-        }
-
-        if (invitesRes.status === 'fulfilled') {
-          setInvites(invitesRes.value);
-        } else {
-          logRejected('admin invites', invitesRes.reason);
-          nextErrors.invites = formatErr('الدعوات');
-        }
-
-        if (customersRes.status === 'fulfilled') {
-          setCustomers(customersRes.value);
-        } else {
-          logRejected('customers', customersRes.reason);
-          nextErrors.customers = formatErr('المستخدمين');
-        }
-
-        if (requestsRes.status === 'fulfilled') {
-          setPurchaseRequests(requestsRes.value);
-        } else {
-          logRejected('purchase requests', requestsRes.reason);
-          nextErrors.customers = nextErrors.customers || formatErr('طلبات الشراء');
-        }
-
-        if (entitlementsRes.status === 'fulfilled') {
-          setEntitlements(entitlementsRes.value);
-        } else {
-          logRejected('entitlements', entitlementsRes.reason);
-          nextErrors.customers = nextErrors.customers || formatErr('صلاحيات الكتب');
-        }
-      }
-
-      setSectionErrors(nextErrors);
+      setSectionErrors((prev) => ({
+        ...prev,
+        books: nextErrors.books,
+        categories: nextErrors.categories,
+        authors: nextErrors.authors,
+        alerts: nextErrors.alerts,
+      }));
 
       if (Object.keys(nextErrors).length > 0) {
         showToast('تعذر تحميل بعض أقسام لوحة التحكم. يرجى المحاولة مرة أخرى.', 'error');
@@ -535,13 +615,25 @@ export function AdminDashboard({
     } finally {
       setLoading(false);
     }
-  }, [actor, user, showToast]);
+  }, [actor, user, formatLoadErr, showToast]);
+
+  const loadDashboardData = useCallback(async () => {
+    if (!actor || !user) return;
+    await Promise.all([loadCoreData(), loadSectionData(section, true)]);
+  }, [actor, user, loadCoreData, loadSectionData, section]);
+
+  useEffect(() => {
+    loadedSectionsRef.current.clear();
+    if (actor) {
+      void loadCoreData();
+    }
+  }, [actor, loadCoreData]);
 
   useEffect(() => {
     if (actor) {
-      void loadDashboardData();
+      void loadSectionData(section);
     }
-  }, [actor, loadDashboardData]);
+  }, [actor, section, loadSectionData]);
 
   const filteredBooks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1957,8 +2049,26 @@ export function AdminDashboard({
                     </div>
 
                     {analyticsEvents.length === 0 ? (
-                      <div className="flex min-h-[152px] items-center justify-center rounded-xl border border-dashed border-[var(--border-hairline)] px-4 py-8 text-center text-xs text-[var(--ink-muted)]">
-                        لا توجد مشاهدات مسجلة في الفترة المختارة بعد. ستظهر الرسوم البيانية تلقائياً مع أول قراءة.
+                      <div className="flex min-h-[152px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--border-hairline)] px-4 py-8 text-center text-xs text-[var(--ink-muted)]">
+                        {!loadedSectionsRef.current.has('analytics') ? (
+                          <>
+                            <span>
+                              لتوفير حصة قراءات Firestore، تُحمّل الإحصائيات التفصيلية عند الطلب فقط.
+                            </span>
+                            <button
+                              type="button"
+                              disabled={sectionLoading}
+                              onClick={() => void loadSectionData('analytics', true)}
+                              className="admin-btn text-xs"
+                            >
+                              {sectionLoading ? 'جارٍ التحميل...' : 'تحميل الإحصائيات'}
+                            </button>
+                          </>
+                        ) : (
+                          <span>
+                            لا توجد مشاهدات مسجلة في الفترة المختارة بعد. ستظهر الرسوم البيانية تلقائياً مع أول قراءة.
+                          </span>
+                        )}
                       </div>
                     ) : (
                       <div>
@@ -2296,6 +2406,14 @@ export function AdminDashboard({
             </div>
           ) : section === 'books' ? (
             <div className="space-y-5">
+              {sectionErrors.books && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-300"
+                >
+                  {sectionErrors.books}
+                </div>
+              )}
               <div className="luxury-panel flex flex-wrap items-center gap-3 rounded-2xl p-4">
                 <div className="relative min-w-[200px] flex-1">
                   <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
@@ -2865,7 +2983,7 @@ export function AdminDashboard({
             <AdminAnalyticsPanel
               events={analyticsEvents}
               books={books}
-              loading={loading}
+              loading={loading || sectionLoading}
               errorMessage={sectionErrors.analytics}
               onRefresh={loadDashboardData}
             />
@@ -2885,7 +3003,17 @@ export function AdminDashboard({
               onToast={showToast}
             />
           ) : section === 'roles' ? (
-            <AdminUsersPanel
+            <div className="space-y-4">
+              {(sectionErrors.roles || sectionErrors.invites) && (
+                <div
+                  role="alert"
+                  className="space-y-1 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-300"
+                >
+                  {sectionErrors.roles && <div>{sectionErrors.roles}</div>}
+                  {sectionErrors.invites && <div>{sectionErrors.invites}</div>}
+                </div>
+              )}
+              <AdminUsersPanel
               user={user}
               actor={actor}
               ownership={ownership}
@@ -2899,11 +3027,12 @@ export function AdminDashboard({
               }}
               onToast={showToast}
             />
+            </div>
           ) : (
             <AdminAuditLogsPanel
               actor={actor}
               logs={logs}
-              loading={loading}
+              loading={loading || sectionLoading}
               errorMessage={sectionErrors.logs}
               onRefresh={loadDashboardData}
               onToast={showToast}

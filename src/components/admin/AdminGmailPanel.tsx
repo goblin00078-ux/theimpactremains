@@ -162,8 +162,8 @@ export function AdminGmailPanel({ email }: { email: string }) {
       </div>
 
       <div className="rounded-2xl border border-[var(--border-hairline)] p-4 text-sm leading-7 text-[var(--muted)]">
-        <strong className="text-[var(--ink)]">ملاحظة مهمة:</strong>
-        ملاحظة مهمة: يتم حفظ رمز تحديث Gmail تلقائيًا داخل Cloudflare KV بعد موافقة Google، مع تشفيره قبل التخزين. لا تحتاج إلى نسخ أي رموز أو إضافتها يدويًا إلى Cloudflare.
+        <strong className="text-[var(--ink)]">ملاحظة مهمة:</strong>{' '}
+        يتم حفظ رمز تحديث Gmail تلقائيًا داخل Cloudflare KV بعد موافقة Google، مع تشفيره قبل التخزين. لا تحتاج إلى نسخ أي رموز أو إضافتها يدويًا إلى Cloudflare.
       </div>
     </section>
   );

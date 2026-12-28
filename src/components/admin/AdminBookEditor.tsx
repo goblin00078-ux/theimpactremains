@@ -943,9 +943,14 @@ export function AdminBookEditor({
             totalPages: nextPages.length,
             printedPagesCount:
               saved.printedPagesCount > 0 ? saved.printedPagesCount : nextPages.length,
-            coverUrl: form.coverUrl || saved.coverUrl || nextPages[0]?.imageUrl || '',
+            coverUrl:
+              form.coverUrl ||
+              saved.coverUrl ||
+              (!saved.isPaid ? nextPages[0]?.imageUrl || '' : ''),
             coverThumbUrl:
-              form.coverThumbUrl || saved.coverThumbUrl || nextPages[0]?.thumbUrl || '',
+              form.coverThumbUrl ||
+              saved.coverThumbUrl ||
+              (!saved.isPaid ? nextPages[0]?.thumbUrl || '' : ''),
           },
           false
         );
@@ -1115,8 +1120,10 @@ export function AdminBookEditor({
           ...saved,
           totalPages: nextPages.length,
           printedPagesCount: saved.printedPagesCount || nextPages.length,
-          coverUrl: saved.coverUrl || nextPages[0]?.imageUrl || '',
-          coverThumbUrl: saved.coverThumbUrl || nextPages[0]?.thumbUrl || '',
+          coverUrl:
+            saved.coverUrl || (!saved.isPaid ? nextPages[0]?.imageUrl || '' : ''),
+          coverThumbUrl:
+            saved.coverThumbUrl || (!saved.isPaid ? nextPages[0]?.thumbUrl || '' : ''),
         },
         false
       );
@@ -2363,7 +2370,7 @@ export function AdminBookEditor({
             )}
 
             {/* Attached PDF summary & optional conversion to fast WebP FlipBook pages */}
-            {(form.pdfUrl || lastPdfFileRef.current) && (
+            {(form.pdfUrl || form.pdfStoragePath || lastPdfFileRef.current) && (
               <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -2625,6 +2632,7 @@ export function AdminBookEditor({
                       src={page.thumbUrl || page.imageUrl}
                       alt={`صفحة ${page.pageNumber}`}
                       loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover transition group-hover:scale-105"
                     />
                     <span className="absolute right-1.5 top-1.5 rounded-md bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white">

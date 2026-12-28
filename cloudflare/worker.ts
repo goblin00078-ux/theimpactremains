@@ -1385,7 +1385,19 @@ async function getGmailAccessToken(
     }
   );
 
-  if (!resp.ok) return null;
+  if (!resp.ok) {
+    let errorCode = `http_${resp.status}`;
+    try {
+      const errBody = (await resp.json()) as { error?: unknown };
+      if (typeof errBody.error === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(errBody.error)) {
+        errorCode = errBody.error;
+      }
+    } catch {
+      // ignore non-JSON body
+    }
+    console.warn('[GmailOAuth] Access token refresh failed:', errorCode);
+    return null;
+  }
 
   const data = (await resp.json()) as {
     access_token?: string;

@@ -651,6 +651,27 @@ function getStringField(doc: Record<string, unknown> | null, fieldName: string):
   return typeof val === 'string' ? val : '';
 }
 
+function getBooleanField(doc: Record<string, unknown> | null, fieldName: string): boolean {
+  const fields = doc?.fields as Record<string, { booleanValue?: boolean }> | undefined;
+  return fields?.[fieldName]?.booleanValue === true;
+}
+
+function getIntegerField(doc: Record<string, unknown> | null, fieldName: string): number {
+  const fields = doc?.fields as
+    | Record<string, { integerValue?: string | number; doubleValue?: number }>
+    | undefined;
+  const entry = fields?.[fieldName];
+  if (!entry) return 0;
+  if (entry.integerValue !== undefined) {
+    const parsed = Number(entry.integerValue);
+    return Number.isFinite(parsed) ? Math.floor(parsed) : 0;
+  }
+  if (typeof entry.doubleValue === 'number' && Number.isFinite(entry.doubleValue)) {
+    return Math.floor(entry.doubleValue);
+  }
+  return 0;
+}
+
 async function fetchFirestoreDoc(
   docPath: string,
   bearerToken?: string
@@ -675,6 +696,9 @@ async function resolveVerifiedCallerRole(user: VerifiedFirebaseUser): Promise<Ad
   if (!user.emailVerified) return null;
 
   const ownershipRes = await fetchFirestoreDoc('systemConfig/ownership', user.idToken);
+  if (ownershipRes.status === 429) {
+    return null;
+  }
   if (ownershipRes.status === 200) {
     const ownerUid = getStringField(ownershipRes.data, 'ownerUid');
     if (ownerUid && ownerUid === user.uid) {
@@ -699,10 +723,60 @@ async function resolveVerifiedCallerRole(user: VerifiedFirebaseUser): Promise<Ad
   return null;
 }
 
+interface BookAccessMeta {
+  status: string;
+  isPaid: boolean;
+}
+
+async function hasActivePaidEntitlement(
+  bookId: string,
+  caller: VerifiedFirebaseUser,
+  customerSuspendedCache: Map<string, boolean>,
+  entitlementCache: Map<string, boolean>
+): Promise<boolean> {
+  if (!caller.emailVerified || !caller.uid || !caller.idToken) return false;
+
+  if (entitlementCache.has(bookId)) {
+    return entitlementCache.get(bookId) === true;
+  }
+
+  let isSuspended = customerSuspendedCache.get(caller.uid);
+  if (isSuspended === undefined) {
+    const custRes = await fetchFirestoreDoc(`customers/${caller.uid}`, caller.idToken);
+    if (custRes.status === 429 || (custRes.status !== 200 && custRes.status !== 404)) {
+      entitlementCache.set(bookId, false);
+      return false;
+    }
+    isSuspended = custRes.status === 200 && getStringField(custRes.data, 'status') === 'suspended';
+    customerSuspendedCache.set(caller.uid, isSuspended);
+  }
+  if (isSuspended) {
+    entitlementCache.set(bookId, false);
+    return false;
+  }
+
+  const entId = `${bookId}_${caller.uid}`;
+  const entRes = await fetchFirestoreDoc(`bookEntitlements/${entId}`, caller.idToken);
+  if (entRes.status !== 200 || !entRes.data) {
+    entitlementCache.set(bookId, false);
+    return false;
+  }
+
+  const status = getStringField(entRes.data, 'status');
+  const expiresAtMs = getIntegerField(entRes.data, 'expiresAtMs');
+  const notExpired = expiresAtMs === 0 || expiresAtMs > Date.now();
+  const allowed = status === 'active' && notExpired;
+  entitlementCache.set(bookId, allowed);
+  return allowed;
+}
+
 async function canPublicReaderReadPath(
   parsed: ParsedStoragePath,
-  bookStatusCache: Map<string, string | null>,
-  authorExistsCache: Map<string, boolean>
+  bookMetaCache: Map<string, BookAccessMeta | null>,
+  authorExistsCache: Map<string, boolean>,
+  verifiedUser: VerifiedFirebaseUser | null,
+  customerSuspendedCache: Map<string, boolean>,
+  entitlementCache: Map<string, boolean>
 ): Promise<boolean> {
   if (parsed.category === 'authors') {
     if (authorExistsCache.has(parsed.entityId)) {
@@ -714,22 +788,38 @@ async function canPublicReaderReadPath(
     return exists;
   }
 
-  let status = bookStatusCache.get(parsed.entityId);
-  if (status === undefined) {
+  let meta = bookMetaCache.get(parsed.entityId);
+  if (meta === undefined) {
     const res = await fetchFirestoreDoc(`books/${parsed.entityId}`);
-    status = res.status === 200 ? getStringField(res.data, 'status') : null;
-    bookStatusCache.set(parsed.entityId, status);
+    meta =
+      res.status === 200 && res.data
+        ? {
+            status: getStringField(res.data, 'status'),
+            isPaid: getBooleanField(res.data, 'isPaid'),
+          }
+        : null;
+    bookMetaCache.set(parsed.entityId, meta);
   }
 
-  if (!status) return false;
+  if (!meta || !meta.status) return false;
+  // Cover artwork remains visible on the public library shelf for published/coming-soon books.
+  // Page thumbnails live under `books/{bookId}/thumbs/*` and MUST obey paid entitlement checks.
   if (
     parsed.category === 'covers' ||
-    parsed.subfolder === 'cover' ||
-    parsed.subfolder === 'thumbs'
+    parsed.subfolder === 'cover'
   ) {
-    return status === 'published' || status === 'coming-soon';
+    return meta.status === 'published' || meta.status === 'coming-soon';
   }
-  return status === 'published';
+  if (meta.status !== 'published') return false;
+  if (!meta.isPaid) return true;
+  if (!verifiedUser) return false;
+
+  return hasActivePaidEntitlement(
+    parsed.entityId,
+    verifiedUser,
+    customerSuspendedCache,
+    entitlementCache
+  );
 }
 
 function resolveCategoryExt(contentType: string, rawFileName: string): string {
@@ -1033,19 +1123,24 @@ Deno.serve(async (req: Request) => {
       Math.min(MAX_SIGN_TTL, Number.isFinite(requestedTtl) ? Math.floor(requestedTtl) : DEFAULT_SIGN_TTL)
     );
 
-    // Optional auth: if caller is verified staff, they can sign drafts/archived previews too.
+    // Optional auth: verify token once; staff can sign drafts/archived previews,
+    // and signed-in buyers can prove active entitlements for paid book assets.
+    let verifiedUser: VerifiedFirebaseUser | null = null;
     let isStaffViewer = false;
     const { token: maybeToken } = extractBearerToken(req);
     if (maybeToken) {
       const authRes = await verifyFirebaseIdToken(req);
       if (authRes.ok) {
+        verifiedUser = authRes.user;
         const role = await resolveVerifiedCallerRole(authRes.user);
         isStaffViewer = Boolean(role);
       }
     }
 
-    const bookStatusCache = new Map<string, string | null>();
+    const bookMetaCache = new Map<string, BookAccessMeta | null>();
     const authorExistsCache = new Map<string, boolean>();
+    const customerSuspendedCache = new Map<string, boolean>();
+    const entitlementCache = new Map<string, boolean>();
     const allowedPaths: string[] = [];
     const seen = new Set<string>();
 
@@ -1059,7 +1154,14 @@ Deno.serve(async (req: Request) => {
         }
         continue;
       }
-      const allowed = await canPublicReaderReadPath(parsed, bookStatusCache, authorExistsCache);
+      const allowed = await canPublicReaderReadPath(
+        parsed,
+        bookMetaCache,
+        authorExistsCache,
+        verifiedUser,
+        customerSuspendedCache,
+        entitlementCache
+      );
       if (allowed && !seen.has(parsed.path)) {
         seen.add(parsed.path);
         allowedPaths.push(parsed.path);

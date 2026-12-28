@@ -1,17 +1,19 @@
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { db } from './firebase';
+import { db, isFirestoreQuotaError } from './firebase';
 import { sanitizeBookId } from './sanitize';
 import { buildAnalyticsEventId, getDateKeyUTC } from './adminAnalytics';
 import type { AnalyticsEventType } from '../types';
 
 const SESSION_SEED_KEY = 'athar_anon_session_v1';
 const SENT_CACHE_KEY = 'athar_analytics_sent_v1';
+const ANALYTICS_QUOTA_COOLDOWN_MS = 60 * 1000;
 
 // In-memory cache as fallback when sessionStorage is blocked
 let memorySeed = '';
 const memorySent = new Set<string>();
 let cachedVisitorDay = '';
 let cachedVisitorKey = '';
+let quotaCooldownUntil = 0;
 
 function getSessionSeed(): string {
   try {
@@ -86,6 +88,7 @@ async function recordEvent(
   const safeBookId = sanitizeBookId(bookId);
   if (!safeBookId) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (Date.now() < quotaCooldownUntil) return;
 
   try {
     const dateKey = getDateKeyUTC(Date.now());
@@ -106,7 +109,10 @@ async function recordEvent(
       visitorKey,
       createdAt: serverTimestamp(),
     });
-  } catch {
+  } catch (err) {
+    if (isFirestoreQuotaError(err)) {
+      quotaCooldownUntil = Date.now() + ANALYTICS_QUOTA_COOLDOWN_MS;
+    }
     // Analytics must NEVER interrupt reading or surface errors to readers.
     // Already-exists errors on duplicate eventId are expected dedupe behavior.
   }
