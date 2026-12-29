@@ -316,10 +316,25 @@ export function AdminDashboard({
 
   const [toast, setToast] = useState<ToastState | null>(null);
 
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const showToast = useCallback(
     (message: string, kind: 'success' | 'error' | 'info' = 'info') => {
       setToast({ message, kind });
-      window.setTimeout(() => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
         setToast((prev) => (prev?.message === message ? null : prev));
       }, 4200);
     },
@@ -925,7 +940,7 @@ export function AdminDashboard({
       coverThumbUrl: builtin.coverThumbUrl || '',
       coverStoragePath: '',
       coverThumbStoragePath: '',
-      pdfUrl: builtin.pdfDownloadUrl || '',
+      pdfUrl: builtin.isPaid ? '' : builtin.pdfDownloadUrl || '',
       pdfStoragePath: '',
       pdfFilename: builtin.pdfFilename || '',
       wordmarkDarkUrl: builtin.wordmarkDarkUrl || '',
@@ -1091,9 +1106,16 @@ export function AdminDashboard({
   };
 
   const handleOpenDeleteBook = async (book: CmsBookRecord) => {
+    if (book.isPaid && actor?.role !== 'super_admin') {
+      showToast(
+        'حذف الكتب المدفوعة وملفاتها متاح للمالك الأساسي فقط. يمكنك أرشفة الكتاب بدلاً من ذلك.',
+        'info'
+      );
+      return;
+    }
     try {
       const [p, c] = await Promise.all([
-        listBookPages(book.id).catch((error) => {
+        listBookPages(book.id, { isPaid: Boolean(book.isPaid) }).catch((error) => {
           console.error('[AdminDashboard] Failed to load book pages:', error);
           return [];
         }),
@@ -1206,9 +1228,16 @@ export function AdminDashboard({
   };
 
   const handlePreviewExistingBook = async (book: CmsBookRecord) => {
+    if (book.isPaid && actor?.role !== 'super_admin') {
+      showToast(
+        'معاينة محتوى الكتب المدفوعة متاحة للمالك الأساسي فقط (أو لحساب يملك استحقاق شراء فعّال).',
+        'info'
+      );
+      return;
+    }
     try {
       const [p, c] = await Promise.all([
-        listBookPages(book.id),
+        listBookPages(book.id, { isPaid: Boolean(book.isPaid) }),
         listBookChapters(book.id),
       ]);
 

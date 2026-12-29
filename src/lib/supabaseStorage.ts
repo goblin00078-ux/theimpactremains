@@ -27,10 +27,10 @@ const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 const IMAGE_MIME_RE = /^image\/(webp|jpeg|png)$/i;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_FORMDATA_PDF_BYTES = 25 * 1024 * 1024;
-const MAX_PDF_BYTES = 150 * 1024 * 1024;
+const MAX_PDF_BYTES = 45 * 1024 * 1024; // 45 MB safe cap under Supabase Free 50 MB limit
 
-const DEFAULT_READ_EXPIRES_SECONDS = 60 * 60; // 1 hour
-const CACHE_SAFETY_MARGIN_MS = 5 * 60 * 1000; // Refresh 5 minutes before expiry
+const DEFAULT_READ_EXPIRES_SECONDS = 15 * 60; // 15 minutes max TTL
+const CACHE_SAFETY_MARGIN_MS = 2 * 60 * 1000; // Refresh 2 minutes before expiry
 
 export class StorageServiceError extends Error {
   code: string;
@@ -160,7 +160,7 @@ function validateFileBeforeUpload(
     if (sizeBytes > MAX_PDF_BYTES) {
       throw new StorageServiceError(
         'storage/quota-exceeded',
-        'حجم ملف PDF يتجاوز الحد الأقصى المسموح به (150 ميجابايت).'
+        'حجم ملف PDF يتجاوز الحد الأقصى المسموح به للرفعات الجديدة (45 ميجابايت) للبقاء ضمن حدود الخطة المجانية.'
       );
     }
     return {
@@ -561,6 +561,75 @@ export async function refreshExpiredSignedUrl(
   return signSupabaseReadUrl(clean, expiresInSeconds);
 }
 
+export type SignedUrlRefreshResult = {
+  url: string;
+  status: 'ok' | 'unauthorized' | 'forbidden' | 'error';
+  code?: string;
+};
+
+/**
+ * Re-signs a single Supabase Storage URL or canonical path with explicit auth/entitlement status.
+ * Used by FlipBook and PdfPageRenderer so expired 15-min URLs renew smoothly while 401/403 stops retrying immediately.
+ */
+export async function refreshSignedReadUrlWithStatus(
+  urlOrPath: string,
+  expiresInSeconds: number = DEFAULT_READ_EXPIRES_SECONDS
+): Promise<SignedUrlRefreshResult> {
+  const clean = resolveCanonicalStoragePath(urlOrPath, SUPABASE_URL, SUPABASE_BUCKET_NAME);
+  if (!clean) {
+    return { url: '', status: 'error', code: 'storage/invalid-path' };
+  }
+  const ownerUid = syncSignedUrlCacheOwner();
+  invalidateSignedUrlCache(clean);
+  const clampedTtl = Math.max(
+    60,
+    Math.min(DEFAULT_READ_EXPIRES_SECONDS, Math.floor(expiresInSeconds || DEFAULT_READ_EXPIRES_SECONDS))
+  );
+  try {
+    const res = await callEdgeFunction<{
+      urls?: Record<string, string>;
+      expiresIn?: number;
+    }>(
+      {
+        action: 'sign-read',
+        paths: [clean],
+        expiresIn: clampedTtl,
+      },
+      { requireAuth: false }
+    );
+    const signedUrl = (res.urls?.[clean] || '').trim();
+    if (!signedUrl || !signedUrl.startsWith('https://')) {
+      return { url: '', status: 'forbidden', code: 'storage/forbidden' };
+    }
+    const ttlMs =
+      (typeof res.expiresIn === 'number' && res.expiresIn > 0
+        ? Math.min(res.expiresIn, DEFAULT_READ_EXPIRES_SECONDS)
+        : clampedTtl) * 1000;
+    if ((auth.currentUser?.uid || 'anon') === ownerUid) {
+      signedUrlCache.set(clean, {
+        url: signedUrl,
+        expiresAtMs: Date.now() + ttlMs,
+      });
+    }
+    return { url: signedUrl, status: 'ok' };
+  } catch (err) {
+    const svcErr = err instanceof StorageServiceError ? err : null;
+    if (
+      svcErr?.status === 401 ||
+      svcErr?.code === 'storage/unauthenticated' ||
+      svcErr?.code === 'storage/token-expired' ||
+      svcErr?.code === 'storage/invalid-token' ||
+      svcErr?.code === 'storage/invalid-signature'
+    ) {
+      return { url: '', status: 'unauthorized', code: svcErr?.code };
+    }
+    if (svcErr?.status === 403 || svcErr?.code === 'storage/unauthorized') {
+      return { url: '', status: 'forbidden', code: svcErr?.code };
+    }
+    return { url: '', status: 'error', code: svcErr?.code || 'storage/unknown' };
+  }
+}
+
 export function invalidateSignedUrlCache(storagePath?: string): void {
   if (!storagePath) {
     signedUrlCache.clear();
@@ -572,11 +641,30 @@ export function invalidateSignedUrlCache(storagePath?: string): void {
 }
 
 /**
+ * Invalidates all cached signed read URLs for a book's protected content folders (pages, thumbs, pdf).
+ * Leaves public cover artwork intact.
+ */
+export function invalidateSignedUrlCacheByBook(bookId: string): void {
+  const safeId = (bookId || '').trim();
+  if (!safeId) return;
+  const prefixes = [
+    `books/${safeId}/pages/`,
+    `books/${safeId}/thumbs/`,
+    `books/${safeId}/pdf/`,
+  ];
+  for (const key of Array.from(signedUrlCache.keys())) {
+    if (prefixes.some((prefix) => key.startsWith(prefix))) {
+      signedUrlCache.delete(key);
+    }
+  }
+}
+
+/**
  * Unified upload helper for `covers`, `authors`, and `books` through `library-storage` Edge Function:
  * - Default (all images & PDFs <= 25 MB): sends `FormData` (`file`, `category`, `path`, `contentType`)
  *   with `Authorization: Bearer <firebaseIdToken>`. Never converts FormData to JSON and never sets
  *   `Content-Type` manually so the browser injects the proper multipart boundary.
- * - Large PDFs (> 25 MB, up to 150 MB): requests a short-lived Signed Upload URL from `library-storage`
+ * - Large PDFs (> 25 MB, up to 45 MB): requests a short-lived Signed Upload URL from `library-storage`
  *   and streams directly via PUT to stay within Edge Function memory limits.
  * - Always validates the Edge Function response and keeps canonical Storage Path separate from Signed URLs.
  */

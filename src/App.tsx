@@ -79,7 +79,7 @@ import {
   submitBookPurchaseRequest,
 } from './lib/cmsService';
 import { formatBookPrice } from './lib/bookPricing';
-import { invalidateSignedUrlCache } from './lib/supabaseStorage';
+import { invalidateSignedUrlCache, invalidateSignedUrlCacheByBook } from './lib/supabaseStorage';
 import { trackBookView, trackPageView, trackReadStart } from './lib/analyticsTracker';
 import { pageFlipAudio } from './lib/pageFlipAudio';
 import {
@@ -254,6 +254,8 @@ function ReaderApp() {
   const [cloudReady, setCloudReady] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const [unlockedBookIds, setUnlockedBookIds] = useState<string[]>([]);
+  const unlockedBookIdsRef = useRef<string[]>([]);
+  unlockedBookIdsRef.current = unlockedBookIds;
   const [pendingPurchaseBookIds, setPendingPurchaseBookIds] = useState<string[]>([]);
   const [customerSuspended, setCustomerSuspended] = useState(false);
   const [purchaseAccessUid, setPurchaseAccessUid] = useState<string | null>(null);
@@ -304,21 +306,104 @@ function ReaderApp() {
     adminViewRef.current = adminView;
   }, [adminView]);
 
-  const refreshMyPurchaseAccess = useCallback(async (uid: string) => {
-    const access = await loadMyPurchaseAccess(uid);
-    setCustomerSuspended(access.suspended);
-    setUnlockedBookIds(access.unlockedBookIds);
-    setPendingPurchaseBookIds(access.pendingBookIds);
-    setPurchaseAccessUid(uid);
-    hydratedPurchaseUidRef.current = uid;
-    if (access.errorCode === 'quota_exceeded') {
-      sonnerToast.warning(
-        'خدمة التحقق من المشتريات غير متاحة مؤقتاً بسبب بلوغ الحد اليومي المجاني.',
-        { duration: 5000 }
+  const lastPurchaseRefreshMsRef = useRef<number>(0);
+
+  const evictRevokedPaidBooks = useCallback(
+    (revokedBookIds: string[], message?: string) => {
+      const uniqueIds = Array.from(new Set(revokedBookIds.filter(Boolean)));
+      if (uniqueIds.length === 0) return;
+      const revokedSet = new Set(uniqueIds);
+      void clearPaidOfflineCaches(uniqueIds);
+      void import('./components/FlipBook')
+        .then((m) => {
+          for (const id of uniqueIds) {
+            m.clearDecodedImageCache(id);
+          }
+        })
+        .catch(() => {});
+      void import('./lib/pdfEngine')
+        .then((m) => {
+          m.clearPdfDocCache();
+        })
+        .catch(() => {});
+      for (const id of uniqueIds) {
+        invalidateSignedUrlCacheByBook(id);
+        loadedBookContentIdsRef.current.delete(id);
+      }
+      setCatalogBooks((prev) => {
+        const next = prev.map((b) =>
+          b.isPaid && revokedSet.has(b.id)
+            ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '' }
+            : b
+        );
+        setRuntimeCatalogBooks(next);
+        return next;
+      });
+      if (activeBookIdRef.current && revokedSet.has(activeBookIdRef.current)) {
+        setActiveBookId(null);
+        if (message) {
+          sonnerToast.error(message, { duration: 5000 });
+        }
+      }
+    },
+    []
+  );
+
+  const applyPurchaseAccessUpdate = useCallback(
+    (uid: string, access: Awaited<ReturnType<typeof loadMyPurchaseAccess>>) => {
+      const prevUnlocked = unlockedBookIdsRef.current;
+      const nextSet = new Set(access.unlockedBookIds);
+      const paidIds = catalogBooksRef.current.filter((b) => b.isPaid).map((b) => b.id);
+      if (access.suspended) {
+        evictRevokedPaidBooks(
+          paidIds,
+          'تم تعليق حسابك مؤقتاً وتم إيقاف الوصول إلى الكتب المدفوعة.'
+        );
+      } else {
+        const droppedPaid = prevUnlocked.filter(
+          (id) => !nextSet.has(id) && paidIds.includes(id)
+        );
+        if (droppedPaid.length > 0) {
+          evictRevokedPaidBooks(
+            droppedPaid,
+            'انتهى أو تم سحب استحقاق الوصول إلى هذا الكتاب المدفوع.'
+          );
+        }
+      }
+      setCustomerSuspended(access.suspended);
+      setUnlockedBookIds(access.unlockedBookIds);
+      setPendingPurchaseBookIds(access.pendingBookIds);
+      setPurchaseAccessUid(uid);
+      hydratedPurchaseUidRef.current = uid;
+      if (access.errorCode === 'quota_exceeded') {
+        sonnerToast.warning(
+          'خدمة التحقق من المشتريات غير متاحة مؤقتاً بسبب بلوغ الحد اليومي المجاني.',
+          { duration: 5000 }
+        );
+      }
+    },
+    [evictRevokedPaidBooks]
+  );
+
+  const handleReaderAccessDenied = useCallback(
+    (bookId: string) => {
+      const target = catalogBooksRef.current.find((b) => b.id === bookId);
+      if (target && !target.isPaid) return;
+      setUnlockedBookIds((prev) => prev.filter((id) => id !== bookId));
+      evictRevokedPaidBooks(
+        [bookId],
+        'انتهت صلاحية الوصول أو تم سحب الاستحقاق لهذا الكتاب. يرجى التحقق من حالة حسابك.'
       );
-    }
+    },
+    [evictRevokedPaidBooks]
+  );
+
+  const refreshMyPurchaseAccess = useCallback(async (uid: string) => {
+    lastPurchaseRefreshMsRef.current = Date.now();
+    const access = await loadMyPurchaseAccess(uid);
+    applyPurchaseAccessUpdate(uid, access);
     return access;
-  }, []);
+  }, [applyPurchaseAccessUpdate]);
 
   useEffect(() => {
     if (!user) {
@@ -328,30 +413,57 @@ function ReaderApp() {
       setPurchaseAccessUid(null);
       setPurchaseRegisteredKey(null);
       hydratedPurchaseUidRef.current = null;
+      lastPurchaseRefreshMsRef.current = 0;
       return;
     }
     if (adminView || hydratedPurchaseUidRef.current === user.uid) {
       return;
     }
     let cancelled = false;
+    lastPurchaseRefreshMsRef.current = Date.now();
     void loadMyPurchaseAccess(user.uid).then((access) => {
       if (cancelled) return;
-      setCustomerSuspended(access.suspended);
-      setUnlockedBookIds(access.unlockedBookIds);
-      setPendingPurchaseBookIds(access.pendingBookIds);
-      setPurchaseAccessUid(user.uid);
-      hydratedPurchaseUidRef.current = user.uid;
-      if (access.errorCode === 'quota_exceeded') {
-        sonnerToast.warning(
-          'خدمة التحقق من المشتريات غير متاحة مؤقتاً بسبب بلوغ الحد اليومي المجاني.',
-          { duration: 5000 }
-        );
-      }
+      applyPurchaseAccessUpdate(user.uid, access);
     });
     return () => {
       cancelled = true;
     };
-  }, [user, adminView]);
+  }, [user, adminView, applyPurchaseAccessUpdate]);
+
+  // Throttled mid-session entitlement & suspension re-check for signed-in paid-book readers.
+  // Skips anonymous users, admin panel, and free-only sessions to conserve Firestore free-tier quota.
+  useEffect(() => {
+    if (!user || adminView) return;
+    const uid = user.uid;
+    const shouldCheck = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+      const activeBook = activeBookIdRef.current
+        ? catalogBooksRef.current.find((b) => b.id === activeBookIdRef.current)
+        : null;
+      const hasRelevantPaidState =
+        unlockedBookIdsRef.current.length > 0 || Boolean(activeBook?.isPaid) || customerSuspended;
+      if (!hasRelevantPaidState) return false;
+      return Date.now() - lastPurchaseRefreshMsRef.current >= 60_000;
+    };
+    const triggerCheck = () => {
+      if (!shouldCheck()) return;
+      void refreshMyPurchaseAccess(uid);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') triggerCheck();
+    };
+    const onOnline = () => {
+      triggerCheck();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    const intervalId = window.setInterval(triggerCheck, 5 * 60 * 1000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      window.clearInterval(intervalId);
+    };
+  }, [user, adminView, customerSuspended, refreshMyPurchaseAccess]);
 
   const isUserEmailVerified = Boolean(user?.emailVerified);
   useEffect(() => {
@@ -485,7 +597,10 @@ function ReaderApp() {
       const [cloudEntries, displayCfg, publicAuthors] = await Promise.all([
         listPublicCatalogBooks({ useCache: !forceRefresh }),
         getLibraryDisplayConfig({ useCache: !forceRefresh }),
-        listAuthors({ useCache: !forceRefresh }).catch(() => [] as CmsAuthorRecord[]),
+        listAuthors({ useCache: !forceRefresh }).catch((err) => {
+          console.warn('[Catalog] Failed to load authors:', err instanceof Error ? err.message : err);
+          return [] as CmsAuthorRecord[];
+        }),
       ]);
       hasLoadedPublicCatalogRef.current = true;
       catalogDirtyRef.current = false;
@@ -560,7 +675,15 @@ function ReaderApp() {
           return next;
         });
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn(
+            '[Reader] Failed to load book content:',
+            requestedBookId,
+            err instanceof Error ? err.message : err
+          );
+        }
+      });
 
     return () => {
       cancelled = true;
@@ -1105,7 +1228,9 @@ function ReaderApp() {
         const next = { ...prev, ...patch };
         saveLocalPrefs(next);
         if (user && cloudReady) {
-          void saveCloudPreferences(user, next).catch(() => {});
+          void saveCloudPreferences(user, next).catch((err) => {
+            console.warn('[Sync] Failed to save reader preferences:', err instanceof Error ? err.message : err);
+          });
         }
         return next;
       });
@@ -1317,7 +1442,9 @@ function ReaderApp() {
         const next = exists ? prev.filter((id) => id !== bookId) : [...prev, bookId];
         saveLocalWishlist(next);
         if (user && cloudReady) {
-          void toggleCloudWishlist(user, bookId, !exists).catch(() => {});
+          void toggleCloudWishlist(user, bookId, !exists).catch((err) => {
+            console.warn('[Sync] Failed to update wishlist:', err instanceof Error ? err.message : err);
+          });
         }
         showToast(
           exists ? 'تمت إزالة الكتاب من قائمة «أرغب بقراءته»' : 'أُضيف إلى قائمة «أرغب بقراءته»',
@@ -1435,6 +1562,12 @@ function ReaderApp() {
       void clearPaidOfflineCaches(
         catalogBooksRef.current.filter((b) => b.isPaid).map((b) => b.id)
       );
+      void import('./components/FlipBook')
+        .then((m) => m.clearDecodedImageCache())
+        .catch(() => {});
+      void import('./lib/pdfEngine')
+        .then((m) => m.clearPdfDocCache())
+        .catch(() => {});
       setCatalogBooks((prev) => {
         const next = prev.map((b) =>
           b.isPaid
@@ -2323,6 +2456,7 @@ function ReaderApp() {
                   ? handleEnterFullscreenWithRails
                   : undefined
               }
+              onAccessDenied={handleReaderAccessDenied}
             />
           </Suspense>
         </div>

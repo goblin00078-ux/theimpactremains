@@ -18,7 +18,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
  *    - Never trusts client-provided bucket or full URLs.
  *    - Returns `{ storagePath, path, signedUrl, downloadUrl, expiresIn, sizeBytes, category }`.
  * 2) `application/json` POST:
- *    - `action: 'create-upload-url'` (for large PDFs > 25MB up to 150MB via signed PUT)
+ *    - `action: 'create-upload-url'` (for large PDFs > 25MB up to 45MB via signed PUT)
  *    - `action: 'sign-read'`         (generates short-lived Signed Read URLs with visibility checks)
  *    - `action: 'delete'`            (Admin / Super Admin only; canonical Storage Path required)
  *
@@ -98,11 +98,11 @@ const DANGEROUS_EXT_RE =
 const IMAGE_MIME_RE = /^image\/(webp|jpeg|png)$/i;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_FORMDATA_PDF_BYTES = 25 * 1024 * 1024;
-const MAX_PDF_BYTES = 150 * 1024 * 1024;
+const MAX_PDF_BYTES = 45 * 1024 * 1024; // 45 MB safe cap under Supabase Free 50 MB limit
 const MAX_SIGN_PATHS_PER_REQUEST = 100;
 const MIN_SIGN_TTL = 60;
-const MAX_SIGN_TTL = 60 * 60 * 24 * 7; // 7 days max
-const DEFAULT_SIGN_TTL = 60 * 60; // 1 hour
+const MAX_SIGN_TTL = 15 * 60; // 15 minutes hard cap
+const DEFAULT_SIGN_TTL = 15 * 60; // 15 minutes default
 
 type AdminRole = 'super_admin' | 'admin' | 'editor' | 'viewer';
 type StorageCategory = 'covers' | 'authors' | 'books';
@@ -306,7 +306,7 @@ function validateUploadConstraint(
     if (sizeBytes > limit) {
       return isDirectFormData
         ? 'حجم ملف PDF كبير جداً للرفع المباشر عبر FormData (الحد 25 ميجابايت). استخدم رابط الرفع الموقع.'
-        : 'حجم ملف PDF يتجاوز الحد الأقصى (150 ميجابايت).';
+        : 'حجم ملف PDF يتجاوز الحد الأقصى المسموح به للرفعات الجديدة (45 ميجابايت) للبقاء ضمن حدود الخطة المجانية.';
     }
     return null;
   }
@@ -680,12 +680,16 @@ async function fetchFirestoreDoc(
   if (bearerToken) {
     headers.Authorization = `Bearer ${bearerToken}`;
   }
-  const resp = await fetch(firestoreDocUrl(docPath), { headers });
-  if (!resp.ok) {
-    return { status: resp.status, data: null };
+  try {
+    const resp = await fetch(firestoreDocUrl(docPath), { headers });
+    if (!resp.ok) {
+      return { status: resp.status, data: null };
+    }
+    const data = (await resp.json()) as Record<string, unknown>;
+    return { status: resp.status, data };
+  } catch {
+    return { status: 503, data: null };
   }
-  const data = (await resp.json()) as Record<string, unknown>;
-  return { status: resp.status, data };
 }
 
 /**
@@ -696,14 +700,16 @@ async function resolveVerifiedCallerRole(user: VerifiedFirebaseUser): Promise<Ad
   if (!user.emailVerified) return null;
 
   const ownershipRes = await fetchFirestoreDoc('systemConfig/ownership', user.idToken);
-  if (ownershipRes.status === 429) {
-    return null;
-  }
   if (ownershipRes.status === 200) {
     const ownerUid = getStringField(ownershipRes.data, 'ownerUid');
     if (ownerUid && ownerUid === user.uid) {
       return 'super_admin';
     }
+  } else if (ownershipRes.status !== 403) {
+    // Fail closed on 404, 429, 5xx, network errors (503), or unexpected statuses.
+    // HTTP 403 is legitimately returned to editor/viewer accounts because firestore.rules
+    // restricts /systemConfig/ownership reads to owner/admin; fallback below never grants super_admin.
+    return null;
   }
 
   const roleRes = await fetchFirestoreDoc(`adminRoles/${user.uid}`, user.idToken);
@@ -770,13 +776,104 @@ async function hasActivePaidEntitlement(
   return allowed;
 }
 
+function isProtectedPaidBookContentPath(parsed: ParsedStoragePath): boolean {
+  // Protects ALL book content paths including 3-segment direct paths `books/{bookId}/{fileName}`
+  // while leaving public cover artwork (`books/{bookId}/cover/*` and `covers/{bookId}/*`) allowed.
+  return parsed.category === 'books' && parsed.subfolder !== 'cover';
+}
+
+type BookAccessMetaResult = {
+  status: number;
+  meta: BookAccessMeta | null;
+};
+
+async function fetchBookAccessMetaWithStatus(
+  bookId: string,
+  bookMetaCache: Map<string, BookAccessMeta | null>,
+  idToken?: string
+): Promise<BookAccessMetaResult> {
+  const res = await fetchFirestoreDoc(`books/${bookId}`, idToken);
+  const meta =
+    res.status === 200 && res.data
+      ? {
+          status: getStringField(res.data, 'status'),
+          isPaid: getBooleanField(res.data, 'isPaid'),
+        }
+      : null;
+  if (res.status === 200 || res.status === 404) {
+    bookMetaCache.set(bookId, meta);
+  }
+  return { status: res.status, meta };
+}
+
+async function fetchBookAccessMeta(
+  bookId: string,
+  bookMetaCache: Map<string, BookAccessMeta | null>,
+  idToken?: string
+): Promise<BookAccessMeta | null> {
+  if (bookMetaCache.has(bookId)) {
+    return bookMetaCache.get(bookId) ?? null;
+  }
+  const res = await fetchBookAccessMetaWithStatus(bookId, bookMetaCache, idToken);
+  return res.meta;
+}
+
+async function verifyNonOwnerCanMutateBookPath(
+  parsed: ParsedStoragePath,
+  bookMetaCache: Map<string, BookAccessMeta | null>,
+  idToken: string,
+  operationLabel: 'upload' | 'delete'
+): Promise<
+  | { ok: true; meta: BookAccessMeta }
+  | { ok: false; httpStatus: number; code: string; error: string }
+> {
+  const res = await fetchBookAccessMetaWithStatus(parsed.entityId, bookMetaCache, idToken);
+  if (res.status === 403) {
+    return {
+      ok: false,
+      httpStatus: 403,
+      code: 'book_lookup_forbidden',
+      error: 'لا تملك صلاحية التحقق من بيانات هذا الكتاب. تم رفض العملية لحماية المحتوى.',
+    };
+  }
+  if (res.status === 404) {
+    return {
+      ok: false,
+      httpStatus: 403,
+      code: 'book_not_found',
+      error: 'الكتاب غير موجود في قاعدة البيانات. احفظ بيانات الكتاب أولاً قبل رفع أو حذف ملفاته.',
+    };
+  }
+  if (res.status !== 200 || !res.meta) {
+    return {
+      ok: false,
+      httpStatus: 503,
+      code: 'book_lookup_unavailable',
+      error: 'تعذر التحقق من صلاحيات الكتاب حالياً. تم رفض العملية مؤقتاً لحماية المحتوى.',
+    };
+  }
+  if (res.meta.isPaid) {
+    return {
+      ok: false,
+      httpStatus: 403,
+      code: 'paid_book_owner_only',
+      error:
+        operationLabel === 'delete'
+          ? 'حذف ملفات الكتب المدفوعة متاح للمالك الأساسي فقط.'
+          : 'رفع أو استبدال ملفات الكتب المدفوعة متاح للمالك الأساسي فقط.',
+    };
+  }
+  return { ok: true, meta: res.meta };
+}
+
 async function canPublicReaderReadPath(
   parsed: ParsedStoragePath,
   bookMetaCache: Map<string, BookAccessMeta | null>,
   authorExistsCache: Map<string, boolean>,
   verifiedUser: VerifiedFirebaseUser | null,
   customerSuspendedCache: Map<string, boolean>,
-  entitlementCache: Map<string, boolean>
+  entitlementCache: Map<string, boolean>,
+  options?: { allowFreeDraftForStaff?: boolean }
 ): Promise<boolean> {
   if (parsed.category === 'authors') {
     if (authorExistsCache.has(parsed.entityId)) {
@@ -788,18 +885,11 @@ async function canPublicReaderReadPath(
     return exists;
   }
 
-  let meta = bookMetaCache.get(parsed.entityId);
-  if (meta === undefined) {
-    const res = await fetchFirestoreDoc(`books/${parsed.entityId}`);
-    meta =
-      res.status === 200 && res.data
-        ? {
-            status: getStringField(res.data, 'status'),
-            isPaid: getBooleanField(res.data, 'isPaid'),
-          }
-        : null;
-    bookMetaCache.set(parsed.entityId, meta);
-  }
+  const meta = await fetchBookAccessMeta(
+    parsed.entityId,
+    bookMetaCache,
+    options?.allowFreeDraftForStaff ? verifiedUser?.idToken : undefined
+  );
 
   if (!meta || !meta.status) return false;
   // Cover artwork remains visible on the public library shelf for published/coming-soon books.
@@ -808,10 +898,16 @@ async function canPublicReaderReadPath(
     parsed.category === 'covers' ||
     parsed.subfolder === 'cover'
   ) {
-    return meta.status === 'published' || meta.status === 'coming-soon';
+    if (meta.status === 'published' || meta.status === 'coming-soon') return true;
+    return Boolean(options?.allowFreeDraftForStaff);
   }
+  if (!meta.isPaid) {
+    if (meta.status === 'published') return true;
+    return Boolean(options?.allowFreeDraftForStaff);
+  }
+  // Paid book content: ONLY published + active non-expired entitlement for a non-suspended user.
+  // (super_admin bypass is handled explicitly by the caller before reaching this helper.)
   if (meta.status !== 'published') return false;
-  if (!meta.isPaid) return true;
   if (!verifiedUser) return false;
 
   return hasActivePaidEntitlement(
@@ -951,6 +1047,19 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(req, 400, { error: constraintErr });
     }
 
+    const bookMetaCache = new Map<string, BookAccessMeta | null>();
+    let targetBookMeta: BookAccessMeta | null = null;
+    if (isProtectedPaidBookContentPath(parsed) && role !== 'super_admin') {
+      const check = await verifyNonOwnerCanMutateBookPath(parsed, bookMetaCache, user.idToken, 'upload');
+      if (!check.ok) {
+        return jsonResponse(req, check.httpStatus, {
+          code: check.code,
+          error: check.error,
+        });
+      }
+      targetBookMeta = check.meta;
+    }
+
     const objectKey = toSafeObjectKey(parsed);
     const bytes = new Uint8Array(await fileEntry.arrayBuffer());
 
@@ -965,6 +1074,24 @@ Deno.serve(async (req: Request) => {
     if (uploadError) {
       return jsonResponse(req, 500, {
         error: uploadError.message || 'فشل رفع الملف إلى حاوية التخزين.',
+      });
+    }
+
+    // Never mint a signed read URL for paid book content unless caller is super_admin
+    const canMintReadUrl =
+      role === 'super_admin' ||
+      !isProtectedPaidBookContentPath(parsed) ||
+      targetBookMeta?.isPaid === false;
+
+    if (!canMintReadUrl) {
+      return jsonResponse(req, 200, {
+        storagePath: objectKey,
+        path: objectKey,
+        category: parsed.category,
+        signedUrl: '',
+        downloadUrl: '',
+        expiresIn: DEFAULT_SIGN_TTL,
+        sizeBytes: fileEntry.size,
       });
     }
 
@@ -1040,6 +1167,17 @@ Deno.serve(async (req: Request) => {
       return jsonResponse(req, 400, { error: constraintErr });
     }
 
+    if (isProtectedPaidBookContentPath(parsed) && role !== 'super_admin') {
+      const bookMetaCache = new Map<string, BookAccessMeta | null>();
+      const check = await verifyNonOwnerCanMutateBookPath(parsed, bookMetaCache, user.idToken, 'upload');
+      if (!check.ok) {
+        return jsonResponse(req, check.httpStatus, {
+          code: check.code,
+          error: check.error,
+        });
+      }
+    }
+
     const objectKey = toSafeObjectKey(parsed);
     const { data, error } = await supabaseAdmin.storage
       .from(STORAGE_BUCKET)
@@ -1091,6 +1229,17 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    if (isProtectedPaidBookContentPath(parsed) && role !== 'super_admin') {
+      const bookMetaCache = new Map<string, BookAccessMeta | null>();
+      const check = await verifyNonOwnerCanMutateBookPath(parsed, bookMetaCache, user.idToken, 'delete');
+      if (!check.ok) {
+        return jsonResponse(req, check.httpStatus, {
+          code: check.code,
+          error: check.error,
+        });
+      }
+    }
+
     const targetKeys = Array.from(new Set([parsed.path, toSafeObjectKey(parsed)]));
     const { error } = await supabaseAdmin.storage
       .from(STORAGE_BUCKET)
@@ -1123,19 +1272,30 @@ Deno.serve(async (req: Request) => {
       Math.min(MAX_SIGN_TTL, Number.isFinite(requestedTtl) ? Math.floor(requestedTtl) : DEFAULT_SIGN_TTL)
     );
 
-    // Optional auth: verify token once; staff can sign drafts/archived previews,
-    // and signed-in buyers can prove active entitlements for paid book assets.
+    // Optional auth: verify token once.
+    // Option (A) strict policy:
+    // - ONLY `super_admin` bypasses entitlement checks on paid books.
+    // - `admin`/`editor`/`viewer` may preview non-published FREE books, NEVER paid books without entitlement.
+    // - Verified buyers with active non-expired entitlements and non-suspended accounts may read paid books.
     let verifiedUser: VerifiedFirebaseUser | null = null;
-    let isStaffViewer = false;
+    let callerRole: AdminRole | null = null;
+    let authFailure: { status: number; code: string; error: string } | null = null;
     const { token: maybeToken } = extractBearerToken(req);
     if (maybeToken) {
       const authRes = await verifyFirebaseIdToken(req);
       if (authRes.ok) {
         verifiedUser = authRes.user;
-        const role = await resolveVerifiedCallerRole(authRes.user);
-        isStaffViewer = Boolean(role);
+        callerRole = await resolveVerifiedCallerRole(authRes.user);
+      } else {
+        authFailure = {
+          status: authRes.status,
+          code: authRes.code,
+          error: authRes.error,
+        };
       }
     }
+    const isSuperAdmin = callerRole === 'super_admin';
+    const allowFreeDraftForStaff = Boolean(callerRole);
 
     const bookMetaCache = new Map<string, BookAccessMeta | null>();
     const authorExistsCache = new Map<string, boolean>();
@@ -1147,7 +1307,7 @@ Deno.serve(async (req: Request) => {
     for (const raw of rawPaths) {
       const parsed = parseSafePath(raw);
       if (!parsed) continue;
-      if (isStaffViewer) {
+      if (isSuperAdmin) {
         if (!seen.has(parsed.path)) {
           seen.add(parsed.path);
           allowedPaths.push(parsed.path);
@@ -1160,7 +1320,8 @@ Deno.serve(async (req: Request) => {
         authorExistsCache,
         verifiedUser,
         customerSuspendedCache,
-        entitlementCache
+        entitlementCache,
+        { allowFreeDraftForStaff }
       );
       if (allowed && !seen.has(parsed.path)) {
         seen.add(parsed.path);
@@ -1169,7 +1330,14 @@ Deno.serve(async (req: Request) => {
     }
 
     if (allowedPaths.length === 0) {
+      if (authFailure) {
+        return jsonResponse(req, authFailure.status, {
+          code: authFailure.code,
+          error: authFailure.error,
+        });
+      }
       return jsonResponse(req, 403, {
+        code: 'forbidden',
         error: 'لا توجد مسارات مصرح بقراءتها.',
       });
     }

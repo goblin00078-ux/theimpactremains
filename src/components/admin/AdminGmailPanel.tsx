@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Mail, RefreshCw, Send, ShieldCheck } from 'lucide-react';
 import { getFreshFirebaseIdToken } from '../../lib/firebase';
 
-const WORKER_URL = 'https://theimpactremains.goblin00078.workers.dev';
+const WORKER_ORIGIN = 'https://theimpactremains.goblin00078.workers.dev';
+
+function getApiBase(): string {
+  if (typeof window !== 'undefined' && window.location.origin === WORKER_ORIGIN) {
+    return '';
+  }
+  return WORKER_ORIGIN;
+}
 
 type GmailStatus = {
   connected?: boolean;
@@ -15,34 +22,70 @@ export function AdminGmailPanel({ email }: { email: string }) {
   const [testing, setTesting] = useState(false);
   const [connected, setConnected] = useState(false);
   const [message, setMessage] = useState('');
+  const mountedRef = useRef(true);
+  const statusAbortRef = useRef<AbortController | null>(null);
 
-  const request = useCallback(async (path: string, method = 'GET') => {
-    const { token } = await getFreshFirebaseIdToken({
-      required: true,
-      forceRefresh: true,
-    });
-
-    const response = await fetch(`${WORKER_URL}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      ...(method === 'POST' ? { body: JSON.stringify({}) } : {}),
-    });
-
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.ok === false) {
-      throw new Error(data.message || data.error || 'تعذر تنفيذ الطلب.');
-    }
-    return data;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      statusAbortRef.current?.abort();
+      statusAbortRef.current = null;
+    };
   }, []);
 
+  const request = useCallback(
+    async (
+      path: string,
+      method = 'GET',
+      options?: { signal?: AbortSignal; forceRefresh?: boolean; hasRetried?: boolean }
+    ): Promise<Record<string, unknown>> => {
+      const { token } = await getFreshFirebaseIdToken({
+        required: true,
+        forceRefresh: options?.forceRefresh ?? false,
+      });
+
+      const response = await fetch(`${getApiBase()}${path}`, {
+        method,
+        signal: options?.signal,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        ...(method === 'POST' ? { body: JSON.stringify({}) } : {}),
+      });
+
+      if (response.status === 401 && !options?.hasRetried && !options?.signal?.aborted) {
+        return request(path, method, {
+          signal: options?.signal,
+          forceRefresh: true,
+          hasRetried: true,
+        });
+      }
+
+      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!response.ok || data.ok === false) {
+        throw new Error(String(data.message || data.error || 'تعذر تنفيذ الطلب.'));
+      }
+      return data;
+    },
+    []
+  );
+
   const refreshStatus = useCallback(async () => {
-    setLoading(true);
-    setMessage('');
+    statusAbortRef.current?.abort();
+    const controller = new AbortController();
+    statusAbortRef.current = controller;
+
+    if (mountedRef.current) {
+      setLoading(true);
+      setMessage('');
+    }
     try {
-      const data = (await request('/api/admin/gmail/status')) as GmailStatus;
+      const data = (await request('/api/admin/gmail/status', 'GET', {
+        signal: controller.signal,
+      })) as GmailStatus;
+      if (!mountedRef.current || controller.signal.aborted) return;
       setConnected(data.connected === true);
       setMessage(
         data.connected
@@ -50,6 +93,13 @@ export function AdminGmailPanel({ email }: { email: string }) {
           : 'لم يكتمل ربط Gmail بعد. ابدأ عملية الربط.'
       );
     } catch (error) {
+      if (
+        !mountedRef.current ||
+        controller.signal.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        return;
+      }
       setConnected(false);
       setMessage(
         error instanceof Error
@@ -57,7 +107,10 @@ export function AdminGmailPanel({ email }: { email: string }) {
           : 'تعذر التحقق من حالة Gmail.'
       );
     } finally {
-      setLoading(false);
+      if (mountedRef.current && statusAbortRef.current === controller) {
+        statusAbortRef.current = null;
+        setLoading(false);
+      }
     }
   }, [request]);
 
@@ -70,13 +123,15 @@ export function AdminGmailPanel({ email }: { email: string }) {
     setMessage('');
     try {
       const data = await request('/oauth/google/start', 'POST');
-      if (!data.authorizationUrl) {
+      if (!data.authorizationUrl || typeof data.authorizationUrl !== 'string') {
         throw new Error('لم يُرجع الخادم رابط موافقة Google.');
       }
       window.location.assign(data.authorizationUrl);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'تعذر بدء الربط.');
-      setLoading(false);
+      if (mountedRef.current) {
+        setMessage(error instanceof Error ? error.message : 'تعذر بدء الربط.');
+        setLoading(false);
+      }
     }
   };
 
@@ -85,13 +140,19 @@ export function AdminGmailPanel({ email }: { email: string }) {
     setMessage('');
     try {
       await request('/api/admin/gmail/test', 'POST');
-      setMessage(`تم إرسال رسالة الاختبار إلى ${email}.`);
+      if (mountedRef.current) {
+        setMessage(`تم إرسال رسالة الاختبار إلى ${email}.`);
+      }
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : 'فشل إرسال رسالة الاختبار.'
-      );
+      if (mountedRef.current) {
+        setMessage(
+          error instanceof Error ? error.message : 'فشل إرسال رسالة الاختبار.'
+        );
+      }
     } finally {
-      setTesting(false);
+      if (mountedRef.current) {
+        setTesting(false);
+      }
     }
   };
 

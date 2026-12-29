@@ -1,6 +1,6 @@
 import { buildCanonicalStoragePath } from './storagePaths';
 
-export const MAX_PDF_BYTES = 150 * 1024 * 1024; // 150 MB
+export const MAX_PDF_BYTES = 45 * 1024 * 1024; // 45 MB safe cap under Supabase Free 50 MB limit
 export const MIN_PDF_BYTES = 100; // Minimum realistic header+trailer size
 
 const PDF_SIGNATURE = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
@@ -52,7 +52,7 @@ export function validatePdfMetadata(input: {
   if (input.size > MAX_PDF_BYTES) {
     return {
       ok: false,
-      error: `حجم ملف PDF (${formatBytesAr(input.size)}) يتجاوز الحد الأقصى المسموح به (150 ميجابايت).`,
+      error: `حجم ملف PDF (${formatBytesAr(input.size)}) يتجاوز الحد الأقصى المسموح به للرفعات الجديدة (45 ميجابايت) للبقاء ضمن حدود الخطة المجانية.`,
     };
   }
   return { ok: true };

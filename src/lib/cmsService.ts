@@ -1635,14 +1635,20 @@ async function hydrateBookSignedUrls(
       ...r,
       coverUrl: (coverPath && signedMap.get(coverPath)) || r.coverUrl,
       coverThumbUrl: (thumbPath && signedMap.get(thumbPath)) || r.coverThumbUrl,
-      pdfUrl: pdfPath ? (signedMap.get(pdfPath) || '') : r.pdfUrl,
+      pdfUrl: pdfPath
+        ? (signedMap.get(pdfPath) || '')
+        : (r.isPaid ? '' : r.pdfUrl),
       isbnBarcodeUrl: (barcodePath && signedMap.get(barcodePath)) || r.isbnBarcodeUrl,
     };
   });
 }
 
-async function hydratePagesSignedUrls(pages: CmsBookPageRecord[]): Promise<CmsBookPageRecord[]> {
+async function hydratePagesSignedUrls(
+  pages: CmsBookPageRecord[],
+  options?: { isPaid?: boolean }
+): Promise<CmsBookPageRecord[]> {
   if (pages.length === 0) return pages;
+  const isPaidBook = Boolean(options?.isPaid);
   const paths: string[] = [];
   for (const p of pages) {
     const imgPath = resolveCanonicalStoragePath(p.storagePath)
@@ -1652,7 +1658,12 @@ async function hydratePagesSignedUrls(pages: CmsBookPageRecord[]): Promise<CmsBo
     if (imgPath) paths.push(imgPath);
     if (thumbPath) paths.push(thumbPath);
   }
-  if (paths.length === 0) return pages;
+  if (paths.length === 0) {
+    if (isPaidBook) {
+      return pages.map((p) => ({ ...p, imageUrl: '', thumbUrl: '' }));
+    }
+    return pages;
+  }
   const signedMap = await signSupabaseReadUrls(paths);
 
   return pages.map((p) => {
@@ -1662,8 +1673,8 @@ async function hydratePagesSignedUrls(pages: CmsBookPageRecord[]): Promise<CmsBo
       || extractSupabaseStoragePathFromUrl(p.thumbUrl);
     return {
       ...p,
-      imageUrl: imgPath ? (signedMap.get(imgPath) || '') : p.imageUrl,
-      thumbUrl: thumbPath ? (signedMap.get(thumbPath) || '') : p.thumbUrl,
+      imageUrl: imgPath ? (signedMap.get(imgPath) || '') : (isPaidBook ? '' : p.imageUrl),
+      thumbUrl: thumbPath ? (signedMap.get(thumbPath) || '') : (isPaidBook ? '' : p.thumbUrl),
     };
   });
 }
@@ -1935,7 +1946,7 @@ export async function loadPublicBookContent(
       }
 
       const [pages, chapters] = await Promise.all([
-        listBookPages(safeId, { useCache: useCache && !record.isPaid }),
+        listBookPages(safeId, { useCache: useCache && !record.isPaid, isPaid: Boolean(record.isPaid) }),
         listBookChapters(safeId, { useCache: useCache && !record.isPaid }),
       ]);
       const entry = convertCmsBookToLibraryEntry(record, pages, chapters);
@@ -2369,6 +2380,11 @@ export async function saveCatalogBook(
     pdfUrl: (() => {
       const cleanPdfStoragePath = sanitizeStoragePath(book.pdfStoragePath);
       const rawPdfUrl = sanitizeUrl(book.pdfUrl);
+      if (book.isPaid) {
+        // Paid books must never persist raw external/legacy or signed PDF URLs;
+        // read URLs are always minted dynamically on verified entitlement checks.
+        return '';
+      }
       if (
         cleanPdfStoragePath &&
         (extractSupabaseStoragePathFromUrl(rawPdfUrl) ||
@@ -2432,10 +2448,27 @@ export async function saveCatalogBook(
         loadedExistingData = existingData;
         const preservedCreatedBy =
           typeof existingData.createdBy === 'string' ? existingData.createdBy : actor.uid;
+        const preservePaidContentRefs =
+          existingData.isPaid === true && actor.role !== 'super_admin';
         effectivePatch = buildEffectiveCatalogPayload(
           {
             ...payload,
             createdBy: preservedCreatedBy,
+            ...(preservePaidContentRefs
+              ? {
+                  pdfStoragePath: String(existingData.pdfStoragePath || ''),
+                  pdfUrl: String(existingData.pdfUrl || ''),
+                  pdfFilename: String(existingData.pdfFilename || ''),
+                  totalPages:
+                    typeof existingData.totalPages === 'number'
+                      ? Math.floor(existingData.totalPages)
+                      : 0,
+                  printedPagesCount:
+                    typeof existingData.printedPagesCount === 'number'
+                      ? Math.floor(existingData.printedPagesCount)
+                      : 0,
+                }
+              : {}),
           },
           existingData
         );
@@ -2676,7 +2709,7 @@ export async function deleteCatalogBookAndFiles(
 
 export async function listBookPages(
   bookId: string,
-  options?: { useCache?: boolean }
+  options?: { useCache?: boolean; isPaid?: boolean }
 ): Promise<CmsBookPageRecord[]> {
   const safeId = sanitizeBookId(bookId);
   if (!safeId) return [];
@@ -2713,7 +2746,7 @@ export async function listBookPages(
           };
         })
         .sort((a, b) => a.pageNumber - b.pageNumber);
-      const hydrated = await hydratePagesSignedUrls(sorted);
+      const hydrated = await hydratePagesSignedUrls(sorted, { isPaid: options?.isPaid });
       if (useCache) {
         publicBookPagesCache.set(safeId, {
           value: hydrated,
@@ -3386,7 +3419,7 @@ export async function listActivePublicReleaseAlerts(options?: {
       const now = Date.now();
       const clockToleranceMs = 2 * 60 * 1000;
       const publishCutoff = Timestamp.fromMillis(now - clockToleranceMs);
-      const expiryCutoff = Timestamp.fromMillis(now);
+      const expiryCutoff = Timestamp.fromMillis(now + clockToleranceMs);
       const q = query(
         collection(db, 'releaseAlerts'),
         where('status', '==', 'published'),

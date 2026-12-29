@@ -6,7 +6,12 @@ export function triggerHaptic(pattern: 'light' | 'bookmark' | 'complete' = 'ligh
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
   if (typeof navigator.vibrate !== 'function') return;
   try {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
     if (pattern === 'bookmark') {
       navigator.vibrate([12, 32, 10]);
     } else if (pattern === 'complete') {

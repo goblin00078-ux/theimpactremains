@@ -1093,9 +1093,18 @@ service cloud.firestore {
 
     // Unified Public/CMS Book Catalog
     match /books/{bookId} {
+      function isParentBookExists() {
+        return exists(/databases/$(database)/documents/books/$(bookId));
+      }
+
       function isParentBookPublished() {
-        return exists(/databases/$(database)/documents/books/$(bookId))
+        return isParentBookExists()
           && get(/databases/$(database)/documents/books/$(bookId)).data.status == 'published';
+      }
+
+      function isParentBookPaid() {
+        return isParentBookExists()
+          && get(/databases/$(database)/documents/books/$(bookId)).data.get('isPaid', false) == true;
       }
 
       function isParentBookFree() {
@@ -1103,13 +1112,50 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/books/$(bookId)).data.get('isPaid', false) != true;
       }
 
-      // Paid book contents (pages & chapters) require either staff access (isViewer)
-      // or an active, non-expired entitlement for a non-suspended verified buyer.
-      // Note: change isViewer() to isAdmin() if editor/viewer roles should not bypass purchase.
+      function pricingFieldsUnchanged() {
+        return incoming().get('isPaid', false) == existing().get('isPaid', false)
+          && incoming().get('price', 0) == existing().get('price', 0)
+          && incoming().get('currency', '') == existing().get('currency', '')
+          && incoming().get('whatsappNumber', '') == existing().get('whatsappNumber', '');
+      }
+
+      function paidBookContentRefsUnchanged() {
+        return existing().get('isPaid', false) != true
+          || (
+            incoming().get('pdfStoragePath', '') == existing().get('pdfStoragePath', '')
+            && incoming().get('pdfUrl', '') == existing().get('pdfUrl', '')
+            && incoming().get('pdfFilename', '') == existing().get('pdfFilename', '')
+            && incoming().get('totalPages', 0) == existing().get('totalPages', 0)
+            && incoming().get('printedPagesCount', 0) == existing().get('printedPagesCount', 0)
+          );
+      }
+
+      function canManageBookContent() {
+        return isParentBookExists()
+          && (
+            isSoleOwner()
+            || (!isParentBookPaid() && isEditor())
+          );
+      }
+
+      function canDeleteBookContent() {
+        return isSoleOwner()
+          || (isParentBookExists() && !isParentBookPaid() && isAdmin());
+      }
+
+      // Option (A) strict policy:
+      // - No orphaned subcollection reads when parent book does not exist.
+      // - super_admin (isSoleOwner) has full access to all existing paid and free books.
+      // - admin/editor/viewer may preview FREE non-published books, NEVER paid books without entitlement.
+      // - Published paid book contents require an active, non-expired entitlement and non-suspended account.
       function canReadBookContents() {
-        return isViewer()
-          || isParentBookFree()
-          || (isParentBookPublished() && hasActiveBookEntitlement(bookId));
+        return isParentBookExists()
+          && (
+            isSoleOwner()
+            || (!isParentBookPaid() && isViewer())
+            || isParentBookFree()
+            || (isParentBookPublished() && hasActiveBookEntitlement(bookId))
+          );
       }
 
       allow get: if isValidBookId(bookId)
@@ -1126,6 +1172,14 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
+          isSoleOwner()
+          || (
+            incoming().get('isPaid', false) != true
+            && incoming().get('price', 0) == 0
+            && incoming().get('whatsappNumber', '') == ''
+          )
+        )
+        && (
           canPublishBooks()
           || incoming().status in ['draft', 'coming-soon']
         );
@@ -1137,6 +1191,7 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (isSoleOwner() || (pricingFieldsUnchanged() && paidBookContentRefsUnchanged()))
         && (
           isAdmin()
           || (
@@ -1150,7 +1205,8 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidBookId(bookId) && isAdmin();
+      allow delete: if isValidBookId(bookId)
+        && (isSoleOwner() || (existing().get('isPaid', false) != true && isAdmin()));
 
       // Dynamic per-book pages subcollection
       match /pages/{pageId} {
@@ -1163,20 +1219,20 @@ service cloud.firestore {
 
         allow create: if isValidBookId(bookId)
           && isValidId(pageId)
-          && isEditor()
+          && canManageBookContent()
           && isValidCatalogPage(incoming(), bookId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
 
         allow update: if isValidBookId(bookId)
           && isValidId(pageId)
-          && isEditor()
+          && canManageBookContent()
           && isValidCatalogPage(incoming(), bookId)
           && incoming().bookId == existing().bookId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
 
-        allow delete: if isValidBookId(bookId) && isValidId(pageId) && isAdmin();
+        allow delete: if isValidBookId(bookId) && isValidId(pageId) && canDeleteBookContent();
       }
 
       // Dynamic per-book table of contents subcollection
@@ -1190,20 +1246,20 @@ service cloud.firestore {
 
         allow create: if isValidBookId(bookId)
           && isValidId(chapterId)
-          && isEditor()
+          && canManageBookContent()
           && isValidCatalogChapter(incoming(), bookId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
 
         allow update: if isValidBookId(bookId)
           && isValidId(chapterId)
-          && isEditor()
+          && canManageBookContent()
           && isValidCatalogChapter(incoming(), bookId)
           && incoming().bookId == existing().bookId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
 
-        allow delete: if isValidBookId(bookId) && isValidId(chapterId) && isAdmin();
+        allow delete: if isValidBookId(bookId) && isValidId(chapterId) && canDeleteBookContent();
       }
     }
 

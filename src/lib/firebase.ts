@@ -115,9 +115,25 @@ export function isFirestoreQuotaError(error: unknown): boolean {
 export function isFirestoreNetworkError(error: unknown): boolean {
   if (!error) return false;
   const code = String((error as { code?: unknown } | null)?.code || '').toLowerCase();
-  if (code === 'unavailable' || code === 'deadline-exceeded') return true;
+  if (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'network-request-failed'
+  ) {
+    return true;
+  }
   const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-  return msg.includes('the client is offline') || msg.includes('failed to get document because');
+  return (
+    msg.includes('the client is offline') ||
+    msg.includes('failed to get document because') ||
+    msg.includes('could not reach cloud firestore backend') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed') ||
+    msg.includes('network error') ||
+    msg.includes('err_quic') ||
+    msg.includes('quic_network_idle_timeout') ||
+    msg.includes('quic_packet_write_error')
+  );
 }
 
 export function handleFirestoreError(
@@ -128,6 +144,14 @@ export function handleFirestoreError(
   if (isFirestoreQuotaError(error)) {
     console.warn('[Firestore quota exceeded]', { operationType, path });
     throw new Error('خدمة قاعدة البيانات غير متاحة مؤقتاً بسبب بلوغ الحد اليومي المجاني.');
+  }
+  if (isFirestoreNetworkError(error)) {
+    console.warn('[Firestore network error]', {
+      operationType,
+      path,
+      code: (error as { code?: unknown } | null)?.code ?? 'network',
+    });
+    throw new Error('تعذر الاتصال بقاعدة البيانات مؤقتاً. تحقق من اتصال الإنترنت وأعد المحاولة.');
   }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),

@@ -102,6 +102,30 @@ export async function inspectPdfFile(file: File): Promise<InspectedPdfResult> {
 const MAX_CACHED_DOCS = 3;
 const docCache = new Map<string, PDFDocumentProxy>();
 const inFlightLoads = new Map<string, Promise<PDFDocumentProxy>>();
+let docCacheEpoch = 0;
+
+/**
+ * Destroys cached remote PDF documents and clears in-memory handles.
+ * Bumps an epoch counter so any in-flight load started before clearing destroys itself instead of re-populating the cache.
+ */
+export function clearPdfDocCache(urlMatcher?: (url: string) => boolean): void {
+  docCacheEpoch += 1;
+  for (const [key, doc] of Array.from(docCache.entries())) {
+    if (!urlMatcher || urlMatcher(key)) {
+      docCache.delete(key);
+      void destroyPdfDocument(doc);
+    }
+  }
+  if (!urlMatcher) {
+    inFlightLoads.clear();
+  } else {
+    for (const key of Array.from(inFlightLoads.keys())) {
+      if (urlMatcher(key)) {
+        inFlightLoads.delete(key);
+      }
+    }
+  }
+}
 
 export async function openPdfFromUrl(url: string): Promise<PDFDocumentProxy> {
   const cleanUrl = (url || '').trim();
@@ -117,6 +141,7 @@ export async function openPdfFromUrl(url: string): Promise<PDFDocumentProxy> {
   const pending = inFlightLoads.get(cleanUrl);
   if (pending) return pending;
 
+  const startEpoch = docCacheEpoch;
   const loadPromise = (async () => {
     const pdfjs = await getPdfJs();
     const task = pdfjs.getDocument({
@@ -127,6 +152,10 @@ export async function openPdfFromUrl(url: string): Promise<PDFDocumentProxy> {
     });
     const doc = await task.promise;
     loadingTasks.set(doc, task);
+    if (docCacheEpoch !== startEpoch) {
+      void destroyPdfDocument(doc);
+      throw new Error('تم إلغاء تحميل مستند PDF لتغيّر صلاحية الوصول.');
+    }
     if (docCache.size >= MAX_CACHED_DOCS) {
       const oldestKey = docCache.keys().next().value;
       if (oldestKey) {
@@ -143,7 +172,9 @@ export async function openPdfFromUrl(url: string): Promise<PDFDocumentProxy> {
   try {
     return await loadPromise;
   } finally {
-    inFlightLoads.delete(cleanUrl);
+    if (inFlightLoads.get(cleanUrl) === loadPromise) {
+      inFlightLoads.delete(cleanUrl);
+    }
   }
 }
 

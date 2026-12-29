@@ -8,7 +8,7 @@ import {
   memo,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { ChevronLeft, ChevronRight, BookOpen, MoveRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, BookOpen, MoveRight, ShieldAlert } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { PAGE_ASPECT_RATIO, getPageImageUrl as defaultGetPageImageUrl, getPageThumbUrl as defaultGetPageThumbUrl } from '../data/bookData';
 import {
@@ -19,6 +19,7 @@ import {
 } from '../lib/bookPagination';
 import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import type { LibraryBookEntry, SpreadState } from '../types';
+import { refreshSignedReadUrlWithStatus } from '../lib/supabaseStorage';
 import { PdfPageRenderer } from './PdfPageRenderer';
 
 // Bounded in-memory decoded image cache keyed by `${bookId}:${page}` so books never collide
@@ -26,6 +27,31 @@ const MAX_CACHED_IMAGES = 28;
 const decodedImageCache = new Map<string, HTMLImageElement>();
 const inFlightPreloads = new Set<string>();
 const decodedReadyPages = new Set<string>();
+let decodedCacheEpoch = 0;
+
+/**
+ * Evicts decoded page images from memory (either for a single bookId or all books).
+ * Bumps an epoch counter so stale in-flight preloads never re-populate evicted entries.
+ */
+export function clearDecodedImageCache(bookId?: string): void {
+  decodedCacheEpoch += 1;
+  if (!bookId) {
+    decodedImageCache.clear();
+    decodedReadyPages.clear();
+    inFlightPreloads.clear();
+    return;
+  }
+  const prefix = `${bookId}:`;
+  for (const key of Array.from(decodedImageCache.keys())) {
+    if (key.startsWith(prefix)) decodedImageCache.delete(key);
+  }
+  for (const key of Array.from(decodedReadyPages)) {
+    if (key.startsWith(prefix)) decodedReadyPages.delete(key);
+  }
+  for (const key of Array.from(inFlightPreloads)) {
+    if (key.startsWith(prefix)) inFlightPreloads.delete(key);
+  }
+}
 
 function pageCacheKey(bookId: string, page: number): string {
   return `${bookId}:${page}`;
@@ -61,6 +87,7 @@ function preloadAndDecodePage(
   }
   if (inFlightPreloads.has(key)) return Promise.resolve();
 
+  const startEpoch = decodedCacheEpoch;
   inFlightPreloads.add(key);
   return new Promise<void>((resolve) => {
     const img = new Image();
@@ -70,7 +97,7 @@ function preloadAndDecodePage(
 
     const finalize = (ok: boolean) => {
       inFlightPreloads.delete(key);
-      if (ok) {
+      if (ok && decodedCacheEpoch === startEpoch) {
         touchCachedImage(key, img);
         decodedReadyPages.add(key);
       }
@@ -109,6 +136,7 @@ interface FlipBookProps {
   hideSideArrows?: boolean;
   showWatermark?: boolean;
   watermarkText?: string;
+  onAccessDenied?: (bookId: string) => void;
 }
 
 const SWIPE_HINT_STORAGE_KEY = 'yabqa_athar_swipe_hint_seen_v1';
@@ -330,6 +358,7 @@ const PageImage = memo(function PageImage({
   pdfUrl,
   priority = false,
   className = '',
+  onAccessDenied,
 }: {
   bookId: string;
   pageNumber: number | null;
@@ -339,6 +368,7 @@ const PageImage = memo(function PageImage({
   pdfUrl?: string;
   priority?: boolean;
   className?: string;
+  onAccessDenied?: (bookId: string) => void;
 }) {
   const key = pageNumber !== null ? pageCacheKey(bookId, pageNumber) : '';
   const isPreDecoded = pageNumber !== null && decodedReadyPages.has(key);
@@ -346,17 +376,42 @@ const PageImage = memo(function PageImage({
     key: string;
     loaded: boolean;
     failed: boolean;
+    denied: boolean;
     retryCount: number;
   }>(() => ({
     key,
     loaded: isPreDecoded,
     failed: false,
+    denied: false,
     retryCount: 0,
   }));
+  const [renewedUrlState, setRenewedUrlState] = useState<{
+    key: string;
+    sourceUrl: string;
+    url: string;
+  } | null>(null);
+  const attemptedUrlsRef = useRef<Set<string>>(new Set());
+  const lastRenewAtRef = useRef<number>(0);
+  const lastTrackedKeyRef = useRef<string>(key);
+  const mountedRef = useRef(true);
   const retryTimerRef = useRef<number | null>(null);
+
+  if (lastTrackedKeyRef.current !== key) {
+    lastTrackedKeyRef.current = key;
+    attemptedUrlsRef.current = new Set();
+    lastRenewAtRef.current = 0;
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const effectiveLoaded = isPreDecoded || (status.key === key && status.loaded);
   const effectiveFailed = status.key === key && status.failed;
+  const effectiveDenied = status.key === key && status.denied;
   const effectiveRetry = status.key === key ? status.retryCount : 0;
 
   useEffect(() => {
@@ -372,9 +427,37 @@ const PageImage = memo(function PageImage({
     return <div className={`h-full w-full bg-[#fbfaf7] ${className}`} />;
   }
 
-  const baseUrl = resolveImageUrl(pageNumber);
+  const resolvedBaseUrl = resolveImageUrl(pageNumber);
+  const baseUrl =
+    renewedUrlState &&
+    renewedUrlState.key === key &&
+    renewedUrlState.sourceUrl === resolvedBaseUrl
+      ? renewedUrlState.url
+      : resolvedBaseUrl;
+
   if (!baseUrl && pdfUrl) {
-    return <PdfPageRenderer pdfUrl={pdfUrl} pageNumber={pageNumber} className={className} />;
+    return (
+      <PdfPageRenderer
+        bookId={bookId}
+        pdfUrl={pdfUrl}
+        pageNumber={pageNumber}
+        className={className}
+        onAccessDenied={onAccessDenied}
+      />
+    );
+  }
+  if (effectiveDenied) {
+    return (
+      <div
+        className={`flex h-full w-full flex-col items-center justify-center gap-2.5 bg-[#fbfaf7] p-6 text-center text-[#5d5a55] ${className}`}
+      >
+        <ShieldAlert className="h-7 w-7 text-amber-700 opacity-80" />
+        <p className="font-display text-base">انتهت صلاحية الوصول</p>
+        <p className="max-w-[230px] text-[11px] leading-relaxed opacity-85">
+          انتهى استحقاق الوصول أو تم تعليق الحساب أو انتهت الجلسة.
+        </p>
+      </div>
+    );
   }
   if (effectiveFailed || !baseUrl) {
     return (
@@ -396,23 +479,54 @@ const PageImage = memo(function PageImage({
   const handleLoad = (img: HTMLImageElement) => {
     touchCachedImage(key, img);
     decodedReadyPages.add(key);
-    setStatus({ key, loaded: true, failed: false, retryCount: effectiveRetry });
+    setStatus({ key, loaded: true, failed: false, denied: false, retryCount: effectiveRetry });
   };
 
   const handleError = () => {
-    if (effectiveRetry < 2) {
-      const delay = effectiveRetry === 0 ? 400 : 1000;
+    decodedReadyPages.delete(key);
+    const now = Date.now();
+    const canAttemptRenewal =
+      !attemptedUrlsRef.current.has(baseUrl) &&
+      attemptedUrlsRef.current.size < 8 &&
+      (lastRenewAtRef.current === 0 || now - lastRenewAtRef.current >= 10_000);
+    if (canAttemptRenewal) {
+      attemptedUrlsRef.current.add(baseUrl);
+      lastRenewAtRef.current = now;
+      void refreshSignedReadUrlWithStatus(baseUrl).then((res) => {
+        if (!mountedRef.current) return;
+        if (res.status === 'ok' && res.url) {
+          if (res.url !== baseUrl) {
+            setRenewedUrlState({ key, sourceUrl: resolvedBaseUrl, url: res.url });
+            setStatus({ key, loaded: false, failed: false, denied: false, retryCount: 0 });
+            return;
+          }
+        } else if (res.status === 'unauthorized' || res.status === 'forbidden') {
+          if (retryTimerRef.current !== null) {
+            window.clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = null;
+          }
+          setStatus({ key, loaded: false, failed: true, denied: true, retryCount: effectiveRetry });
+          onAccessDenied?.(bookId);
+          return;
+        }
+        setStatus({ key, loaded: false, failed: true, denied: false, retryCount: effectiveRetry });
+      });
+      return;
+    }
+
+    if (effectiveRetry < 1) {
       retryTimerRef.current = window.setTimeout(() => {
         retryTimerRef.current = null;
         setStatus({
           key,
           loaded: false,
           failed: false,
+          denied: false,
           retryCount: effectiveRetry + 1,
         });
-      }, delay);
+      }, 600);
     } else {
-      setStatus({ key, loaded: false, failed: true, retryCount: effectiveRetry });
+      setStatus({ key, loaded: false, failed: true, denied: false, retryCount: effectiveRetry });
     }
   };
 
@@ -513,6 +627,87 @@ function BookmarkRibbon({ side }: { side: 'right' | 'left' }) {
  *    or authentic translucent matte reverse paper in single-page mode)
  *  - Curved cylindrical roll highlight & drop shadow along the folded crease
  */
+const OverlayPageImage = memo(function OverlayPageImage({
+  bookId,
+  pageNumber,
+  baseUrl,
+  className = '',
+  onAccessDenied,
+}: {
+  bookId: string;
+  pageNumber: number;
+  baseUrl: string;
+  className?: string;
+  onAccessDenied?: (bookId: string) => void;
+}) {
+  const [urlState, setUrlState] = useState<{ sourceUrl: string; url: string } | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const attemptedUrlsRef = useRef<Set<string>>(new Set());
+  const lastRenewAtRef = useRef<number>(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    attemptedUrlsRef.current = new Set();
+    lastRenewAtRef.current = 0;
+    setUrlState(null);
+    setHidden(false);
+  }, [bookId, pageNumber, baseUrl]);
+
+  const activeUrl =
+    urlState && urlState.sourceUrl === baseUrl ? urlState.url : baseUrl;
+
+  if (!activeUrl || hidden) {
+    return <div className="h-full w-full bg-[#fbfaf7]" />;
+  }
+
+  const handleError = () => {
+    const now = Date.now();
+    const canAttempt =
+      !attemptedUrlsRef.current.has(activeUrl) &&
+      attemptedUrlsRef.current.size < 8 &&
+      (lastRenewAtRef.current === 0 || now - lastRenewAtRef.current >= 10_000);
+    if (!canAttempt) {
+      setHidden(true);
+      return;
+    }
+    attemptedUrlsRef.current.add(activeUrl);
+    lastRenewAtRef.current = now;
+    void refreshSignedReadUrlWithStatus(activeUrl).then((res) => {
+      if (!mountedRef.current) return;
+      if (res.status === 'ok' && res.url && res.url !== activeUrl) {
+        setUrlState({ sourceUrl: baseUrl, url: res.url });
+        return;
+      }
+      if (res.status === 'unauthorized' || res.status === 'forbidden') {
+        setHidden(true);
+        onAccessDenied?.(bookId);
+        return;
+      }
+      setHidden(true);
+    });
+  };
+
+  return (
+    <img
+      src={activeUrl}
+      alt=""
+      decoding="sync"
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onError={handleError}
+      className={className}
+      style={{ transform: 'scaleX(-1)' }}
+    />
+  );
+});
+
 function FoldedLeafOverlay({
   bookId,
   W,
@@ -525,6 +720,7 @@ function FoldedLeafOverlay({
   pdfUrl,
   geom,
   translucentSingleBack = false,
+  onAccessDenied,
 }: {
   bookId: string;
   W: number;
@@ -537,6 +733,7 @@ function FoldedLeafOverlay({
   pdfUrl?: string;
   geom: PeelGeometry;
   translucentSingleBack?: boolean;
+  onAccessDenied?: (bookId: string) => void;
 }) {
   const diagSpan = Math.hypot(W, H) * 2.2;
   const flatClip = toClipPolygon(geom.flatPoly);
@@ -565,6 +762,7 @@ function FoldedLeafOverlay({
           resolveThumbUrl={resolveThumbUrl}
           pdfUrl={pdfUrl}
           priority
+          onAccessDenied={onAccessDenied}
         />
 
         {/* Soft ambient shadow cast onto flat resting sheet next to the fold crease */}
@@ -601,26 +799,22 @@ function FoldedLeafOverlay({
             <>
               <div className="absolute inset-0 bg-gradient-to-br from-[#faf8f2] via-[#f4f1ea] to-[#ebe7de]" />
               {frontPage && resolveImageUrl(frontPage) && (
-                <img
-                  src={resolveImageUrl(frontPage)}
-                  alt=""
-                  decoding="sync"
-                  draggable={false}
-                  referrerPolicy="no-referrer"
+                <OverlayPageImage
+                  bookId={bookId}
+                  pageNumber={frontPage}
+                  baseUrl={resolveImageUrl(frontPage)}
                   className="pointer-events-none h-full w-full select-none object-contain opacity-[0.14]"
-                  style={{ transform: 'scaleX(-1)' }}
+                  onAccessDenied={onAccessDenied}
                 />
               )}
             </>
           ) : backPage && resolveImageUrl(backPage) ? (
-            <img
-              src={resolveImageUrl(backPage)}
-              alt=""
-              decoding="sync"
-              draggable={false}
-              referrerPolicy="no-referrer"
+            <OverlayPageImage
+              bookId={bookId}
+              pageNumber={backPage}
+              baseUrl={resolveImageUrl(backPage)}
               className="pointer-events-none h-full w-full select-none object-contain"
-              style={{ transform: 'scaleX(-1)' }}
+              onAccessDenied={onAccessDenied}
             />
           ) : (
             <div className="h-full w-full bg-[#fbfaf7]" />
@@ -691,6 +885,7 @@ export function FlipBook({
   hideSideArrows = false,
   showWatermark = false,
   watermarkText,
+  onAccessDenied,
 }: FlipBookProps) {
   const activeBook = book ?? getBookById(DEFAULT_BOOK_ID);
   const activeBookId = activeBook?.id ?? DEFAULT_BOOK_ID;
@@ -1674,6 +1869,7 @@ export function FlipBook({
                   resolveImageUrl={resolveImageUrl}
                   resolveThumbUrl={resolveThumbUrl}
                   pdfUrl={activeBook?.pdfDownloadUrl}
+                  onAccessDenied={onAccessDenied}
                   alt={
                     effectiveLeftBase === 1
                       ? `غلاف كتاب ${activeBookTitle}`
@@ -1720,6 +1916,7 @@ export function FlipBook({
                   resolveImageUrl={resolveImageUrl}
                   resolveThumbUrl={resolveThumbUrl}
                   pdfUrl={activeBook?.pdfDownloadUrl}
+                  onAccessDenied={onAccessDenied}
                   alt={
                     effectiveRightBase === totalPages
                       ? `الغلاف الخلفي لكتاب ${activeBookTitle}`
@@ -1765,6 +1962,7 @@ export function FlipBook({
               resolveThumbUrl={resolveThumbUrl}
               pdfUrl={activeBook?.pdfDownloadUrl}
               geom={foldGeom}
+              onAccessDenied={onAccessDenied}
             />
           )}
         </div>
@@ -1835,6 +2033,7 @@ export function FlipBook({
             resolveImageUrl={resolveImageUrl}
             resolveThumbUrl={resolveThumbUrl}
             pdfUrl={activeBook?.pdfDownloadUrl}
+            onAccessDenied={onAccessDenied}
             alt={`صفحة ${underneathPage} من كتاب ${activeBookTitle}`}
           />
           {bookmarkedPages.has(underneathPage) && !active && <BookmarkRibbon side="left" />}
@@ -1856,6 +2055,7 @@ export function FlipBook({
             pdfUrl={activeBook?.pdfDownloadUrl}
             geom={foldGeom}
             translucentSingleBack={true}
+            onAccessDenied={onAccessDenied}
           />
         )}
       </div>

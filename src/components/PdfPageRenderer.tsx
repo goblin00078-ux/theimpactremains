@@ -1,24 +1,42 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { BookOpen, ExternalLink, Loader2 } from 'lucide-react';
+import { BookOpen, ExternalLink, Loader2, ShieldAlert } from 'lucide-react';
 import { openPdfFromUrl, renderPdfPageToCanvas } from '../lib/pdfEngine';
+import { refreshSignedReadUrlWithStatus } from '../lib/supabaseStorage';
 
 interface PdfPageRendererProps {
+  bookId?: string;
   pdfUrl: string;
   pageNumber: number;
   className?: string;
+  onAccessDenied?: (bookId: string) => void;
 }
+
+const RENEWAL_COOLDOWN_MS = 10_000;
+const MAX_RENEWAL_CYCLES = 8;
 
 /**
  * Renders a single page directly from a PDF URL onto a crisp Canvas.
- * Used cleanly as a fallback when a book has a PDF uploaded without pre-rendered WebP page images.
+ * Renews expired signed URLs across multiple 15-minute cycles with a cooldown
+ * and stops immediately on 401/403 without retry loops or resetting reading position.
  */
 export const PdfPageRenderer = memo(function PdfPageRenderer({
+  bookId = '',
   pdfUrl,
   pageNumber,
   className = '',
+  onAccessDenied,
 }: PdfPageRendererProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const attemptedUrlsRef = useRef<Set<string>>(new Set());
+  const lastRenewAtRef = useRef<number>(0);
+  const [activeUrl, setActiveUrl] = useState(pdfUrl);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'denied'>('loading');
+
+  useEffect(() => {
+    attemptedUrlsRef.current = new Set();
+    lastRenewAtRef.current = 0;
+    setActiveUrl(pdfUrl);
+  }, [pdfUrl]);
 
   useEffect(() => {
     let active = true;
@@ -27,7 +45,7 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
 
     (async () => {
       try {
-        const doc = await openPdfFromUrl(pdfUrl);
+        const doc = await openPdfFromUrl(activeUrl);
         if (!active || !canvasRef.current) return;
         if (pageNumber < 1 || pageNumber > doc.numPages) {
           setStatus('error');
@@ -38,7 +56,29 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
         await task.promise;
         if (active) setStatus('ready');
       } catch {
-        if (active) setStatus('error');
+        if (!active) return;
+        const now = Date.now();
+        const canAttempt =
+          !attemptedUrlsRef.current.has(activeUrl) &&
+          attemptedUrlsRef.current.size < MAX_RENEWAL_CYCLES &&
+          (lastRenewAtRef.current === 0 || now - lastRenewAtRef.current >= RENEWAL_COOLDOWN_MS);
+        if (canAttempt) {
+          attemptedUrlsRef.current.add(activeUrl);
+          lastRenewAtRef.current = now;
+          const renewed = await refreshSignedReadUrlWithStatus(activeUrl);
+          if (!active) return;
+          if (renewed.status === 'ok' && renewed.url) {
+            if (renewed.url !== activeUrl) {
+              setActiveUrl(renewed.url);
+              return;
+            }
+          } else if (renewed.status === 'unauthorized' || renewed.status === 'forbidden') {
+            setStatus('denied');
+            if (bookId) onAccessDenied?.(bookId);
+            return;
+          }
+        }
+        setStatus('error');
       }
     })();
 
@@ -46,11 +86,13 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
       active = false;
       cancelRender?.();
     };
-  }, [pdfUrl, pageNumber]);
+  }, [activeUrl, pageNumber, bookId, onAccessDenied]);
 
+  const isSignedSupabaseUrl = activeUrl.includes('/storage/v1/object/sign/');
   const safeHref =
-    pdfUrl.startsWith('https://') || pdfUrl.startsWith('/') || pdfUrl.startsWith('./')
-      ? pdfUrl
+    !isSignedSupabaseUrl &&
+    (activeUrl.startsWith('https://') || activeUrl.startsWith('/') || activeUrl.startsWith('./'))
+      ? activeUrl
       : '';
 
   return (
@@ -77,12 +119,23 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
           <span className="text-xs">جارٍ عرض الصفحة {pageNumber}...</span>
         </div>
       )}
+      {status === 'denied' && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 p-5 text-center text-[#5d5a55]">
+          <ShieldAlert className="h-7 w-7 text-amber-700 opacity-80" />
+          <p className="font-display text-base">انتهت صلاحية الوصول</p>
+          <p className="max-w-[240px] text-[11px] leading-relaxed opacity-85">
+            انتهى استحقاق الوصول أو تم تعليق الحساب أو انتهت الجلسة. يرجى تسجيل الدخول أو التحقق من حالة الحساب.
+          </p>
+        </div>
+      )}
       {status === 'error' && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 p-5 text-center text-[#5d5a55]">
           <BookOpen className="h-7 w-7 opacity-60" />
           <p className="font-display text-base">الصفحة {pageNumber}</p>
           <p className="max-w-[220px] text-[11px] leading-relaxed opacity-80">
-            تعذر عرض صفحة PDF مباشرة في القارئ. يمكنك فتح النسخة الكاملة مباشرة.
+            {isSignedSupabaseUrl
+              ? 'تعذر تحميل الصفحة مؤقتاً. تحقق من اتصالك بالإنترنت أو أعد المحاولة.'
+              : 'تعذر عرض صفحة PDF مباشرة في القارئ. يمكنك فتح النسخة الكاملة مباشرة.'}
           </p>
           {safeHref && (
             <a

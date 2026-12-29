@@ -58,6 +58,7 @@ import {
   type ActiveUploadHandle,
   type AdminActor,
 } from '../../lib/cmsService';
+import { isFirestoreNetworkError, isFirestoreQuotaError } from '../../lib/firebase';
 import { convertCmsBookToLibraryEntry, THEME_PALETTES } from '../../data/library';
 import { extractPageNumberHint, naturalCompareFilenames } from '../../lib/bookPagination';
 import { buildBookShareUrl } from '../../lib/routing';
@@ -242,16 +243,25 @@ export function AdminBookEditor({
   const [chapterSection, setChapterSection] = useState<'front' | 'chapter' | 'back'>('chapter');
   const [savingChapter, setSavingChapter] = useState(false);
 
+  const isSuperAdmin = actor.role === 'super_admin';
   const canEdit = canEditContent(actor.role);
   const canPublish = canPublishContent(actor.role, Boolean(actor.canPublish));
   const canArchiveOrDelete = canManageAdminActions(actor.role);
+  const canEditPricing = isSuperAdmin;
+  const isPaidLockedForActor = Boolean((initialBook?.isPaid ?? form.isPaid) && !isSuperAdmin);
 
   const loadSubcollections = useCallback(async (bookId: string) => {
     if (!bookId) return;
+    if (isPaidLockedForActor) {
+      setPages([]);
+      setChapters([]);
+      setLoadingSub(false);
+      return;
+    }
     setLoadingSub(true);
     try {
       const [loadedPages, loadedChapters] = await Promise.all([
-        listBookPages(bookId),
+        listBookPages(bookId, { isPaid: Boolean(initialBook?.isPaid ?? form.isPaid) }),
         listBookChapters(bookId),
       ]);
       setPages(loadedPages);
@@ -259,12 +269,19 @@ export function AdminBookEditor({
       if (loadedPages.length > 0) {
         setExpectedPageCount((prev) => Math.max(prev, loadedPages.length));
       }
-    } catch {
-      onToast('تعذر تحميل الصفحات أو الفهرس لهذا الكتاب.', 'error');
+    } catch (err) {
+      console.error('[AdminBookEditor] Failed to load subcollections:', bookId, err);
+      if (isFirestoreQuotaError(err)) {
+        onToast('تعذر تحميل الصفحات أو الفهرس مؤقتًا لبلوغ الحد اليومي المجاني للقراءات.', 'error');
+      } else if (isFirestoreNetworkError(err)) {
+        onToast('تعذر تحميل الصفحات أو الفهرس بسبب انقطاع أو بطء الاتصال بقاعدة البيانات.', 'error');
+      } else {
+        onToast('تعذر تحميل الصفحات أو الفهرس لهذا الكتاب.', 'error');
+      }
     } finally {
       setLoadingSub(false);
     }
-  }, [onToast]);
+  }, [onToast, isPaidLockedForActor, initialBook?.isPaid, form.isPaid]);
 
   useEffect(() => {
     if (initialBook?.id) {
@@ -371,18 +388,41 @@ export function AdminBookEditor({
 
     setSaving(true);
     try {
+      const effectiveIsPaid = canEditPricing ? form.isPaid : Boolean(initialBook?.isPaid ?? false);
+      const effectivePrice = canEditPricing
+        ? (effectiveIsPaid ? safePrice : 0)
+        : (initialBook?.price ?? 0);
+      const effectiveCurrency = canEditPricing
+        ? form.currency
+        : (initialBook?.currency ?? DEFAULT_CURRENCY);
+      const effectiveWhatsapp = canEditPricing
+        ? form.whatsappNumber
+        : (initialBook?.whatsappNumber ?? '');
       const saved = await saveCatalogBook(
         actor,
         {
           ...form,
-          price: form.isPaid ? safePrice : 0,
+          isPaid: effectiveIsPaid,
+          price: effectivePrice,
+          currency: effectiveCurrency,
+          whatsappNumber: effectiveWhatsapp,
+          ...(isPaidLockedForActor && initialBook
+            ? {
+                pdfStoragePath: initialBook.pdfStoragePath,
+                pdfUrl: initialBook.pdfUrl,
+                pdfFilename: initialBook.pdfFilename,
+                totalPages: initialBook.totalPages,
+                printedPagesCount: initialBook.printedPagesCount,
+              }
+            : {
+                totalPages: pages.length > 0 ? pages.length : form.totalPages,
+                printedPagesCount:
+                  form.printedPagesCount > 0 ? form.printedPagesCount : pages.length || form.totalPages,
+              }),
           id: safeId,
           slug: sanitizeBookIdDraft(form.slug || safeId) || safeId,
           keywords: parsedKeywords,
           status: nextStatus,
-          totalPages: pages.length > 0 ? pages.length : form.totalPages,
-          printedPagesCount:
-            form.printedPagesCount > 0 ? form.printedPagesCount : pages.length || form.totalPages,
         },
         isNew
       );
@@ -620,6 +660,10 @@ export function AdminBookEditor({
   };
 
   const handlePdfUpload = async (file: File | undefined) => {
+    if (isPaidLockedForActor) {
+      onToast('رفع أو استبدال ملفات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
+      return;
+    }
     if (!file) return;
     if (pdfUploadState === 'uploading' || pdfUploadState === 'validating' || pdfUploadState === 'saving') {
       onToast('يوجد ملف PDF قيد الرفع حالياً. انتظر اكتماله أو قم بإلغائه أولاً.', 'info');
@@ -777,6 +821,10 @@ export function AdminBookEditor({
   };
 
   const handleRemovePdfLink = async () => {
+    if (isPaidLockedForActor) {
+      onToast('إزالة أو تعديل ملفات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
+      return;
+    }
     if (!form.pdfUrl && !form.pdfStoragePath) return;
     const ok = window.confirm(
       'هل تريد فصل ملف PDF عن هذا الكتاب؟ لن يتم حذف أي صفحات صور مرفوعة مسبقاً.'
@@ -816,6 +864,10 @@ export function AdminBookEditor({
   };
 
   const handleConvertPdfToPages = async () => {
+    if (isPaidLockedForActor) {
+      onToast('تحويل صفحات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
+      return;
+    }
     const localFile = lastPdfFileRef.current;
     const remoteUrl = form.pdfUrl.trim();
     if (!localFile && !remoteUrl) {
@@ -987,6 +1039,10 @@ export function AdminBookEditor({
   };
 
   const handleBatchPagesUpload = async (fileList: FileList | null) => {
+    if (isPaidLockedForActor) {
+      onToast('رفع صفحات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
+      return;
+    }
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList).filter((f) => /^image\/(jpeg|png|webp)$/i.test(f.type));
     if (files.length === 0) {
@@ -1144,6 +1200,10 @@ export function AdminBookEditor({
   };
 
   const handleReplaceSinglePage = async (page: CmsBookPageRecord, file: File | undefined) => {
+    if (isPaidLockedForActor) {
+      onToast('استبدال صفحات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
+      return;
+    }
     if (!file || !form.id) return;
     if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
       onToast('صيغة الصورة غير مدعومة.', 'error');
@@ -1209,6 +1269,10 @@ export function AdminBookEditor({
   };
 
   const handleDeleteSinglePage = async (page: CmsBookPageRecord) => {
+    if (isPaidLockedForActor) {
+      onToast('حذف صفحات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
+      return;
+    }
     if (!window.confirm(`هل تريد حذف الصفحة رقم ${page.pageNumber} نهائياً؟`)) return;
     try {
       await deleteBookPage(actor, form.id, page);
@@ -1221,6 +1285,10 @@ export function AdminBookEditor({
   };
 
   const handleMovePage = async (index: number, direction: -1 | 1) => {
+    if (isPaidLockedForActor) {
+      onToast('إعادة ترتيب صفحات الكتب المدفوعة متاحة للمالك الأساسي فقط.', 'error');
+      return;
+    }
     const target = index + direction;
     if (target < 0 || target >= pages.length) return;
     const reordered = [...pages];
@@ -1238,6 +1306,10 @@ export function AdminBookEditor({
   };
 
   const handleSaveChapter = async () => {
+    if (isPaidLockedForActor) {
+      onToast('تعديل فهرس الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
+      return;
+    }
     if (!chapterTitle.trim()) {
       onToast('أدخل عنوان الفصل.', 'error');
       return;
@@ -1278,6 +1350,10 @@ export function AdminBookEditor({
   };
 
   const handleMoveChapter = async (index: number, direction: -1 | 1) => {
+    if (isPaidLockedForActor) {
+      onToast('إعادة ترتيب فهرس الكتب المدفوعة متاحة للمالك الأساسي فقط.', 'error');
+      return;
+    }
     const target = index + direction;
     if (target < 0 || target >= chapters.length) return;
     const reordered = [...chapters];
@@ -1295,6 +1371,10 @@ export function AdminBookEditor({
   };
 
   const handleDeleteChapter = async (ch: CmsChapterRecord) => {
+    if (isPaidLockedForActor) {
+      onToast('حذف فصول الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
+      return;
+    }
     if (!window.confirm(`حذف الفصل «${ch.title}» من الفهرس؟`)) return;
     try {
       await deleteBookChapter(actor, form.id, ch.id, ch.title);
@@ -1829,7 +1909,7 @@ export function AdminBookEditor({
                   >
                     <button
                       type="button"
-                      disabled={!canEdit}
+                      disabled={!canEdit || !canEditPricing}
                       onClick={() => {
                         setForm({
                           ...form,
@@ -1839,7 +1919,7 @@ export function AdminBookEditor({
                         });
                         setPriceInput('0');
                       }}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-60 ${
                         !form.isPaid
                           ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
                           : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -1849,7 +1929,7 @@ export function AdminBookEditor({
                     </button>
                     <button
                       type="button"
-                      disabled={!canEdit}
+                      disabled={!canEdit || !canEditPricing}
                       onClick={() =>
                         setForm({
                           ...form,
@@ -1857,7 +1937,7 @@ export function AdminBookEditor({
                           currency: form.currency || DEFAULT_CURRENCY,
                         })
                       }
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-60 ${
                         form.isPaid
                           ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
                           : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -1867,6 +1947,11 @@ export function AdminBookEditor({
                     </button>
                   </div>
                 </div>
+                {!canEditPricing && (
+                  <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                    إعدادات تسعير الكتاب ونوعه (مجاني / مدفوع) مقفولة ومتاحة للمالك الأساسي فقط.
+                  </p>
+                )}
 
                 {form.isPaid && (
                   <>
@@ -1879,11 +1964,11 @@ export function AdminBookEditor({
                         type="text"
                         inputMode="decimal"
                         dir="ltr"
-                        disabled={!canEdit}
+                        disabled={!canEdit || !canEditPricing}
                         value={priceInput}
                         onChange={(e) => setPriceInput(e.target.value)}
                         placeholder="0.00"
-                        className="font-mono-num w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                        className="font-mono-num w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
                       />
                     </div>
                     <div>
@@ -1891,10 +1976,10 @@ export function AdminBookEditor({
                         العملة
                       </label>
                       <select
-                        disabled={!canEdit}
+                        disabled={!canEdit || !canEditPricing}
                         value={form.currency || DEFAULT_CURRENCY}
                         onChange={(e) => setForm({ ...form, currency: e.target.value })}
-                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
                       >
                         {CURRENCY_OPTIONS.map((opt) => (
                           <option key={opt.code} value={opt.code}>
@@ -1912,7 +1997,7 @@ export function AdminBookEditor({
                       type="tel"
                       inputMode="tel"
                       dir="ltr"
-                      disabled={!canEdit}
+                      disabled={!canEdit || !canEditPricing}
                       value={form.whatsappNumber || ''}
                       onChange={(e) =>
                         setForm({ ...form, whatsappNumber: e.target.value })
@@ -2230,8 +2315,13 @@ export function AdminBookEditor({
               )}
             </div>
             <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
-              اسحب وأفلت ملف PDF هنا أو اختره من جهازك (حتى 150 ميجابايت). يدعم الإيقاف المؤقت والاستئناف وتحويل الصفحات تلقائياً للقارئ.
+              اسحب وأفلت ملف PDF هنا أو اختره من جهازك (حتى 45 ميجابايت للرفعات الجديدة حفاظاً على الخطة المجانية). يدعم الإيقاف المؤقت والاستئناف وتحويل الصفحات تلقائياً للقارئ.
             </p>
+            {isPaidLockedForActor && (
+              <p className="rounded-lg border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+                محتوى هذا الكتاب المدفوع وملفاته (الصفحات والفهرس وPDF) متاحة للمالك الأساسي فقط. يمكنك متابعة تعديل البيانات الوصفية المسموحة.
+              </p>
+            )}
 
             {/* Drop zone & primary action */}
             <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-elevated)]/70 px-4 py-5 text-center">
@@ -2430,8 +2520,9 @@ export function AdminBookEditor({
                   ) : (
                     <button
                       type="button"
+                      disabled={isPaidLockedForActor}
                       onClick={() => void handleConvertPdfToPages()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Layers className="h-3.5 w-3.5" />
                       تحويل صفحات PDF إلى صور للقارئ
@@ -2471,21 +2562,32 @@ export function AdminBookEditor({
                 </label>
                 <input
                   dir="ltr"
-                  value={form.pdfUrl}
+                  disabled={!canEdit || isPaidLockedForActor || form.isPaid}
+                  value={form.isPaid ? '' : form.pdfUrl}
                   onChange={(e) => setForm({ ...form, pdfUrl: e.target.value })}
-                  placeholder="https://..."
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  placeholder={
+                    form.isPaid
+                      ? 'الكتب المدفوعة تستخدم ملفات Supabase المحمية فقط ولا تقبل روابط خارجية'
+                      : 'https://...'
+                  }
+                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
                 />
+                {form.isPaid && (
+                  <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                    يُمنع ربط الكتاب المدفوع بروابط PDF خارجية؛ ارفع الملف إلى التخزين المحمي فقط (للمالك الأساسي).
+                  </p>
+                )}
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
                   اسم الملف عند التنزيل
                 </label>
                 <input
+                  disabled={!canEdit || isPaidLockedForActor}
                   value={form.pdfFilename}
                   onChange={(e) => setForm({ ...form, pdfFilename: e.target.value })}
                   placeholder="book-title.pdf"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
             </div>
@@ -2496,6 +2598,14 @@ export function AdminBookEditor({
       {/* TAB 3: PAGES */}
       {activeTab === 'pages' && (
         <div className="space-y-5">
+          {isPaidLockedForActor && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-600/35 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ink)]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                إدارة صفحات الكتب المدفوعة متاحة للمالك الأساسي فقط. تم تعطيل الرفع والاستبدال والترتيب والحذف لحسابك.
+              </span>
+            </div>
+          )}
           <div className="luxury-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
             <div className="space-y-1">
               <h3 className="text-sm font-bold text-[var(--ink)]">
@@ -2519,7 +2629,7 @@ export function AdminBookEditor({
               </label>
               <label
                 className={`admin-btn-primary cursor-pointer ${
-                  batchUploading ? 'pointer-events-none opacity-60' : ''
+                  batchUploading || isPaidLockedForActor ? 'pointer-events-none opacity-60' : ''
                 }`}
               >
                 <Upload className="h-3.5 w-3.5" />
@@ -2527,6 +2637,7 @@ export function AdminBookEditor({
                 <input
                   type="file"
                   multiple
+                  disabled={isPaidLockedForActor}
                   accept="image/jpeg,image/png,image/webp"
                   className="hidden"
                   onChange={(e) => {
@@ -2643,7 +2754,7 @@ export function AdminBookEditor({
                     <div className="flex items-center gap-0.5">
                       <button
                         type="button"
-                        disabled={idx === 0}
+                        disabled={idx === 0 || isPaidLockedForActor}
                         onClick={() => void handleMovePage(idx, -1)}
                         className="rounded p-1 text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30"
                         title="تقديم"
@@ -2652,7 +2763,7 @@ export function AdminBookEditor({
                       </button>
                       <button
                         type="button"
-                        disabled={idx === pages.length - 1}
+                        disabled={idx === pages.length - 1 || isPaidLockedForActor}
                         onClick={() => void handleMovePage(idx, 1)}
                         className="rounded p-1 text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30"
                         title="تأخير"
@@ -2662,12 +2773,17 @@ export function AdminBookEditor({
                     </div>
                     <div className="flex items-center gap-0.5">
                       <label
-                        className="cursor-pointer rounded p-1 text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                        className={`rounded p-1 text-[var(--ink-muted)] ${
+                          isPaidLockedForActor
+                            ? 'pointer-events-none opacity-30'
+                            : 'cursor-pointer hover:text-[var(--accent)]'
+                        }`}
                         title="استبدال الصورة"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                         <input
                           type="file"
+                          disabled={isPaidLockedForActor}
                           accept="image/jpeg,image/png,image/webp"
                           className="hidden"
                           onChange={(e) => {
@@ -2676,7 +2792,7 @@ export function AdminBookEditor({
                           }}
                         />
                       </label>
-                      {canArchiveOrDelete && (
+                      {canArchiveOrDelete && !isPaidLockedForActor && (
                         <button
                           type="button"
                           onClick={() => void handleDeleteSinglePage(page)}
@@ -2697,22 +2813,32 @@ export function AdminBookEditor({
 
       {/* TAB 4: CHAPTERS */}
       {activeTab === 'chapters' && (
-        <div className="grid gap-5 lg:grid-cols-3">
-          <div className="luxury-panel space-y-4 rounded-2xl p-5">
-            <h3 className="text-sm font-bold text-[var(--ink)]">
-              {editingChapterId ? 'تعديل فصل' : 'إضافة فصل جديد للفهرس'}
-            </h3>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
-                عنوان الفصل *
-              </label>
-              <input
-                value={chapterTitle}
-                onChange={(e) => setChapterTitle(e.target.value)}
-                placeholder="مثال: البدايات الأولى"
-                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-              />
+        <div className="space-y-4">
+          {isPaidLockedForActor && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-600/35 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ink)]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                إدارة فصول وفهرس الكتب المدفوعة متاحة للمالك الأساسي فقط. تم تعطيل الإضافة والتعديل والحذف لحسابك.
+              </span>
             </div>
+          )}
+          <div className="grid gap-5 lg:grid-cols-3">
+            <div className="luxury-panel space-y-4 rounded-2xl p-5">
+              <h3 className="text-sm font-bold text-[var(--ink)]">
+                {editingChapterId ? 'تعديل فصل' : 'إضافة فصل جديد للفهرس'}
+              </h3>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
+                  عنوان الفصل *
+                </label>
+                <input
+                  disabled={isPaidLockedForActor}
+                  value={chapterTitle}
+                  onChange={(e) => setChapterTitle(e.target.value)}
+                  placeholder="مثال: البدايات الأولى"
+                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
+                />
+              </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
@@ -2722,9 +2848,10 @@ export function AdminBookEditor({
                   type="number"
                   min={1}
                   max={2000}
+                  disabled={isPaidLockedForActor}
                   value={chapterPdfPage}
                   onChange={(e) => setChapterPdfPage(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)]"
+                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
               <div>
@@ -2735,9 +2862,10 @@ export function AdminBookEditor({
                   type="number"
                   min={0}
                   max={2000}
+                  disabled={isPaidLockedForActor}
                   value={chapterPrintedPage}
                   onChange={(e) => setChapterPrintedPage(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)]"
+                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
             </div>
@@ -2746,11 +2874,12 @@ export function AdminBookEditor({
                 القسم
               </label>
               <select
+                disabled={isPaidLockedForActor}
                 value={chapterSection}
                 onChange={(e) =>
                   setChapterSection(e.target.value as 'front' | 'chapter' | 'back')
                 }
-                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)]"
+                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <option value="front">مقدمة / تمهيد</option>
                 <option value="chapter">فصل رئيسي</option>
@@ -2761,8 +2890,8 @@ export function AdminBookEditor({
               <button
                 type="button"
                 onClick={() => void handleSaveChapter()}
-                disabled={savingChapter}
-                className="admin-btn-primary flex-1 !py-2"
+                disabled={savingChapter || isPaidLockedForActor}
+                className="admin-btn-primary flex-1 !py-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {editingChapterId ? 'تحديث الفصل' : 'إضافة للفهرس'}
@@ -2811,7 +2940,7 @@ export function AdminBookEditor({
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
-                        disabled={idx === 0}
+                        disabled={idx === 0 || isPaidLockedForActor}
                         onClick={() => void handleMoveChapter(idx, -1)}
                         className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30"
                       >
@@ -2819,7 +2948,7 @@ export function AdminBookEditor({
                       </button>
                       <button
                         type="button"
-                        disabled={idx === chapters.length - 1}
+                        disabled={idx === chapters.length - 1 || isPaidLockedForActor}
                         onClick={() => void handleMoveChapter(idx, 1)}
                         className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30"
                       >
@@ -2827,6 +2956,7 @@ export function AdminBookEditor({
                       </button>
                       <button
                         type="button"
+                        disabled={isPaidLockedForActor}
                         onClick={() => {
                           setEditingChapterId(ch.id);
                           setChapterTitle(ch.title);
@@ -2834,11 +2964,11 @@ export function AdminBookEditor({
                           setChapterPrintedPage(ch.printedPage);
                           setChapterSection(ch.section);
                         }}
-                        className="rounded-lg px-2 py-1 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                        className="rounded-lg px-2 py-1 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         تعديل
                       </button>
-                      {canArchiveOrDelete && (
+                      {canArchiveOrDelete && !isPaidLockedForActor && (
                         <button
                           type="button"
                           onClick={() => void handleDeleteChapter(ch)}
@@ -2852,6 +2982,7 @@ export function AdminBookEditor({
                 ))}
               </div>
             )}
+          </div>
           </div>
         </div>
       )}

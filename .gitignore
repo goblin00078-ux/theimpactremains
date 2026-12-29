@@ -16,3 +16,5 @@ supabase/.temp/
 *.bak
 *.backup
 *.debug.bak
+.local-backups/
+.local-docs/
