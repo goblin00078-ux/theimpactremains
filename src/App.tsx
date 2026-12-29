@@ -69,6 +69,7 @@ import {
   DEFAULT_FEATURED_LIMIT,
   DEFAULT_SHELVES_PER_PAGE,
   buildPurchaseKey,
+  fetchMyAdminAccess,
   getLibraryDisplayConfig,
   listActivePublicReleaseAlerts,
   listAuthors,
@@ -201,7 +202,9 @@ function ReaderApp() {
   const [catalogAuthors, setCatalogAuthors] = useState<CmsAuthorRecord[]>([]);
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [purchaseGateBook, setPurchaseGateBook] = useState<LibraryBookEntry | null>(null);
-  const [isAdminUser] = useState<boolean>(false);
+  const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
+  const checkedAdminUidRef = useRef<string | null>(null);
+  const adminCheckSeqRef = useRef<number>(0);
   const adminViewRef = useRef<boolean>(adminView);
   const hasLoadedPublicCatalogRef = useRef(false);
   const hasLoadedReleaseAlertsRef = useRef(false);
@@ -349,6 +352,44 @@ function ReaderApp() {
       cancelled = true;
     };
   }, [user, adminView]);
+
+  const isUserEmailVerified = Boolean(user?.emailVerified);
+  useEffect(() => {
+    if (authLoading) {
+      return;
+    }
+    if (!user || !isUserEmailVerified) {
+      adminCheckSeqRef.current += 1;
+      checkedAdminUidRef.current = null;
+      setIsAdminUser(false);
+      return;
+    }
+    if (adminView || checkedAdminUidRef.current === user.uid) {
+      return;
+    }
+    setIsAdminUser(false);
+    const uid = user.uid;
+    const seq = ++adminCheckSeqRef.current;
+    let active = true;
+    void fetchMyAdminAccess(user, { includePendingFlows: false })
+      .then((res) => {
+        if (!active || seq !== adminCheckSeqRef.current) return;
+        checkedAdminUidRef.current = uid;
+        // UX-only button visibility; viewer is withheld pending isViewer vs isAdmin read-access review.
+        const allowed =
+          res.status === 'active' &&
+          (res.role === 'super_admin' || res.role === 'admin' || res.role === 'editor');
+        setIsAdminUser(allowed);
+      })
+      .catch(() => {
+        if (!active || seq !== adminCheckSeqRef.current) return;
+        checkedAdminUidRef.current = uid;
+        setIsAdminUser(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, isUserEmailVerified, authLoading, adminView]);
 
   const purchaseAccessReady = !authLoading && (!user || purchaseAccessUid === user.uid);
 
@@ -910,6 +951,13 @@ function ReaderApp() {
         const seq = ++authSessionSeqRef.current;
         if (!mounted) return;
         setUser(nextUser);
+        if (!nextUser || !nextUser.emailVerified || nextUser.uid !== checkedAdminUidRef.current) {
+          adminCheckSeqRef.current += 1;
+          if (!nextUser || !nextUser.emailVerified) {
+            checkedAdminUidRef.current = null;
+          }
+          setIsAdminUser(false);
+        }
         setEmailVerifiedStatus(
           nextUser
             ? `emailVerified = ${String(nextUser.emailVerified)}`
@@ -1396,6 +1444,9 @@ function ReaderApp() {
         setRuntimeCatalogBooks(next);
         return next;
       });
+      adminCheckSeqRef.current += 1;
+      checkedAdminUidRef.current = null;
+      setIsAdminUser(false);
       setPurchasePhone('');
       setPurchaseRegisteredKey(null);
       await signOutReader();

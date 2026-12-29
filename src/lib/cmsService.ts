@@ -139,7 +139,9 @@ const publicBookChaptersCache = new Map<string, PublicCacheEntry<CmsChapterRecor
 const inFlightBookChapters = new Map<string, Promise<CmsChapterRecord[]>>();
 
 // Concurrent single-flight deduplication ONLY (zero TTL caching across calls).
+// Strictly separate maps so lightweight button checks never share promises with AdminDashboard.
 const inFlightAdminAccessByUid = new Map<string, Promise<ResolvedAdminAccess>>();
+const inFlightLightAdminAccessByUid = new Map<string, Promise<ResolvedAdminAccess>>();
 
 export function invalidatePublicDisplayConfigCache(): void {
   publicDisplayConfigCache = null;
@@ -371,7 +373,10 @@ async function fetchPendingInviteForUser(user: User): Promise<AdminInviteRecord 
  * Resolves the verified caller's RBAC access strictly from Firestore ownership/roles.
  * Zero hardcoded emails, zero localStorage/sessionStorage trust, zero first-user auto-claim.
  */
-export async function fetchMyAdminAccess(user: User | null): Promise<ResolvedAdminAccess> {
+export async function fetchMyAdminAccess(
+  user: User | null,
+  options?: { includePendingFlows?: boolean }
+): Promise<ResolvedAdminAccess> {
   if (!user) {
     return {
       role: null,
@@ -395,9 +400,14 @@ export async function fetchMyAdminAccess(user: User | null): Promise<ResolvedAdm
     };
   }
 
+  const includePendingFlows = options?.includePendingFlows !== false;
+  const inFlightMap = includePendingFlows
+    ? inFlightAdminAccessByUid
+    : inFlightLightAdminAccessByUid;
+
   // Single-flight deduplication only: concurrent callers share the live Firestore read,
   // and the promise is removed immediately on completion (no permission caching).
-  const existingInFlight = inFlightAdminAccessByUid.get(user.uid);
+  const existingInFlight = inFlightMap.get(user.uid);
   if (existingInFlight) {
     return existingInFlight;
   }
@@ -524,30 +534,32 @@ export async function fetchMyAdminAccess(user: User | null): Promise<ResolvedAdm
     }
 
     let pendingTransfer: OwnershipTransferRecord | null = null;
-    const userEmailLower = (user.email || '').trim().toLowerCase();
-    if (resolved.isSoleOwner) {
-      pendingTransfer = await fetchActiveOwnershipTransfer();
-    } else if (!ownershipNetworkError && !ownershipQuotaError && !roleQuotaError) {
-      const transfer = await fetchActiveOwnershipTransfer();
-      if (
-        transfer &&
-        transfer.toEmail.toLowerCase() === userEmailLower &&
-        (transfer.status === 'pending_recipient' || transfer.status === 'accepted_by_recipient') &&
-        transfer.expiresAtMs > Date.now()
-      ) {
-        pendingTransfer = transfer;
-      }
-    }
-
     let pendingInvite: AdminInviteRecord | null = null;
-    if (
-      !resolved.role &&
-      resolved.status === 'none' &&
-      !roleNetworkError &&
-      !roleQuotaError &&
-      !ownershipQuotaError
-    ) {
-      pendingInvite = await fetchPendingInviteForUser(user);
+    if (includePendingFlows) {
+      const userEmailLower = (user.email || '').trim().toLowerCase();
+      if (resolved.isSoleOwner) {
+        pendingTransfer = await fetchActiveOwnershipTransfer();
+      } else if (!ownershipNetworkError && !ownershipQuotaError && !roleQuotaError) {
+        const transfer = await fetchActiveOwnershipTransfer();
+        if (
+          transfer &&
+          transfer.toEmail.toLowerCase() === userEmailLower &&
+          (transfer.status === 'pending_recipient' || transfer.status === 'accepted_by_recipient') &&
+          transfer.expiresAtMs > Date.now()
+        ) {
+          pendingTransfer = transfer;
+        }
+      }
+
+      if (
+        !resolved.role &&
+        resolved.status === 'none' &&
+        !roleNetworkError &&
+        !roleQuotaError &&
+        !ownershipQuotaError
+      ) {
+        pendingInvite = await fetchPendingInviteForUser(user);
+      }
     }
 
     return {
@@ -563,10 +575,10 @@ export async function fetchMyAdminAccess(user: User | null): Promise<ResolvedAdm
       },
     };
   })().finally(() => {
-    inFlightAdminAccessByUid.delete(user.uid);
+    inFlightMap.delete(user.uid);
   });
 
-  inFlightAdminAccessByUid.set(user.uid, run);
+  inFlightMap.set(user.uid, run);
   return run;
 }
 
