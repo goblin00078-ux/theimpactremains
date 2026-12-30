@@ -1782,12 +1782,17 @@ function ReaderApp() {
                   </div>
                 </div>
     <div className="min-w-0">
-      <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/10 px-2.5 py-0.5 text-[10px] font-bold text-[var(--accent)]">
-        <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-        كتاب مدفوع
-      </div>
-      <div className="mb-1 inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--ink-muted)]">
-        الإصدار {purchaseGateDisplayBook.orderNumber || "—"}
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/25 bg-[var(--accent)]/10 px-3 py-1 text-[10px] font-bold text-[var(--accent)]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+          كتاب مدفوع
+        </div>
+        <div className="inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-1 text-[10px] font-bold text-[var(--ink-muted)]">
+          الإصدار {purchaseGateDisplayBook.orderNumber || "—"}
+        </div>
+        <div className="inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-1 text-[10px] font-bold text-[var(--ink-muted)]">
+          التصنيف: {purchaseGateDisplayBook.category?.trim() || "غير مصنف"}
+        </div>
       </div>
       <h2
         id="purchase-modal-title"
