@@ -2600,9 +2600,9 @@ export function AdminBookEditor({
         <div className="space-y-5">
           {isPaidLockedForActor && (
             <div className="flex items-start gap-2.5 rounded-xl border border-amber-600/35 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ink)]">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
               <span>
-                إدارة صفحات الكتب المدفوعة متاحة للمالك الأساسي فقط. تم تعطيل الرفع والاستبدال والترتيب والحذف لحسابك.
+                محتوى الكتاب المدفوع وملفاته (الصفحات والفهرس وPDF) متاحة للمالك الأساسي فقط. تم تعطيل الرفع والاستبدال والترتيب والحذف لحسابك، مع استمرار إمكانية تعديل البيانات الوصفية المسموحة.
               </span>
             </div>
           )}
