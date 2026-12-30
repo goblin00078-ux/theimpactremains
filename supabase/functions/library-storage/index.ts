@@ -18,9 +18,10 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
  *    - Never trusts client-provided bucket or full URLs.
  *    - Returns `{ storagePath, path, signedUrl, downloadUrl, expiresIn, sizeBytes, category }`.
  * 2) `application/json` POST:
- *    - `action: 'create-upload-url'` (for large PDFs > 25MB up to 45MB via signed PUT)
- *    - `action: 'sign-read'`         (generates short-lived Signed Read URLs with visibility checks)
- *    - `action: 'delete'`            (Admin / Super Admin only; canonical Storage Path required)
+ *    - `action: 'create-upload-url'`  (for large PDFs > 25MB up to 45MB via signed PUT)
+ *    - `action: 'create-upload-urls'` (batch image upload URLs, up to 50 items per request; single RBAC check)
+ *    - `action: 'sign-read'`          (generates short-lived Signed Read URLs with visibility checks)
+ *    - `action: 'delete'`             (Admin / Super Admin only; canonical Storage Path required)
  *
  * Canonical Storage Path structure:
  * - `covers/{bookId}/{fileName}`          (book covers, cover thumbs, ISBN barcode images)
@@ -100,6 +101,7 @@ const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_FORMDATA_PDF_BYTES = 25 * 1024 * 1024;
 const MAX_PDF_BYTES = 45 * 1024 * 1024; // 45 MB safe cap under Supabase Free 50 MB limit
 const MAX_SIGN_PATHS_PER_REQUEST = 100;
+const MAX_BATCH_UPLOAD_PATHS_PER_REQUEST = 50;
 const MIN_SIGN_TTL = 60;
 const MAX_SIGN_TTL = 5 * 60; // Keep revocation exposure bounded to 5 minutes
 const DEFAULT_SIGN_TTL = 5 * 60; // 5 minutes
@@ -1231,6 +1233,125 @@ Deno.serve(async (req: Request) => {
       storagePath: objectKey,
       category: parsed.category,
     });
+  }
+
+  if (action === 'create-upload-urls') {
+    const authRes = await verifyFirebaseIdToken(req);
+    if (!authRes.ok) {
+      return jsonResponse(req, authRes.status, {
+        code: authRes.code,
+        error: authRes.error,
+      });
+    }
+    const user = authRes.user;
+    if (!user.emailVerified) {
+      return jsonResponse(req, 403, {
+        code: 'email_not_verified',
+        error: 'يجب أن يكون حساب Google موثّقاً بالبريد الإلكتروني قبل رفع الملفات.',
+      });
+    }
+    const role = await resolveVerifiedCallerRole(user);
+    if (!role || !['super_admin', 'admin', 'editor'].includes(role)) {
+      return jsonResponse(req, 403, {
+        code: 'insufficient_role',
+        error: 'لا تملك صلاحية رفع الملفات.',
+      });
+    }
+
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    if (rawItems.length === 0 || rawItems.length > MAX_BATCH_UPLOAD_PATHS_PER_REQUEST) {
+      return jsonResponse(req, 400, {
+        error: `يجب إرسال قائمة ملفات بين 1 و ${MAX_BATCH_UPLOAD_PATHS_PER_REQUEST}.`,
+      });
+    }
+
+    // Validate EVERY item strictly before issuing any signed upload URL.
+    const validated: Array<{ parsed: ParsedStoragePath; objectKey: string }> = [];
+    const bookMetaCache = new Map<string, BookAccessMeta | null>();
+    const verifiedBookIds = new Set<string>();
+
+    for (const rawItem of rawItems) {
+      if (!rawItem || typeof rawItem !== 'object') {
+        return jsonResponse(req, 400, { error: 'عنصر غير صالح في قائمة الرفع المجمّع.' });
+      }
+      const entry = rawItem as Record<string, unknown>;
+      const parsed = parseSafePath(entry.path);
+      if (!parsed) {
+        return jsonResponse(req, 400, {
+          error: 'أحد مسارات التخزين غير صالح. يجب أن يبدأ بـ covers أو authors أو books.',
+        });
+      }
+      if (isPdfTarget(parsed)) {
+        return jsonResponse(req, 400, {
+          error: 'الرفع المجمّع مخصص للصور فقط. استخدم create-upload-url لملفات PDF.',
+        });
+      }
+      const contentType = String(entry.contentType || '').trim().toLowerCase();
+      const sizeBytes = Number(entry.sizeBytes || 0);
+      const constraintErr = validateUploadConstraint(parsed, contentType, sizeBytes, false);
+      if (constraintErr) {
+        return jsonResponse(req, 400, { error: constraintErr });
+      }
+
+      if (
+        isProtectedPaidBookContentPath(parsed) &&
+        role !== 'super_admin' &&
+        !verifiedBookIds.has(parsed.entityId)
+      ) {
+        const check = await verifyNonOwnerCanMutateBookPath(parsed, bookMetaCache, user.idToken, 'upload');
+        if (!check.ok) {
+          return jsonResponse(req, check.httpStatus, {
+            code: check.code,
+            error: check.error,
+          });
+        }
+        verifiedBookIds.add(parsed.entityId);
+      }
+
+      validated.push({ parsed, objectKey: toSafeObjectKey(parsed) });
+    }
+
+    const signedItems: Array<{
+      signedUrl: string;
+      token: string;
+      path: string;
+      storagePath: string;
+      category: StorageCategory;
+    }> = new Array(validated.length);
+
+    let cursor = 0;
+    let firstError: string | null = null;
+    const workerCount = Math.min(8, validated.length);
+
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (!firstError) {
+          const idx = cursor++;
+          if (idx >= validated.length) break;
+          const item = validated[idx];
+          const { data, error } = await supabaseAdmin.storage
+            .from(STORAGE_BUCKET)
+            .createSignedUploadUrl(item.objectKey, { upsert: true });
+          if (error || !data?.signedUrl) {
+            firstError = error?.message || 'تعذر إنشاء رابط رفع مؤقت لأحد الملفات.';
+            return;
+          }
+          signedItems[idx] = {
+            signedUrl: data.signedUrl,
+            token: data.token,
+            path: item.objectKey,
+            storagePath: item.objectKey,
+            category: item.parsed.category,
+          };
+        }
+      })
+    );
+
+    if (firstError) {
+      return jsonResponse(req, 500, { error: firstError });
+    }
+
+    return jsonResponse(req, 200, { items: signedItems });
   }
 
   if (action === 'delete') {

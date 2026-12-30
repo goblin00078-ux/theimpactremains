@@ -1053,3 +1053,176 @@ export async function deleteFileFromSupabaseStorage(storagePathOrUrl: string): P
     throw err;
   }
 }
+
+export interface BatchUploadUrlRequestItem {
+  path: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
+export interface BatchUploadUrlResponseItem {
+  signedUrl: string;
+  token?: string;
+  path: string;
+  storagePath: string;
+  category: StorageCategory;
+}
+
+export type BatchUploadUrlsResult =
+  | { supported: true; items: BatchUploadUrlResponseItem[] }
+  | { supported: false };
+
+/**
+ * Requests signed direct-PUT upload URLs for up to 50 images in ONE Edge Function call
+ * (one Firebase token + Firestore RBAC verification per batch instead of per file).
+ * Returns `{ supported: false }` only if the deployed Edge Function does not yet expose
+ * `create-upload-urls` (HTTP 400 "إجراء غير معروف"), allowing safe FormData fallback.
+ * Auth/permission failures (401/403) always throw immediately (fail closed).
+ */
+export async function createBatchUploadUrls(
+  items: BatchUploadUrlRequestItem[],
+  signal?: AbortSignal
+): Promise<BatchUploadUrlsResult> {
+  if (items.length === 0) return { supported: true, items: [] };
+  if (items.length > 50) {
+    throw new StorageServiceError(
+      'storage/batch-too-large',
+      'الحد الأقصى لطلبات روابط الرفع المجمّعة هو 50 ملفاً.'
+    );
+  }
+
+  const normalizedItems = items.map((item) => {
+    const safeType = (item.contentType || '').trim().toLowerCase();
+    const { objectKey } = validateFileBeforeUpload(item.path, item.sizeBytes, safeType);
+    return {
+      path: objectKey,
+      contentType: safeType,
+      sizeBytes: item.sizeBytes,
+    };
+  });
+
+  try {
+    const res = await callEdgeFunction<{ items?: BatchUploadUrlResponseItem[] }>(
+      { action: 'create-upload-urls', items: normalizedItems },
+      { requireAuth: true, signal }
+    );
+    const out = Array.isArray(res.items) ? res.items : [];
+    if (out.length !== normalizedItems.length) {
+      return { supported: false };
+    }
+    return { supported: true, items: out };
+  } catch (err) {
+    if (err instanceof StorageServiceError) {
+      if (
+        err.status === 400 &&
+        /إجراء غير معروف|unknown action/i.test(err.message || '')
+      ) {
+        return { supported: false };
+      }
+    }
+    throw err;
+  }
+}
+
+/**
+ * Uploads an image Blob directly to a short-lived Supabase Signed Upload URL via PUT,
+ * bypassing Edge Function CPU/memory limits and eliminating redundant per-file RBAC checks.
+ */
+export function uploadBlobToSignedUrl(
+  signedUploadUrl: string,
+  fileOrBlob: File | Blob,
+  contentType: string,
+  options?: {
+    onProgress?: (percent: number) => void;
+    signal?: AbortSignal;
+  }
+): Promise<void> {
+  const safeContentType = (contentType || fileOrBlob.type || 'image/webp').trim().toLowerCase();
+  if (!signedUploadUrl || !signedUploadUrl.startsWith('https://')) {
+    return Promise.reject(
+      new StorageServiceError('storage/unknown', 'رابط الرفع المؤقت غير صالح.')
+    );
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => {
+      try {
+        xhr.abort();
+      } catch {
+        // ignore abort errors
+      }
+    };
+    if (options?.signal) {
+      if (options.signal.aborted) {
+        reject(new StorageServiceError('storage/canceled', 'تم إلغاء رفع الملف.'));
+        return;
+      }
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const cleanup = () => {
+      options?.signal?.removeEventListener('abort', onAbort);
+    };
+
+    xhr.open('PUT', signedUploadUrl, true);
+    xhr.setRequestHeader('Content-Type', safeContentType);
+    xhr.setRequestHeader('x-upsert', 'true');
+    xhr.setRequestHeader('cache-control', '31536000');
+
+    xhr.upload.onprogress = (evt) => {
+      if (!evt.lengthComputable || !options?.onProgress) return;
+      const pct = Math.min(99, Math.max(1, Math.round((evt.loaded / evt.total) * 100)));
+      options.onProgress(pct);
+    };
+
+    xhr.onload = () => {
+      cleanup();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        options?.onProgress?.(100);
+        resolve();
+      } else if (xhr.status === 413) {
+        reject(
+          new StorageServiceError(
+            'storage/quota-exceeded',
+            'حجم الملف يتجاوز الحد المسموح به في حاوية التخزين.',
+            413
+          )
+        );
+      } else if (xhr.status === 401 || xhr.status === 403) {
+        reject(
+          new StorageServiceError(
+            'storage/unauthorized',
+            'انتهت صلاحية رابط الرفع أو رُفضت العملية من Supabase Storage.',
+            xhr.status
+          )
+        );
+      } else {
+        let parsedBody: Record<string, unknown> | null = null;
+        try {
+          parsedBody = JSON.parse(xhr.responseText || '{}') as Record<string, unknown>;
+        } catch {
+          parsedBody = null;
+        }
+        reject(mapEdgeErrorResponse(xhr.status, parsedBody, null));
+      }
+    };
+
+    xhr.onerror = () => {
+      cleanup();
+      reject(
+        new StorageServiceError(
+          'storage/network-error',
+          'انقطع الاتصال أثناء رفع الملف إلى Supabase Storage.'
+        )
+      );
+    };
+
+    xhr.onabort = () => {
+      cleanup();
+      reject(new StorageServiceError('storage/canceled', 'تم إلغاء رفع الملف.'));
+    };
+
+    xhr.send(fileOrBlob);
+  });
+}

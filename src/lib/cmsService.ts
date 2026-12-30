@@ -99,7 +99,7 @@ import {
 /*  No localStorage/sessionStorage is used for any permissions or data.       */
 /* -------------------------------------------------------------------------- */
 
-const PUBLIC_CACHE_TTL_MS = 5 * 60 * 1000;
+const PUBLIC_CACHE_TTL_MS = 15 * 60 * 1000;
 const PUBLIC_QUOTA_COOLDOWN_MS = 60 * 1000;
 
 interface PublicCacheEntry<T> {
@@ -2823,44 +2823,55 @@ export async function listBookPages(
   return run;
 }
 
+function buildBookPagePayload(
+  safeBookId: string,
+  page: Omit<CmsBookPageRecord, 'createdAtMs' | 'updatedAtMs'>
+) {
+  const cleanStoragePath = sanitizeStoragePath(page.storagePath);
+  const cleanThumbStoragePath = sanitizeStoragePath(page.thumbStoragePath);
+  const rawImageUrl = sanitizeUrl(page.imageUrl);
+  const rawThumbUrl = sanitizeUrl(page.thumbUrl);
+  const safeImageUrl =
+    cleanStoragePath &&
+    (extractSupabaseStoragePathFromUrl(rawImageUrl) ||
+      rawImageUrl.includes('/storage/v1/object/sign/'))
+      ? ''
+      : rawImageUrl;
+  const safeThumbUrl =
+    cleanThumbStoragePath &&
+    (extractSupabaseStoragePathFromUrl(rawThumbUrl) ||
+      rawThumbUrl.includes('/storage/v1/object/sign/'))
+      ? ''
+      : rawThumbUrl;
+  return {
+    bookId: safeBookId,
+    pageNumber: Math.max(1, Math.min(2000, Math.floor(page.pageNumber))),
+    imageUrl: safeImageUrl,
+    thumbUrl: safeThumbUrl,
+    storagePath: cleanStoragePath,
+    thumbStoragePath: cleanThumbStoragePath,
+    fileName: sanitizePlainText(page.fileName, 180),
+    sizeBytes: Math.max(0, Math.min(52428800, Math.floor(page.sizeBytes || 0))),
+    updatedAt: serverTimestamp(),
+  };
+}
+
 export async function upsertBookPage(
   actor: AdminActor,
-  page: Omit<CmsBookPageRecord, 'createdAtMs' | 'updatedAtMs'>
+  page: Omit<CmsBookPageRecord, 'createdAtMs' | 'updatedAtMs'>,
+  options?: { knownExists?: boolean }
 ): Promise<void> {
   const safeBookId = sanitizeBookId(page.bookId);
   if (!safeBookId) throw new Error('معرّف الكتاب غير صالح.');
   const docRef = doc(db, 'books', safeBookId, 'pages', page.id);
   const path = `books/${safeBookId}/pages/${page.id}`;
   try {
-    const existing = await getDoc(docRef);
-    const cleanStoragePath = sanitizeStoragePath(page.storagePath);
-    const cleanThumbStoragePath = sanitizeStoragePath(page.thumbStoragePath);
-    const rawImageUrl = sanitizeUrl(page.imageUrl);
-    const rawThumbUrl = sanitizeUrl(page.thumbUrl);
-    const safeImageUrl =
-      cleanStoragePath &&
-      (extractSupabaseStoragePathFromUrl(rawImageUrl) ||
-        rawImageUrl.includes('/storage/v1/object/sign/'))
-        ? ''
-        : rawImageUrl;
-    const safeThumbUrl =
-      cleanThumbStoragePath &&
-      (extractSupabaseStoragePathFromUrl(rawThumbUrl) ||
-        rawThumbUrl.includes('/storage/v1/object/sign/'))
-        ? ''
-        : rawThumbUrl;
-    const payload = {
-      bookId: safeBookId,
-      pageNumber: Math.max(1, Math.min(2000, Math.floor(page.pageNumber))),
-      imageUrl: safeImageUrl,
-      thumbUrl: safeThumbUrl,
-      storagePath: cleanStoragePath,
-      thumbStoragePath: cleanThumbStoragePath,
-      fileName: sanitizePlainText(page.fileName, 180),
-      sizeBytes: Math.max(0, Math.min(52428800, Math.floor(page.sizeBytes || 0))),
-      updatedAt: serverTimestamp(),
-    };
-    if (existing.exists()) {
+    const exists =
+      options?.knownExists !== undefined
+        ? options.knownExists
+        : (await getDoc(docRef)).exists();
+    const payload = buildBookPagePayload(safeBookId, page);
+    if (exists) {
       await updateDoc(docRef, payload);
     } else {
       await setDoc(docRef, {
@@ -2871,6 +2882,49 @@ export async function upsertBookPage(
     invalidatePublicCatalogCache(safeBookId);
     if (actor.uid) {
       // Quiet write — batch uploads log once after completion
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Batch-upserts book page metadata in Firestore using `writeBatch` (chunks of 400).
+ * Eliminates N redundant `getDoc` reads when `existingPageIds` is supplied by the caller.
+ * Uses `update` for existing docs (preserving `createdAt` per firestore.rules) and `set` for new ones.
+ */
+export async function upsertBookPagesBatch(
+  actor: AdminActor,
+  bookId: string,
+  records: Array<Omit<CmsBookPageRecord, 'createdAtMs' | 'updatedAtMs'>>,
+  existingPageIds: ReadonlySet<string>
+): Promise<void> {
+  if (records.length === 0) return;
+  const safeBookId = sanitizeBookId(bookId);
+  if (!safeBookId) throw new Error('معرّف الكتاب غير صالح.');
+  const path = `books/${safeBookId}/pages`;
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < records.length; i += chunkSize) {
+      const slice = records.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      for (const page of slice) {
+        const docRef = doc(db, 'books', safeBookId, 'pages', page.id);
+        const payload = buildBookPagePayload(safeBookId, page);
+        if (existingPageIds.has(page.id)) {
+          batch.update(docRef, payload);
+        } else {
+          batch.set(docRef, {
+            ...payload,
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+    }
+    invalidatePublicCatalogCache(safeBookId);
+    if (actor.uid) {
+      // Quiet batch write — caller logs a single audit entry on completion
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

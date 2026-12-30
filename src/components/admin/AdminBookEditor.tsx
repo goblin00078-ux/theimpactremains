@@ -54,6 +54,7 @@ import {
   STATUS_LABELS_AR,
   uploadFileToStorage,
   upsertBookPage,
+  upsertBookPagesBatch,
   writeAuditLog,
   type ActiveUploadHandle,
   type AdminActor,
@@ -74,7 +75,7 @@ import {
   destroyPdfDocument,
   inspectPdfFile,
   openPdfFromUrl,
-  renderPdfPageToBlob,
+  renderPdfPageWithThumb,
 } from '../../lib/pdfEngine';
 import {
   CURATED_BOOK_COLORS,
@@ -82,7 +83,12 @@ import {
   normalizeHexColor,
 } from '../../lib/colorPalette';
 import { normalizeIsbnToEan13 } from '../../lib/isbnBarcode';
-import { signSupabaseReadUrl } from '../../lib/supabaseStorage';
+import {
+  createBatchUploadUrls,
+  signSupabaseReadUrl,
+  signSupabaseReadUrls,
+  uploadBlobToSignedUrl,
+} from '../../lib/supabaseStorage';
 import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from '../../lib/bookPricing';
 import { IsbnBarcode } from '../IsbnBarcode';
 import { AdminDateTimePicker } from './AdminDateTimePicker';
@@ -235,6 +241,7 @@ export function AdminBookEditor({
     initialBook?.totalPages ?? 0
   );
   const cancelBatchRef = useRef(false);
+  const batchSignedUploadSupportedRef = useRef<boolean | null>(null);
 
   // Chapter draft form
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
@@ -282,7 +289,7 @@ export function AdminBookEditor({
     } finally {
       setLoadingSub(false);
     }
-  }, [onToast, isPaidLockedForActor, initialBook?.isPaid, form.isPaid]);
+  }, [onToast, isPaidLockedForActor, initialBook?.isPaid]);
 
   useEffect(() => {
     if (initialBook?.id) {
@@ -865,6 +872,107 @@ export function AdminBookEditor({
     }
   };
 
+  interface PreparedImageUpload {
+    path: string;
+    blob: Blob | File;
+    contentType: string;
+  }
+
+  interface UploadedImageOutcome {
+    storagePath: string;
+    downloadUrl: string;
+  }
+
+  /**
+   * Uploads a batch of image blobs (up to 50) efficiently:
+   * - Prefers ONE `create-upload-urls` Edge Function call + parallel direct PUT uploads (concurrency 4).
+   * - Safely falls back to bounded parallel FormData uploads (concurrency 3) if the deployed
+   *   Edge Function has not yet been redeployed with `create-upload-urls`.
+   * - Auth/RBAC failures (401/403) always throw immediately (fail closed).
+   */
+  const uploadPreparedImagesChunk = async (
+    items: PreparedImageUpload[],
+    options?: {
+      shouldCancel?: () => boolean;
+      signForPreview?: boolean;
+      onItemComplete?: (index: number, outcome: UploadedImageOutcome) => void;
+      onItemError?: (index: number, err: unknown) => void;
+    }
+  ): Promise<Map<number, UploadedImageOutcome>> => {
+    const results = new Map<number, UploadedImageOutcome>();
+    if (items.length === 0) return results;
+
+    let useBatchDirect = batchSignedUploadSupportedRef.current !== false;
+    let batchUrls: Array<{ signedUrl: string; storagePath: string }> | null = null;
+
+    if (useBatchDirect) {
+      const batchRes = await createBatchUploadUrls(
+        items.map((it) => ({
+          path: it.path,
+          contentType: it.contentType,
+          sizeBytes: it.blob.size,
+        }))
+      );
+      if (batchRes.supported) {
+        batchSignedUploadSupportedRef.current = true;
+        batchUrls = batchRes.items.map((u) => ({
+          signedUrl: u.signedUrl,
+          storagePath: u.storagePath || u.path,
+        }));
+      } else {
+        batchSignedUploadSupportedRef.current = false;
+        useBatchDirect = false;
+      }
+    }
+
+    const concurrency = useBatchDirect ? 4 : 3;
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (!options?.shouldCancel?.()) {
+        const idx = cursor++;
+        if (idx >= items.length) break;
+        const item = items[idx];
+        try {
+          if (useBatchDirect && batchUrls) {
+            const target = batchUrls[idx];
+            await uploadBlobToSignedUrl(target.signedUrl, item.blob, item.contentType);
+            const outcome: UploadedImageOutcome = {
+              storagePath: target.storagePath,
+              downloadUrl: '',
+            };
+            results.set(idx, outcome);
+            options?.onItemComplete?.(idx, outcome);
+          } else {
+            const res = await uploadFileToStorage(item.path, item.blob, item.contentType).promise;
+            const outcome: UploadedImageOutcome = {
+              storagePath: res.storagePath,
+              downloadUrl: res.downloadUrl,
+            };
+            results.set(idx, outcome);
+            options?.onItemComplete?.(idx, outcome);
+          }
+        } catch (err) {
+          options?.onItemError?.(idx, err);
+        }
+      }
+    });
+    await Promise.all(workers);
+
+    if (useBatchDirect && options?.signForPreview !== false && results.size > 0) {
+      const uploadedPaths = Array.from(results.values()).map((r) => r.storagePath);
+      try {
+        const signedMap = await signSupabaseReadUrls(uploadedPaths);
+        results.forEach((outcome) => {
+          outcome.downloadUrl = signedMap.get(outcome.storagePath) || '';
+        });
+      } catch {
+        // Preview URLs are optional; canonical storagePath is already safely stored
+      }
+    }
+
+    return results;
+  };
+
   const handleConvertPdfToPages = async () => {
     if (isPaidLockedForActor) {
       onToast('تحويل صفحات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
@@ -918,78 +1026,136 @@ export function AdminBookEditor({
 
       const stamp = Date.now();
       const nextPages: CmsBookPageRecord[] = [...pages];
+      const existingPageIds = new Set<string>(pages.map((p) => p.id));
       let successCount = 0;
 
-      for (let pageNum = 1; pageNum <= total; pageNum++) {
+      // Chunk size of 20 pages -> at most 40 images per batch (safely under server limit of 50)
+      const CHUNK_SIZE = 20;
+
+      for (let chunkStart = 1; chunkStart <= total; chunkStart += CHUNK_SIZE) {
         if (cancelConvertRef.current) break;
+        const chunkEnd = Math.min(total, chunkStart + CHUNK_SIZE - 1);
 
-        const mainImg = await renderPdfPageToBlob(pdfDoc, pageNum, {
-          maxWidth: 1280,
-          quality: 0.84,
-        });
-        const pageDocId = `p-${String(pageNum).padStart(4, '0')}`;
-        const storagePath = buildCanonicalStoragePath({
-          category: 'books',
-          entityId: saved.id,
-          subfolder: 'pages',
-          fileName: `page-${String(pageNum).padStart(4, '0')}-${stamp}.${mainImg.ext}`,
-        });
-        const mainRes = await uploadFileToStorage(
-          storagePath,
-          mainImg.blob,
-          mainImg.contentType
-        ).promise;
+        // 1) Render each page ONCE on canvas and downsample thumbnail directly (no double PDF parse)
+        const renderedPages: Array<{
+          pageNum: number;
+          pageDocId: string;
+          mainExt: 'webp' | 'jpg';
+          mainSizeBytes: number;
+          mainUploadIdx: number;
+          thumbUploadIdx: number | null;
+        }> = [];
+        const uploadItems: PreparedImageUpload[] = [];
 
-        let thumbUrl = mainRes.downloadUrl;
-        let thumbStoragePath = '';
-        if (autoGenerateThumbs) {
-          try {
-            const thumbImg = await renderPdfPageToBlob(pdfDoc, pageNum, {
-              maxWidth: 360,
-              quality: 0.78,
-            });
-            const builtThumb = buildCanonicalStoragePath({
+        for (let pageNum = chunkStart; pageNum <= chunkEnd; pageNum++) {
+          if (cancelConvertRef.current) break;
+          const { main, thumb } = await renderPdfPageWithThumb(pdfDoc, pageNum, {
+            maxWidth: 1280,
+            quality: 0.84,
+            includeThumb: autoGenerateThumbs,
+            thumbMaxWidth: 360,
+            thumbQuality: 0.78,
+          });
+          const padded = String(pageNum).padStart(4, '0');
+          const pageDocId = `p-${padded}`;
+          const mainPath = buildCanonicalStoragePath({
+            category: 'books',
+            entityId: saved.id,
+            subfolder: 'pages',
+            fileName: `page-${padded}-${stamp}.${main.ext}`,
+          });
+          const mainUploadIdx = uploadItems.length;
+          uploadItems.push({ path: mainPath, blob: main.blob, contentType: main.contentType });
+
+          let thumbUploadIdx: number | null = null;
+          if (thumb) {
+            const thumbPath = buildCanonicalStoragePath({
               category: 'books',
               entityId: saved.id,
               subfolder: 'thumbs',
-              fileName: `thumb-${String(pageNum).padStart(4, '0')}-${stamp}.${thumbImg.ext}`,
+              fileName: `thumb-${padded}-${stamp}.${thumb.ext}`,
             });
-            const thumbRes = await uploadFileToStorage(
-              builtThumb,
-              thumbImg.blob,
-              thumbImg.contentType
-            ).promise;
-            thumbStoragePath = thumbRes.storagePath;
-            thumbUrl = thumbRes.downloadUrl;
-          } catch {
-            // Keep full page URL as thumb fallback
+            thumbUploadIdx = uploadItems.length;
+            uploadItems.push({ path: thumbPath, blob: thumb.blob, contentType: thumb.contentType });
           }
+
+          renderedPages.push({
+            pageNum,
+            pageDocId,
+            mainExt: main.ext,
+            mainSizeBytes: main.blob.size,
+            mainUploadIdx,
+            thumbUploadIdx,
+          });
         }
 
-        const record: Omit<CmsBookPageRecord, 'createdAtMs' | 'updatedAtMs'> = {
-          id: pageDocId,
-          bookId: saved.id,
-          pageNumber: pageNum,
-          imageUrl: mainRes.downloadUrl,
-          thumbUrl,
-          storagePath: mainRes.storagePath,
-          thumbStoragePath,
-          fileName: `pdf-page-${String(pageNum).padStart(4, '0')}.${mainImg.ext}`,
-          sizeBytes: mainImg.blob.size,
-        };
-        await upsertBookPage(actor, record);
+        if (renderedPages.length === 0) break;
 
-        const fullRec: CmsBookPageRecord = {
-          ...record,
-          createdAtMs: Date.now(),
-          updatedAtMs: Date.now(),
-        };
-        const idx = nextPages.findIndex((p) => p.id === pageDocId);
-        if (idx >= 0) nextPages[idx] = fullRec;
-        else nextPages.push(fullRec);
+        // 2) Upload all rendered images in this chunk in ONE auth batch + bounded parallel PUTs
+        let chunkCompletedPages = 0;
+        let fatalUploadErr: unknown = null;
+        const uploadedMainSet = new Set<number>();
 
-        successCount += 1;
-        setConvertProgress({ done: pageNum, total });
+        const uploadResults = await uploadPreparedImagesChunk(uploadItems, {
+          shouldCancel: () => cancelConvertRef.current,
+          signForPreview: true,
+          onItemComplete: (idx) => {
+            if (renderedPages.some((p) => p.mainUploadIdx === idx)) {
+              uploadedMainSet.add(idx);
+              chunkCompletedPages = uploadedMainSet.size;
+              setConvertProgress({
+                done: Math.min(total, successCount + chunkCompletedPages),
+                total,
+              });
+            }
+          },
+          onItemError: (idx, err) => {
+            if (renderedPages.some((p) => p.mainUploadIdx === idx) && !fatalUploadErr) {
+              fatalUploadErr = err;
+            }
+          },
+        });
+
+        // 3) Batch-write metadata to Firestore (0 per-page getDoc reads, 1 writeBatch commit)
+        const batchRecords: Array<Omit<CmsBookPageRecord, 'createdAtMs' | 'updatedAtMs'>> = [];
+        for (const p of renderedPages) {
+          const mainOut = uploadResults.get(p.mainUploadIdx);
+          if (!mainOut) continue;
+          const thumbOut = p.thumbUploadIdx !== null ? uploadResults.get(p.thumbUploadIdx) : undefined;
+          batchRecords.push({
+            id: p.pageDocId,
+            bookId: saved.id,
+            pageNumber: p.pageNum,
+            imageUrl: mainOut.downloadUrl,
+            thumbUrl: thumbOut?.downloadUrl || mainOut.downloadUrl,
+            storagePath: mainOut.storagePath,
+            thumbStoragePath: thumbOut?.storagePath || '',
+            fileName: `pdf-page-${String(p.pageNum).padStart(4, '0')}.${p.mainExt}`,
+            sizeBytes: p.mainSizeBytes,
+          });
+        }
+
+        if (batchRecords.length > 0) {
+          await upsertBookPagesBatch(actor, saved.id, batchRecords, existingPageIds);
+          const nowMs = Date.now();
+          for (const record of batchRecords) {
+            existingPageIds.add(record.id);
+            const fullRec: CmsBookPageRecord = {
+              ...record,
+              createdAtMs: nowMs,
+              updatedAtMs: nowMs,
+            };
+            const idx = nextPages.findIndex((x) => x.id === record.id);
+            if (idx >= 0) nextPages[idx] = fullRec;
+            else nextPages.push(fullRec);
+          }
+          successCount += batchRecords.length;
+          setConvertProgress({ done: Math.min(total, successCount), total });
+        }
+
+        if (fatalUploadErr && batchRecords.length < renderedPages.length) {
+          throw fatalUploadErr;
+        }
       }
 
       nextPages.sort((a, b) => a.pageNumber - b.pageNumber);
@@ -1084,93 +1250,189 @@ export function AdminBookEditor({
 
     let uploadedCount = 0;
     const nextPages = [...pages];
+    const existingPageIds = new Set<string>(pages.map((p) => p.id));
+    const CHUNK_SIZE = 20;
 
-    for (let i = 0; i < sortedFiles.length; i++) {
+    for (let start = 0; start < sortedFiles.length; start += CHUNK_SIZE) {
       if (cancelBatchRef.current) break;
-      const file = sortedFiles[i];
-      const item = queue[i];
+      const end = Math.min(sortedFiles.length, start + CHUNK_SIZE);
+      const stamp = Date.now();
 
-      setUploadQueue((prev) =>
-        prev.map((q) => (q.id === item.id ? { ...q, status: 'uploading', progress: 2 } : q))
-      );
+      const validEntries: Array<{
+        file: File;
+        item: UploadQueueItem;
+        pageDocId: string;
+        mainUploadIdx: number;
+        thumbUploadIdx: number | null;
+      }> = [];
+      const uploadItems: PreparedImageUpload[] = [];
+      const chunkQueueIds = new Set<string>();
 
-      try {
+      for (let i = start; i < end; i++) {
+        const file = sortedFiles[i];
+        const item = queue[i];
         if (file.size > 15 * 1024 * 1024) {
-          throw new Error('تجاوز 15 ميجابايت');
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id ? { ...q, status: 'error', error: 'تجاوز 15 ميجابايت' } : q
+            )
+          );
+          continue;
         }
+        chunkQueueIds.add(item.id);
+      }
+
+      if (chunkQueueIds.size > 0) {
+        setUploadQueue((prev) =>
+          prev.map((q) => (chunkQueueIds.has(q.id) ? { ...q, status: 'uploading', progress: 5 } : q))
+        );
+      }
+
+      // Generate thumbnails in parallel for this chunk (bounded to avoid RAM spikes)
+      const thumbBlobs = new Map<number, Blob>();
+      if (autoGenerateThumbs) {
+        let tCursor = start;
+        await Promise.all(
+          Array.from({ length: Math.min(3, end - start) }, async () => {
+            while (!cancelBatchRef.current) {
+              const i = tCursor++;
+              if (i >= end) break;
+              const file = sortedFiles[i];
+              if (file.size > 15 * 1024 * 1024) continue;
+              try {
+                const tb = await generateWebpThumbnail(file, 340, 0.8);
+                thumbBlobs.set(i, tb);
+              } catch {
+                // fallback to full page URL
+              }
+            }
+          })
+        );
+      }
+
+      for (let i = start; i < end; i++) {
+        const file = sortedFiles[i];
+        const item = queue[i];
+        if (file.size > 15 * 1024 * 1024) continue;
         const ext =
           file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-        const stamp = Date.now();
-        const pageDocId = `p-${String(item.pageNumber).padStart(4, '0')}`;
-        const storagePath = buildCanonicalStoragePath({
+        const padded = String(item.pageNumber).padStart(4, '0');
+        const pageDocId = `p-${padded}`;
+        const mainPath = buildCanonicalStoragePath({
           category: 'books',
           entityId: saved.id,
           subfolder: 'pages',
-          fileName: `page-${String(item.pageNumber).padStart(4, '0')}-${stamp}.${ext}`,
+          fileName: `page-${padded}-${stamp}.${ext}`,
         });
+        const mainUploadIdx = uploadItems.length;
+        uploadItems.push({ path: mainPath, blob: file, contentType: file.type });
 
-        const mainRes = await uploadFileToStorage(storagePath, file, file.type, (pct) => {
-          setUploadQueue((prev) =>
-            prev.map((q) => (q.id === item.id ? { ...q, progress: pct } : q))
-          );
-        }).promise;
-
-        let thumbUrl = mainRes.downloadUrl;
-        let thumbStoragePath = '';
-        if (autoGenerateThumbs) {
-          try {
-            const thumbBlob = await generateWebpThumbnail(file, 340, 0.8);
-            const tExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg';
-            const builtThumb = buildCanonicalStoragePath({
-              category: 'books',
-              entityId: saved.id,
-              subfolder: 'thumbs',
-              fileName: `thumb-${String(item.pageNumber).padStart(4, '0')}-${stamp}.${tExt}`,
-            });
-            const thumbRes = await uploadFileToStorage(
-              builtThumb,
-              thumbBlob,
-              thumbBlob.type
-            ).promise;
-            thumbStoragePath = thumbRes.storagePath;
-            thumbUrl = thumbRes.downloadUrl;
-          } catch {
-            // fallback to full page URL
-          }
+        let thumbUploadIdx: number | null = null;
+        const thumbBlob = thumbBlobs.get(i);
+        if (thumbBlob) {
+          const tExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg';
+          const thumbPath = buildCanonicalStoragePath({
+            category: 'books',
+            entityId: saved.id,
+            subfolder: 'thumbs',
+            fileName: `thumb-${padded}-${stamp}.${tExt}`,
+          });
+          thumbUploadIdx = uploadItems.length;
+          uploadItems.push({ path: thumbPath, blob: thumbBlob, contentType: thumbBlob.type });
         }
 
-        const record: Omit<CmsBookPageRecord, 'createdAtMs' | 'updatedAtMs'> = {
-          id: pageDocId,
-          bookId: saved.id,
-          pageNumber: item.pageNumber,
-          imageUrl: mainRes.downloadUrl,
-          thumbUrl,
-          storagePath: mainRes.storagePath,
-          thumbStoragePath,
-          fileName: file.name.slice(0, 180),
-          sizeBytes: file.size,
-        };
-        await upsertBookPage(actor, record);
-        const existingIdx = nextPages.findIndex((p) => p.id === pageDocId);
-        const fullRec: CmsBookPageRecord = {
-          ...record,
-          createdAtMs: Date.now(),
-          updatedAtMs: Date.now(),
-        };
-        if (existingIdx >= 0) nextPages[existingIdx] = fullRec;
-        else nextPages.push(fullRec);
+        validEntries.push({ file, item, pageDocId, mainUploadIdx, thumbUploadIdx });
+      }
 
-        uploadedCount += 1;
-        setUploadQueue((prev) =>
-          prev.map((q) => (q.id === item.id ? { ...q, status: 'done', progress: 100 } : q))
-        );
+      if (validEntries.length === 0) continue;
+
+      const mainIdxToItem = new Map<number, UploadQueueItem>();
+      for (const e of validEntries) {
+        mainIdxToItem.set(e.mainUploadIdx, e.item);
+      }
+
+      let uploadResults = new Map<number, UploadedImageOutcome>();
+      try {
+        uploadResults = await uploadPreparedImagesChunk(uploadItems, {
+          shouldCancel: () => cancelBatchRef.current,
+          signForPreview: true,
+          onItemComplete: (idx) => {
+            const qItem = mainIdxToItem.get(idx);
+            if (qItem) {
+              setUploadQueue((prev) =>
+                prev.map((q) => (q.id === qItem.id ? { ...q, status: 'done', progress: 100 } : q))
+              );
+            }
+          },
+          onItemError: (idx, err) => {
+            const qItem = mainIdxToItem.get(idx);
+            if (qItem) {
+              const message = err instanceof Error ? err.message : 'فشل الرفع';
+              setUploadQueue((prev) =>
+                prev.map((q) =>
+                  q.id === qItem.id ? { ...q, status: 'error', error: message.slice(0, 80) } : q
+                )
+              );
+            }
+          },
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : 'فشل الرفع';
         setUploadQueue((prev) =>
           prev.map((q) =>
-            q.id === item.id ? { ...q, status: 'error', error: message.slice(0, 80) } : q
+            chunkQueueIds.has(q.id) ? { ...q, status: 'error', error: message.slice(0, 80) } : q
           )
         );
+        continue;
+      }
+
+      const batchRecords: Array<Omit<CmsBookPageRecord, 'createdAtMs' | 'updatedAtMs'>> = [];
+      for (const entry of validEntries) {
+        const mainOut = uploadResults.get(entry.mainUploadIdx);
+        if (!mainOut) continue;
+        const thumbOut =
+          entry.thumbUploadIdx !== null ? uploadResults.get(entry.thumbUploadIdx) : undefined;
+        batchRecords.push({
+          id: entry.pageDocId,
+          bookId: saved.id,
+          pageNumber: entry.item.pageNumber,
+          imageUrl: mainOut.downloadUrl,
+          thumbUrl: thumbOut?.downloadUrl || mainOut.downloadUrl,
+          storagePath: mainOut.storagePath,
+          thumbStoragePath: thumbOut?.storagePath || '',
+          fileName: entry.file.name.slice(0, 180),
+          sizeBytes: entry.file.size,
+        });
+      }
+
+      if (batchRecords.length > 0) {
+        try {
+          await upsertBookPagesBatch(actor, saved.id, batchRecords, existingPageIds);
+          const nowMs = Date.now();
+          for (const record of batchRecords) {
+            existingPageIds.add(record.id);
+            const fullRec: CmsBookPageRecord = {
+              ...record,
+              createdAtMs: nowMs,
+              updatedAtMs: nowMs,
+            };
+            const existingIdx = nextPages.findIndex((p) => p.id === record.id);
+            if (existingIdx >= 0) nextPages[existingIdx] = fullRec;
+            else nextPages.push(fullRec);
+          }
+          uploadedCount += batchRecords.length;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'فشل حفظ بيانات الصفحات';
+          const savedIds = new Set(batchRecords.map((r) => r.id));
+          const failedQueueIds = new Set(
+            validEntries.filter((e) => savedIds.has(e.pageDocId)).map((e) => e.item.id)
+          );
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              failedQueueIds.has(q.id) ? { ...q, status: 'error', error: message.slice(0, 80) } : q
+            )
+          );
+        }
       }
     }
 
@@ -1221,24 +1483,30 @@ export function AdminBookEditor({
     try {
       const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
       const stamp = Date.now();
+      const padded = String(page.pageNumber).padStart(4, '0');
       const storagePath = buildCanonicalStoragePath({
         category: 'books',
         entityId: form.id,
         subfolder: 'pages',
-        fileName: `page-${String(page.pageNumber).padStart(4, '0')}-${stamp}.${ext}`,
+        fileName: `page-${padded}-${stamp}.${ext}`,
       });
-      const res = await uploadFileToStorage(storagePath, file, file.type).promise;
+
+      const thumbPromise = autoGenerateThumbs
+        ? generateWebpThumbnail(file, 340, 0.8).catch(() => null)
+        : Promise.resolve(null);
+      const mainUploadPromise = uploadFileToStorage(storagePath, file, file.type).promise;
+      const [res, thumbBlob] = await Promise.all([mainUploadPromise, thumbPromise]);
+
       let thumbUrl = res.downloadUrl;
       let thumbStoragePath = '';
-      if (autoGenerateThumbs) {
+      if (thumbBlob) {
         try {
-          const thumbBlob = await generateWebpThumbnail(file, 340, 0.8);
           const tExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg';
           const builtThumb = buildCanonicalStoragePath({
             category: 'books',
             entityId: form.id,
             subfolder: 'thumbs',
-            fileName: `thumb-${String(page.pageNumber).padStart(4, '0')}-${stamp}.${tExt}`,
+            fileName: `thumb-${padded}-${stamp}.${tExt}`,
           });
           const tRes = await uploadFileToStorage(builtThumb, thumbBlob, thumbBlob.type).promise;
           thumbStoragePath = tRes.storagePath;
@@ -1247,7 +1515,7 @@ export function AdminBookEditor({
           // fallback
         }
       }
-      await upsertBookPage(actor, {
+      const nextPageRecord: CmsBookPageRecord = {
         ...page,
         imageUrl: res.downloadUrl,
         thumbUrl,
@@ -1255,7 +1523,10 @@ export function AdminBookEditor({
         thumbStoragePath,
         fileName: file.name.slice(0, 180),
         sizeBytes: file.size,
-      });
+        updatedAtMs: Date.now(),
+      };
+      await upsertBookPage(actor, nextPageRecord, { knownExists: true });
+      setPages((prev) => prev.map((p) => (p.id === page.id ? nextPageRecord : p)));
       const cleanupResults = await cleanupReplacedPagePaths(
         actor,
         page.storagePath,
@@ -1264,7 +1535,6 @@ export function AdminBookEditor({
         thumbStoragePath
       );
       const cleanupFailed = cleanupResults.some((r) => !r.deleted && !r.skipped);
-      await loadSubcollections(form.id);
       onToast(
         cleanupFailed
           ? `تم استبدال الصفحة ${page.pageNumber}، لكن تعذر حذف الملف القديم من التخزين.`

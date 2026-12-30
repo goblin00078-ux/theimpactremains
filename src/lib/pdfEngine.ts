@@ -178,19 +178,67 @@ export async function openPdfFromUrl(url: string): Promise<PDFDocumentProxy> {
   }
 }
 
+async function canvasToImageBlob(
+  canvas: HTMLCanvasElement,
+  quality: number
+): Promise<{ blob: Blob; contentType: string; ext: 'webp' | 'jpg'; width: number; height: number }> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => {
+        if (b) resolve(b);
+        else {
+          canvas.toBlob(
+            (fb) => (fb ? resolve(fb) : reject(new Error('تعذر تحويل الصفحة إلى صورة.'))),
+            'image/jpeg',
+            quality
+          );
+        }
+      },
+      'image/webp',
+      quality
+    );
+  });
+  const isWebp = blob.type === 'image/webp';
+  return {
+    blob,
+    contentType: isWebp ? 'image/webp' : 'image/jpeg',
+    ext: isWebp ? 'webp' : 'jpg',
+    width: canvas.width,
+    height: canvas.height,
+  };
+}
+
+export interface RenderedPdfPageImage {
+  blob: Blob;
+  contentType: string;
+  ext: 'webp' | 'jpg';
+  width: number;
+  height: number;
+}
+
 /**
- * Renders a single PDF page to a WebP (or JPEG fallback) Blob in the browser.
- * Frees canvas memory immediately after encoding.
+ * Renders a single PDF page ONCE onto a canvas and optionally downsamples it to a thumbnail
+ * directly on canvas (avoids re-parsing & re-rasterizing the PDF page a second time).
+ * Encodes main and thumbnail blobs in parallel and immediately releases canvas memory.
  */
-export async function renderPdfPageToBlob(
+export async function renderPdfPageWithThumb(
   doc: PDFDocumentProxy,
   pageNumber: number,
-  options: { maxWidth?: number; quality?: number } = {}
-): Promise<{ blob: Blob; contentType: string; ext: 'webp' | 'jpg'; width: number; height: number }> {
+  options: {
+    maxWidth?: number;
+    quality?: number;
+    includeThumb?: boolean;
+    thumbMaxWidth?: number;
+    thumbQuality?: number;
+  } = {}
+): Promise<{ main: RenderedPdfPageImage; thumb: RenderedPdfPageImage | null }> {
   const safePage = Math.max(1, Math.min(doc.numPages, Math.floor(pageNumber)));
   const page = await doc.getPage(safePage);
   const maxWidth = options.maxWidth ?? 1280;
   const quality = options.quality ?? 0.84;
+  const includeThumb = options.includeThumb === true;
+  const thumbMaxWidth = options.thumbMaxWidth ?? 360;
+  const thumbQuality = options.thumbQuality ?? 0.78;
 
   const baseViewport = page.getViewport({ scale: 1 });
   const scale = Math.max(0.2, Math.min(2.5, maxWidth / Math.max(1, baseViewport.width)));
@@ -207,37 +255,60 @@ export async function renderPdfPageToBlob(
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+  let thumbCanvas: HTMLCanvasElement | null = null;
   try {
     await page.render({ canvasContext: ctx, canvas, viewport }).promise;
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) => {
-          if (b) resolve(b);
-          else {
-            canvas.toBlob(
-              (fb) => (fb ? resolve(fb) : reject(new Error('تعذر تحويل الصفحة إلى صورة.'))),
-              'image/jpeg',
-              quality
-            );
-          }
-        },
-        'image/webp',
-        quality
-      );
-    });
-    const isWebp = blob.type === 'image/webp';
-    return {
-      blob,
-      contentType: isWebp ? 'image/webp' : 'image/jpeg',
-      ext: isWebp ? 'webp' : 'jpg',
-      width: canvas.width,
-      height: canvas.height,
-    };
+
+    if (includeThumb) {
+      const thumbScale = canvas.width > thumbMaxWidth ? thumbMaxWidth / canvas.width : 1;
+      thumbCanvas = document.createElement('canvas');
+      thumbCanvas.width = Math.max(1, Math.round(canvas.width * thumbScale));
+      thumbCanvas.height = Math.max(1, Math.round(canvas.height * thumbScale));
+      const tCtx = thumbCanvas.getContext('2d', { alpha: false });
+      if (tCtx) {
+        tCtx.imageSmoothingEnabled = true;
+        tCtx.imageSmoothingQuality = 'high';
+        tCtx.fillStyle = '#ffffff';
+        tCtx.fillRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+        tCtx.drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+      } else {
+        thumbCanvas.width = 0;
+        thumbCanvas.height = 0;
+        thumbCanvas = null;
+      }
+    }
+
+    const [main, thumb] = await Promise.all([
+      canvasToImageBlob(canvas, quality),
+      thumbCanvas ? canvasToImageBlob(thumbCanvas, thumbQuality).catch(() => null) : Promise.resolve(null),
+    ]);
+
+    return { main, thumb };
   } finally {
     page.cleanup();
     canvas.width = 0;
     canvas.height = 0;
+    if (thumbCanvas) {
+      thumbCanvas.width = 0;
+      thumbCanvas.height = 0;
+    }
   }
+}
+
+/**
+ * Renders a single PDF page to a WebP (or JPEG fallback) Blob in the browser.
+ * Frees canvas memory immediately after encoding.
+ */
+export async function renderPdfPageToBlob(
+  doc: PDFDocumentProxy,
+  pageNumber: number,
+  options: { maxWidth?: number; quality?: number } = {}
+): Promise<RenderedPdfPageImage> {
+  const { main } = await renderPdfPageWithThumb(doc, pageNumber, {
+    ...options,
+    includeThumb: false,
+  });
+  return main;
 }
 
 /**

@@ -1113,21 +1113,15 @@ export function AdminDashboard({
       return;
     }
     try {
-      const [p, c] = await Promise.all([
-        listBookPages(book.id, { isPaid: Boolean(book.isPaid) }).catch((error) => {
-          console.error('[AdminDashboard] Failed to load book pages:', error);
-          return [];
-        }),
-        listBookChapters(book.id).catch((error) => {
-          console.error('[AdminDashboard] Failed to load book chapters:', error);
-          return [];
-        }),
-      ]);
+      const chapters = await listBookChapters(book.id).catch((error) => {
+        console.error('[AdminDashboard] Failed to load book chapters:', error);
+        return [];
+      });
 
-      setDeleteTarget({ book, pageCount: p.length, chapterCount: c.length });
+      setDeleteTarget({ book, pageCount: book.totalPages || 0, chapterCount: chapters.length });
     } catch (error) {
       console.error('[AdminDashboard] Failed to prepare book deletion:', error);
-      setDeleteTarget({ book, pageCount: book.totalPages, chapterCount: 0 });
+      setDeleteTarget({ book, pageCount: book.totalPages || 0, chapterCount: 0 });
     }
   };
 
@@ -1235,9 +1229,13 @@ export function AdminDashboard({
       return;
     }
     try {
+      const canUsePublicCache = !book.isPaid && book.status === 'published';
       const [p, c] = await Promise.all([
-        listBookPages(book.id, { isPaid: Boolean(book.isPaid) }),
-        listBookChapters(book.id),
+        listBookPages(book.id, {
+          useCache: canUsePublicCache,
+          isPaid: Boolean(book.isPaid),
+        }),
+        listBookChapters(book.id, { useCache: canUsePublicCache }),
       ]);
 
       onPreviewBook(convertCmsBookToLibraryEntry(book, p, c));
