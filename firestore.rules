@@ -393,6 +393,8 @@ service cloud.firestore {
           'id', 'slug', 'orderNumber', 'sortOrder', 'status', 'featuredOnHome',
           'offlineEnabled', 'showPdfDownload', 'showShareQr',
           'isPaid', 'price', 'currency', 'whatsappNumber',
+          'badgeNewEnabled', 'badgeNewUntilMs',
+          'promoEnabled', 'promoLabel', 'promoPrice', 'promoStartsAtMs', 'promoEndsAtMs',
           'title', 'subtitle', 'author', 'publisher', 'category',
           'keywords', 'summary', 'year', 'edition', 'city', 'language', 'isbn',
           'isbnBarcodeUrl', 'isbnBarcodeStoragePath',
@@ -429,6 +431,13 @@ service cloud.firestore {
             || data.whatsappNumber.matches('^[0-9]{8,15}$')
           )
         ))
+        && (!('badgeNewEnabled' in data) || data.badgeNewEnabled is bool)
+        && (!('badgeNewUntilMs' in data) || (data.badgeNewUntilMs is int && data.badgeNewUntilMs >= 0))
+        && (!('promoEnabled' in data) || data.promoEnabled is bool)
+        && (!('promoLabel' in data) || (data.promoLabel is string && data.promoLabel.size() <= 40))
+        && (!('promoPrice' in data) || ((data.promoPrice is int || data.promoPrice is float) && data.promoPrice >= 0 && data.promoPrice <= 100000))
+        && (!('promoStartsAtMs' in data) || (data.promoStartsAtMs is int && data.promoStartsAtMs >= 0))
+        && (!('promoEndsAtMs' in data) || (data.promoEndsAtMs is int && data.promoEndsAtMs >= 0))
         && data.title is string
         && data.title.size() >= 1
         && data.title.size() <= 180
@@ -1093,8 +1102,20 @@ service cloud.firestore {
       function pricingFieldsUnchanged() {
         return incoming().get('isPaid', false) == existing().get('isPaid', false)
           && incoming().get('price', 0) == existing().get('price', 0)
-          && incoming().get('currency', '') == existing().get('currency', '')
-          && incoming().get('whatsappNumber', '') == existing().get('whatsappNumber', '');
+          && (
+            incoming().get('currency', '') == existing().get('currency', '')
+            || (incoming().get('isPaid', false) == false && incoming().get('price', 0) == 0)
+          )
+          && incoming().get('whatsappNumber', '') == existing().get('whatsappNumber', '')
+          && (
+            existing().get('isPaid', false) != true
+            || (
+              incoming().get('promoEnabled', false) == existing().get('promoEnabled', false)
+              && incoming().get('promoPrice', 0) == existing().get('promoPrice', 0)
+              && incoming().get('promoStartsAtMs', 0) == existing().get('promoStartsAtMs', 0)
+              && incoming().get('promoEndsAtMs', 0) == existing().get('promoEndsAtMs', 0)
+            )
+          );
       }
 
       function paidBookContentRefsUnchanged() {
@@ -1155,38 +1176,33 @@ service cloud.firestore {
           || incoming().status in ['draft', 'coming-soon']
         );
 
-      function canUpdateBookStatusOnly() {
-        let changed = incoming().diff(existing()).affectedKeys();
-        return isValidBookId(bookId)
-          && isEditor()
-          // This narrow path intentionally skips full catalog validation for legacy book records.
-          // It cannot modify pricing, ownership, content references, or any other book field.
-          && changed.hasOnly(['status', 'updatedAt'])
-          // updatedAt always changes; status may legitimately remain unchanged.
-          && changed.hasAll(['updatedAt'])
-          && incoming().status is string
-          && incoming().status in ['draft', 'published', 'coming-soon', 'archived']
-          && incoming().updatedAt == request.time
-          && (
-            isAdmin()
-            || (
-              incoming().status != 'archived'
-              && existing().status != 'archived'
-              && (
-                canPublishBooks()
-                || incoming().status == existing().status
-                || (
-                  existing().status in ['draft', 'coming-soon']
-                  && incoming().status in ['draft', 'coming-soon']
-                )
+      // Fast, isolated narrow path for status-only transitions (also supports legacy records).
+      // Cannot modify pricing, ownership, content references, or any other book field.
+      allow update: if isValidBookId(bookId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().status is string
+        && incoming().status in ['draft', 'published', 'coming-soon', 'archived']
+        && incoming().updatedAt == request.time
+        && (
+          isSoleOwner()
+          || isAdmin()
+          || (
+            isEditor()
+            && incoming().status != 'archived'
+            && existing().status != 'archived'
+            && (
+              canPublishBooks()
+              || incoming().status == existing().status
+              || (
+                existing().status in ['draft', 'coming-soon']
+                && incoming().status in ['draft', 'coming-soon']
               )
             )
-          );
-      }
+          )
+        );
 
-      allow update: if (
-        isValidBookId(bookId)
-        && isEditor()
+      allow update: if isValidBookId(bookId)
+        && (isSoleOwner() || isEditor())
         && isValidCatalogBook(incoming(), bookId)
         && incoming().id == existing().id
         && incoming().createdBy == existing().createdBy
@@ -1194,7 +1210,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (isSoleOwner() || (pricingFieldsUnchanged() && paidBookContentRefsUnchanged()))
         && (
-          isAdmin()
+          isSoleOwner()
+          || isAdmin()
           || (
             incoming().status != 'archived'
             && existing().status != 'archived'
@@ -1204,8 +1221,7 @@ service cloud.firestore {
               || (existing().status in ['draft', 'coming-soon'] && incoming().status in ['draft', 'coming-soon'])
             )
           )
-        )
-      ) || canUpdateBookStatusOnly();
+        );
 
       allow delete: if isValidBookId(bookId)
         && (isSoleOwner() || (existing().get('isPaid', false) != true && isAdmin()));
@@ -1506,7 +1522,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'photoUrl', 'phone',
-          'status', 'notes', 'lastPurchaseRequestAt', 'createdAt', 'updatedAt'
+          'status', 'allowDownload', 'notes', 'lastPurchaseRequestAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == uid
@@ -1519,6 +1535,7 @@ service cloud.firestore {
         && (data.phone == '' || data.phone.matches('^[0-9+\\-\\s]{6,24}$'))
         && data.status is string
         && data.status in ['active', 'suspended']
+        && (!('allowDownload' in data) || data.allowDownload is bool)
         && data.notes is string
         && data.notes.size() <= 500
         && (!('lastPurchaseRequestAt' in data) || data.lastPurchaseRequestAt is timestamp)
@@ -1630,6 +1647,7 @@ service cloud.firestore {
             && request.auth.token.email is string
             && incoming().email.lower() == request.auth.token.email.lower()
             && incoming().status == 'active'
+            && (!('allowDownload' in incoming()) || incoming().allowDownload == true)
             && incoming().notes == ''
           )
         );
@@ -1646,6 +1664,7 @@ service cloud.firestore {
             && request.auth.token.email is string
             && incoming().email.lower() == request.auth.token.email.lower()
             && incoming().status == existing().status
+            && incoming().get('allowDownload', true) == existing().get('allowDownload', true)
             && incoming().notes == existing().notes
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'photoUrl', 'phone', 'email', 'lastPurchaseRequestAt', 'updatedAt'

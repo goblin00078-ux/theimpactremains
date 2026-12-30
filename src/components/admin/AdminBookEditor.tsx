@@ -19,6 +19,8 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Sparkles,
+  Tag,
   Trash2,
   Upload,
   WifiOff,
@@ -95,9 +97,31 @@ import {
   signSupabaseReadUrls,
   uploadBlobToSignedUrl,
 } from '../../lib/supabaseStorage';
-import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from '../../lib/bookPricing';
+import {
+  CURRENCY_OPTIONS,
+  DEFAULT_CURRENCY,
+  formatRemainingDurationAr,
+  isNewBadgeActive,
+  isPromoActive,
+} from '../../lib/bookPricing';
 import { IsbnBarcode } from '../IsbnBarcode';
+import { CoverPatternArtwork, getPlaceholderCoverVisual } from '../CoverPatternArtwork';
 import { AdminDateTimePicker } from './AdminDateTimePicker';
+
+function msToLocalDatetimeInput(ms?: number): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return '';
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function localDatetimeInputToMs(val: string): number {
+  const trimmed = val.trim();
+  if (!trimmed) return 0;
+  const parsed = new Date(trimmed).getTime();
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+}
 
 type EditorTab = 'metadata' | 'assets' | 'pages' | 'chapters';
 
@@ -202,6 +226,9 @@ export function AdminBookEditor({
   );
   const [priceInput, setPriceInput] = useState(
     () => String(initialBook?.price ?? 0)
+  );
+  const [promoPriceInput, setPromoPriceInput] = useState(
+    () => (initialBook?.promoPrice && initialBook.promoPrice > 0 ? String(initialBook.promoPrice) : '')
   );
   const [keywordsText, setKeywordsText] = useState(
     () => (initialBook?.keywords ?? []).join('، ')
@@ -400,6 +427,13 @@ export function AdminBookEditor({
       if (!ok) return null;
     }
 
+    const parsedPromoPrice = promoPriceInput.trim()
+      ? Number(promoPriceInput.trim().replace(',', '.'))
+      : 0;
+    const safePromoPrice = Number.isFinite(parsedPromoPrice)
+      ? Math.max(0, Math.min(100000, parsedPromoPrice))
+      : 0;
+
     setSaving(true);
     try {
       const effectiveIsPaid = canEditPricing ? form.isPaid : Boolean(initialBook?.isPaid ?? false);
@@ -412,6 +446,7 @@ export function AdminBookEditor({
       const effectiveWhatsapp = canEditPricing
         ? form.whatsappNumber
         : (initialBook?.whatsappNumber ?? '');
+      const lockPromoPricing = effectiveIsPaid && !canEditPricing;
       const saved = await saveCatalogBook(
         actor,
         {
@@ -420,6 +455,12 @@ export function AdminBookEditor({
           price: effectivePrice,
           currency: effectiveCurrency,
           whatsappNumber: effectiveWhatsapp,
+          promoEnabled: lockPromoPricing ? Boolean(initialBook?.promoEnabled) : Boolean(form.promoEnabled),
+          promoPrice: lockPromoPricing
+            ? (initialBook?.promoPrice ?? 0)
+            : (effectiveIsPaid ? safePromoPrice : 0),
+          promoStartsAtMs: lockPromoPricing ? (initialBook?.promoStartsAtMs ?? 0) : (form.promoStartsAtMs ?? 0),
+          promoEndsAtMs: lockPromoPricing ? (initialBook?.promoEndsAtMs ?? 0) : (form.promoEndsAtMs ?? 0),
           ...(isPaidLockedForActor && initialBook
             ? {
                 pdfStoragePath: initialBook.pdfStoragePath,
@@ -2451,6 +2492,194 @@ export function AdminBookEditor({
               </label>
             </div>
 
+            {/* New Badge & Promotional Offer / Price Drop Duration Controls */}
+            <div className="luxury-panel space-y-4 rounded-2xl p-5">
+              <div className="flex items-center gap-2">
+                <Tag className="h-4 w-4 text-[var(--accent)]" />
+                <h3 className="text-sm font-bold text-[var(--ink)]">الشارات والعروض الترويجية</h3>
+              </div>
+
+              {/* "New" Badge */}
+              <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[var(--ink)]">
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit}
+                      checked={Boolean(form.badgeNewEnabled)}
+                      onChange={(e) =>
+                        setForm({ ...form, badgeNewEnabled: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-emerald-600"
+                    />
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>إظهار شارة «جديد»</span>
+                  </label>
+                  {form.badgeNewEnabled && (
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                        isNewBadgeActive(form)
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-zinc-500/15 text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {isNewBadgeActive(form)
+                        ? form.badgeNewUntilMs
+                          ? formatRemainingDurationAr(form.badgeNewUntilMs)
+                          : 'نشطة دائماً'
+                        : 'منتهية'}
+                    </span>
+                  )}
+                </div>
+
+                {form.badgeNewEnabled && (
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
+                      تاريخ انتهاء شارة «جديد» (اختياري — اتركه فارغاً لتبقى دائمة)
+                    </label>
+                    <AdminDateTimePicker
+                      mode="datetime"
+                      disabled={!canEdit}
+                      value={msToLocalDatetimeInput(form.badgeNewUntilMs)}
+                      onChange={(val) =>
+                        setForm({ ...form, badgeNewUntilMs: localDatetimeInputToMs(val) })
+                      }
+                      placeholder="اختر موعد انتهاء الشارة"
+                      compact
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Promotional Offer & Price Drop */}
+              <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[var(--ink)]">
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit || (Boolean(form.isPaid) && !canEditPricing)}
+                      checked={Boolean(form.promoEnabled)}
+                      onChange={(e) =>
+                        setForm({ ...form, promoEnabled: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-rose-600"
+                    />
+                    <Tag className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                    <span>تفعيل عرض ترويجي / تخفيض سعر</span>
+                  </label>
+                  {form.promoEnabled && (
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                        isPromoActive(form)
+                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : form.promoStartsAtMs && form.promoStartsAtMs > Date.now()
+                          ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                          : 'bg-zinc-500/15 text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {isPromoActive(form)
+                        ? form.promoEndsAtMs
+                          ? formatRemainingDurationAr(form.promoEndsAtMs)
+                          : 'نشط الآن'
+                        : form.promoStartsAtMs && form.promoStartsAtMs > Date.now()
+                        ? 'مجدول'
+                        : 'منتهي'}
+                    </span>
+                  )}
+                </div>
+
+                {form.isPaid && !canEditPricing && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                    تعديل عروض وتخفيضات الكتب المدفوعة متاح للمالك الأساسي فقط.
+                  </p>
+                )}
+
+                {form.promoEnabled && (
+                  <div className="space-y-2.5 pt-1">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
+                        نص شارة العرض (مثال: عرض خاص، خصم الإطلاق، لفترة محدودة)
+                      </label>
+                      <input
+                        disabled={!canEdit}
+                        maxLength={40}
+                        value={form.promoLabel || ''}
+                        onChange={(e) => setForm({ ...form, promoLabel: e.target.value })}
+                        placeholder="عرض خاص"
+                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
+                      />
+                    </div>
+
+                    {form.isPaid && (
+                      <div>
+                        <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
+                          السعر المخفّض أثناء العرض (أقل من السعر الأصلي)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            disabled={!canEdit || !canEditPricing}
+                            value={promoPriceInput}
+                            onChange={(e) => setPromoPriceInput(e.target.value)}
+                            placeholder="مثال: 49"
+                            className="font-mono-num w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
+                          />
+                          {(() => {
+                            const orig = Number(priceInput.trim().replace(',', '.'));
+                            const disc = Number(promoPriceInput.trim().replace(',', '.'));
+                            if (Number.isFinite(orig) && orig > 0 && Number.isFinite(disc) && disc > 0 && disc < orig) {
+                              const pct = Math.round(((orig - disc) / orig) * 100);
+                              return (
+                                <span className="shrink-0 rounded-lg bg-rose-500/15 px-2.5 py-1.5 font-mono-num text-xs font-bold text-rose-700 dark:text-rose-300">
+                                  -{pct}%
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
+                          بداية العرض (اختياري)
+                        </label>
+                        <AdminDateTimePicker
+                          mode="datetime"
+                          disabled={!canEdit || (Boolean(form.isPaid) && !canEditPricing)}
+                          value={msToLocalDatetimeInput(form.promoStartsAtMs)}
+                          onChange={(val) =>
+                            setForm({ ...form, promoStartsAtMs: localDatetimeInputToMs(val) })
+                          }
+                          placeholder="فوراً"
+                          compact
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
+                          نهاية العرض (اختياري)
+                        </label>
+                        <AdminDateTimePicker
+                          mode="datetime"
+                          disabled={!canEdit || (Boolean(form.isPaid) && !canEditPricing)}
+                          value={msToLocalDatetimeInput(form.promoEndsAtMs)}
+                          onChange={(val) =>
+                            setForm({ ...form, promoEndsAtMs: localDatetimeInputToMs(val) })
+                          }
+                          placeholder="بدون انتهاء"
+                          compact
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
             <div className="luxury-panel space-y-3.5 rounded-2xl p-5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-[var(--ink)]">الهوية اللونية للكتاب</h3>
@@ -2551,6 +2780,48 @@ export function AdminBookEditor({
                 />
               </div>
 
+              {/* Live patterned cover preview for selected color (shown before uploading a cover image) */}
+              {(() => {
+                const pv = getPlaceholderCoverVisual({
+                  themeKey: form.themeKey,
+                  customColor: form.customColor,
+                });
+                const matchedColor = CURATED_BOOK_COLORS.find(
+                  (c) =>
+                    c.hex.toLowerCase() ===
+                    (form.customColor || THEME_PALETTES[form.themeKey].swatchHex).toLowerCase()
+                );
+                return (
+                  <div className="flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-2.5">
+                    <div
+                      className="relative flex h-20 w-14 shrink-0 flex-col items-center justify-center overflow-hidden rounded-[4px] border border-black/15 shadow-sm"
+                      style={{
+                        background: `radial-gradient(ellipse 90% 60% at 50% 0%, rgba(255,255,255,0.14) 0%, transparent 62%), ${pv.bg}`,
+                      }}
+                    >
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-[3px] rounded-[2px] border border-dashed"
+                        style={{ borderColor: `${pv.foilTop}66` }}
+                      />
+                      <CoverPatternArtwork
+                        motifId={pv.motifId}
+                        color={pv.foilTop}
+                        className="pointer-events-none absolute inset-0 h-full w-full opacity-40"
+                      />
+                    </div>
+                    <div className="min-w-0 text-[11px]">
+                      <div className="font-semibold text-[var(--ink)]">
+                        {matchedColor ? `رسمة الغلاف: ${matchedColor.nameAr}` : 'رسمة غلاف تلقائية للون المخصص'}
+                      </div>
+                      <p className="mt-0.5 leading-relaxed text-[var(--ink-muted)]">
+                        تظهر هذه الزخرفة تلقائياً على غلاف الكتاب حتى يتم رفع صورة غلاف خاصة.
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Base palette preset selector (kept for backward compatibility) */}
               <div className="grid grid-cols-3 gap-1.5 pt-1">
                 {(['brass', 'lapis', 'cedar'] as BookThemeKey[]).map((key) => {
@@ -2606,7 +2877,44 @@ export function AdminBookEditor({
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <ImageIcon className="h-7 w-7 text-[var(--ink-muted)]" />
+                  (() => {
+                    const pv = getPlaceholderCoverVisual({
+                      themeKey: form.themeKey,
+                      customColor: form.customColor,
+                    });
+                    return (
+                      <div
+                        className="relative flex h-full w-full flex-col items-center justify-between overflow-hidden p-2.5 text-white"
+                        style={{
+                          background: `radial-gradient(ellipse 90% 60% at 50% 0%, rgba(255,255,255,0.14) 0%, transparent 62%), ${pv.bg}`,
+                        }}
+                      >
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-[5px] rounded-[4px] border border-dashed"
+                          style={{ borderColor: `${pv.foilTop}66` }}
+                        />
+                        <CoverPatternArtwork
+                          motifId={pv.motifId}
+                          color={pv.foilTop}
+                          className="pointer-events-none absolute inset-0 h-full w-full opacity-35"
+                        />
+                        <span
+                          className="font-mono-num relative z-10 text-[9px] opacity-80"
+                          style={{ color: pv.foilTop }}
+                        >
+                          {form.orderNumber || '01'}
+                        </span>
+                        <span className="relative z-10 line-clamp-2 text-center text-[10px] font-bold leading-snug text-white/90">
+                          {form.title || 'غلاف مؤقت'}
+                        </span>
+                        <span className="relative z-10 flex items-center gap-1 text-[9px] text-white/65">
+                          <ImageIcon className="h-2.5 w-2.5" />
+                          بانتظار الصورة
+                        </span>
+                      </div>
+                    );
+                  })()
                 )}
               </div>
               <div className="flex-1 space-y-3">

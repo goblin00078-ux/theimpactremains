@@ -5,7 +5,9 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   KeyRound,
+  Loader2,
   Lock,
   MessageCircle,
   PauseCircle,
@@ -35,6 +37,7 @@ import {
   adminGrantBookEntitlement,
   adminRejectPurchaseRequest,
   adminSaveCustomer,
+  adminSetCustomerAllowDownload,
   adminSetEntitlementStatus,
   adminToggleCustomerStatus,
   canManageAdminActions,
@@ -98,7 +101,9 @@ export function AdminCustomersPanel({
   const [subTab, setSubTab] = useState<CustomersSubTab>('requests');
   const [searchQuery, setSearchQuery] = useState('');
   const [requestStatusFilter, setRequestStatusFilter] = useState<'all' | PurchaseRequestStatus>('all');
-  const [userFilter, setUserFilter] = useState<'all' | 'unlocked' | 'suspended'>('all');
+  const [userFilter, setUserFilter] = useState<
+    'all' | 'unlocked' | 'suspended' | 'download-allowed' | 'download-blocked'
+  >('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -111,6 +116,7 @@ export function AdminCustomersPanel({
   const [newPhone, setNewPhone] = useState('');
   const [newNotes, setNewNotes] = useState('');
   const [newBookId, setNewBookId] = useState('');
+  const [newAllowDownload, setNewAllowDownload] = useState(true);
 
   // Grant book modal
   const [grantTarget, setGrantTarget] = useState<CustomerRecord | null>(null);
@@ -149,6 +155,7 @@ export function AdminCustomersPanel({
           photoUrl: '',
           phone: r.userPhone || '',
           status: 'active',
+          allowDownload: true,
           notes: '',
           lastPurchaseRequestAtMs: r.updatedAtMs,
           createdAtMs: r.createdAtMs,
@@ -165,6 +172,7 @@ export function AdminCustomersPanel({
           photoUrl: '',
           phone: '',
           status: 'active',
+          allowDownload: true,
           notes: '',
           createdAtMs: e.createdAtMs,
           updatedAtMs: e.updatedAtMs,
@@ -199,12 +207,14 @@ export function AdminCustomersPanel({
     const approvedRequests = purchaseRequests.filter((r) => r.status === 'approved').length;
     const activeEntitlements = entitlements.filter((e) => e.status === 'active').length;
     const suspendedUsers = unifiedUsers.filter((u) => u.status === 'suspended').length;
+    const blockedDownloads = unifiedUsers.filter((u) => u.allowDownload === false).length;
     return {
       totalUsers: unifiedUsers.length,
       pendingRequests,
       approvedRequests,
       activeEntitlements,
       suspendedUsers,
+      blockedDownloads,
     };
   }, [unifiedUsers, purchaseRequests, entitlements]);
 
@@ -229,6 +239,8 @@ export function AdminCustomersPanel({
       const userEnts = (entitlementsByUid.get(u.uid) ?? []).filter((e) => e.status === 'active');
       if (userFilter === 'unlocked' && userEnts.length === 0) return false;
       if (userFilter === 'suspended' && u.status !== 'suspended') return false;
+      if (userFilter === 'download-allowed' && u.allowDownload === false) return false;
+      if (userFilter === 'download-blocked' && u.allowDownload !== false) return false;
       if (!q) return true;
       return (
         u.displayName.toLowerCase().includes(q) ||
@@ -330,6 +342,7 @@ export function AdminCustomersPanel({
           phone: newPhone.trim(),
           notes: newNotes.trim(),
           status: 'active',
+          allowDownload: newAllowDownload,
         },
         true
       );
@@ -354,6 +367,7 @@ export function AdminCustomersPanel({
       setNewPhone('');
       setNewNotes('');
       setNewBookId('');
+      setNewAllowDownload(true);
       await onRefresh();
       onToast('تم حفظ المستخدم بنجاح.', 'success');
     } catch (err) {
@@ -469,6 +483,44 @@ export function AdminCustomersPanel({
     }
   };
 
+  const handleToggleDownloadPermission = async (customer: CustomerRecord) => {
+    if (!canManage) return;
+    const currentlyAllowed = customer.allowDownload !== false;
+    const nextAllow = !currentlyAllowed;
+    setBusyId(customer.uid);
+    try {
+      const existsInCustomers = customers.some((c) => c.uid === customer.uid);
+      if (!existsInCustomers) {
+        await adminSaveCustomer(
+          actor,
+          {
+            uid: customer.uid,
+            email: customer.email,
+            displayName: customer.displayName,
+            phone: customer.phone,
+            status: customer.status,
+            allowDownload: nextAllow,
+            notes: customer.notes,
+          },
+          true
+        );
+      } else {
+        await adminSetCustomerAllowDownload(actor, customer, nextAllow);
+      }
+      await onRefresh();
+      onToast(
+        nextAllow
+          ? `تم السماح لـ «${customer.displayName}» بتحميل الكتاب.`
+          : `تم منع «${customer.displayName}» من تحميل الكتاب.`,
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'تعذر تحديث صلاحية التحميل.', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDeleteCustomer = async (customer: CustomerRecord) => {
     if (!canManage) return;
     setBusyId(customer.uid);
@@ -530,7 +582,7 @@ export function AdminCustomersPanel({
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <button
           type="button"
           onClick={() => {
@@ -606,6 +658,26 @@ export function AdminCustomersPanel({
           </div>
           <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">تم تأكيدها وتفعيلها</div>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab('users');
+            setUserFilter('download-blocked');
+          }}
+          className={`luxury-panel rounded-2xl p-4 text-right transition hover:border-amber-500/50 col-span-2 sm:col-span-1 ${
+            stats.blockedDownloads > 0 ? 'border-amber-500/35' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
+            <span>ممنوعون من التحميل</span>
+            <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+          </div>
+          <div className="font-mono-num mt-2 text-2xl font-bold text-amber-700 dark:text-amber-400">
+            {stats.blockedDownloads}
+          </div>
+          <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">قراءة فقط داخل المنصة</div>
+        </button>
       </div>
 
       {/* Sub-tabs + Search/Filter */}
@@ -671,12 +743,21 @@ export function AdminCustomersPanel({
               <select
                 value={userFilter}
                 onChange={(e) =>
-                  setUserFilter(e.target.value as 'all' | 'unlocked' | 'suspended')
+                  setUserFilter(
+                    e.target.value as
+                      | 'all'
+                      | 'unlocked'
+                      | 'suspended'
+                      | 'download-allowed'
+                      | 'download-blocked'
+                  )
                 }
                 className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               >
                 <option value="all">كل المستخدمين</option>
                 <option value="unlocked">لديهم كتب مفعّلة</option>
+                <option value="download-allowed">التحميل مسموح</option>
+                <option value="download-blocked">التحميل ممنوع</option>
                 <option value="suspended">موقوفون</option>
               </select>
             )}
@@ -955,6 +1036,84 @@ export function AdminCustomersPanel({
                     )}
                   </div>
                 </div>
+
+                {/* Dedicated Download Permission Toggle Control */}
+                {(() => {
+                  const allowDl = u.allowDownload !== false;
+                  return (
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
+                        allowDl
+                          ? 'border-emerald-500/25 bg-emerald-500/[0.06]'
+                          : 'border-amber-500/35 bg-amber-500/[0.08]'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                            allowDl
+                              ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'border-amber-500/35 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          {allowDl ? <Download className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
+                            <span>صلاحية تحميل PDF</span>
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                allowDl
+                                  ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-amber-500/20 text-amber-900 dark:text-amber-200'
+                              }`}
+                            >
+                              {allowDl ? 'مسموح' : 'مقيد'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[var(--ink-muted)]">
+                            {allowDl
+                              ? 'يمكن لهذا الحساب تحميل نسخ PDF المتاحة على جهازه.'
+                              : 'التحميل مقيد لهذا الحساب — القراءة متاحة داخل المنصة فقط.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        {busy && (
+                          <Loader2
+                            className="h-4 w-4 animate-spin text-[var(--accent)]"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={allowDl}
+                          aria-busy={busy}
+                          aria-label={
+                            allowDl
+                              ? `منع ${u.displayName || u.email} من تحميل الكتاب`
+                              : `السماح لـ ${u.displayName || u.email} بتحميل الكتاب`
+                          }
+                          disabled={busy || !canManage}
+                          onClick={() => void handleToggleDownloadPermission(u)}
+                          className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60 ${
+                            allowDl
+                              ? 'border-emerald-600/40 bg-emerald-600 dark:bg-emerald-500'
+                              : 'border-amber-600/40 bg-amber-600/75 dark:bg-amber-500/65'
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                              allowDl ? '-translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* User's book entitlements */}
                 <div className="border-t border-[var(--border-hairline)] pt-3">
@@ -1307,6 +1466,15 @@ export function AdminCustomersPanel({
                   className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5 text-xs font-medium text-[var(--ink)]">
+                <input
+                  type="checkbox"
+                  checked={newAllowDownload}
+                  onChange={(e) => setNewAllowDownload(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+                <span>السماح لهذا المستخدم بتحميل الكتب (PDF)</span>
+              </label>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2">

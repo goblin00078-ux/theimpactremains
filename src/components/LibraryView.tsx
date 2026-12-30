@@ -19,12 +19,18 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  Sparkles,
   Sun,
+  Tag,
   Unlock,
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { formatBookPrice } from '../lib/bookPricing';
+import {
+  formatBookPrice,
+  getEffectiveBookPrice,
+  isNewBadgeActive,
+} from '../lib/bookPricing';
 import {
   DEFAULT_BOOK_ID,
   LIBRARY_BOOKS,
@@ -42,6 +48,7 @@ import { applyBookThemePalette } from '../lib/applyBookTheme';
 import { PublisherCrest } from './PublisherCrest';
 import { ReleaseAlertBanner } from './ReleaseAlertBanner';
 import { DeveloperContactModal } from './DeveloperContactModal';
+import { CoverPatternArtwork, resolveCoverMotifId } from './CoverPatternArtwork';
 import { cn } from '../lib/cn';
 import { sanitizeSearchQuery } from '../lib/sanitize';
 import {
@@ -111,40 +118,16 @@ export function UpcomingBookCover({
         style={{ borderColor: `${foilTop}66` }}
       />
 
-      {/* Subtle geometric motif per upcoming edition */}
-      {book.coverVisual.motif === 'lapis-arch' ? (
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 200 260"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-20"
-        >
-          <path
-            d="M42 260 V110 C42 62 72 34 100 24 C128 34 158 62 158 110 V260"
-            fill="none"
-            stroke={foilTop}
-            strokeWidth="1.4"
-          />
-          <circle cx="100" cy="86" r="18" fill="none" stroke={foilTop} strokeWidth="1" />
-        </svg>
-      ) : (
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 200 260"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-18"
-        >
-          <rect
-            x="48"
-            y="48"
-            width="104"
-            height="104"
-            fill="none"
-            stroke={foilTop}
-            strokeWidth="1.1"
-            transform="rotate(45 100 100)"
-          />
-          <line x1="36" y1="204" x2="164" y2="204" stroke={foilTop} strokeWidth="0.9" />
-        </svg>
-      )}
+      {/* Unique geometric motif per book cover color */}
+      <CoverPatternArtwork
+        motifId={resolveCoverMotifId({
+          customColor: book.customColor,
+          swatchHex: book.palette?.swatchHex,
+          motif: book.coverVisual?.motif,
+        })}
+        color={foilTop}
+        className="pointer-events-none absolute inset-0 h-full w-full opacity-28"
+      />
 
       {/* Top corner issue number */}
       <div className="relative z-10 flex items-center justify-between text-[7.5px] font-medium opacity-80 sm:text-[9px]">
@@ -685,10 +668,22 @@ export function LibraryView({
                 className="btn-brass inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-xl px-6 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
                 {isBookPaidLocked(primaryBook) ? (
-                  <>
-                    <Lock className="h-4 w-4" />
-                    <span>شراء الكتاب · {formatBookPrice(primaryBook.price, primaryBook.currency)}</span>
-                  </>
+                  (() => {
+                    const priceInfo = getEffectiveBookPrice(primaryBook);
+                    return (
+                      <>
+                        <Lock className="h-4 w-4" />
+                        <span>
+                          شراء الكتاب · {formatBookPrice(priceInfo.currentPrice, primaryBook.currency)}
+                        </span>
+                        {priceInfo.hasDiscount && (
+                          <span className="font-mono-num text-xs line-through opacity-70">
+                            {formatBookPrice(priceInfo.originalPrice, primaryBook.currency)}
+                          </span>
+                        )}
+                      </>
+                    );
+                  })()
                 ) : (
                   <>
                     <BookOpen className="h-4 w-4" />
@@ -771,17 +766,54 @@ export function LibraryView({
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-black/22 to-transparent"
                 />
-                {isBookPaidLocked(primaryBook) ? (
-                  <span className="absolute left-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-[#e7c687]/80 bg-[#18130d]/92 px-2 py-0.5 text-[10px] font-bold text-[#f3d494] shadow-md backdrop-blur-xs">
-                    <Lock className="h-2.5 w-2.5 shrink-0" />
-                    {formatBookPrice(primaryBook.price, primaryBook.currency)}
-                  </span>
-                ) : isBookPaidUnlocked(primaryBook) ? (
-                  <span className="absolute left-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-emerald-400/70 bg-emerald-950/90 px-2 py-0.5 text-[10px] font-bold text-emerald-200 shadow-md backdrop-blur-xs">
-                    <Unlock className="h-2.5 w-2.5 shrink-0" />
-                    مُتاح لك
-                  </span>
-                ) : null}
+                {(() => {
+                  const showNew = isNewBadgeActive(primaryBook);
+                  const priceInfo = getEffectiveBookPrice(primaryBook);
+                  return (
+                    <>
+                      {(showNew || priceInfo.promoActive) && (
+                        <div className="pointer-events-none absolute right-2 top-2 z-20 flex flex-col items-end gap-1">
+                          {showNew && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/70 bg-emerald-700/95 px-2 py-0.5 text-[10px] font-bold text-white shadow-md backdrop-blur-xs">
+                              <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                              جديد
+                            </span>
+                          )}
+                          {priceInfo.promoActive && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-rose-300/70 bg-rose-700/95 px-2 py-0.5 text-[10px] font-bold text-white shadow-md backdrop-blur-xs">
+                              <Tag className="h-2.5 w-2.5 shrink-0" />
+                              {priceInfo.promoLabel}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {isBookPaidLocked(primaryBook) ? (
+                        <span className="absolute left-2 top-2 z-20 inline-flex flex-col items-start rounded-md border border-[#e7c687]/80 bg-[#18130d]/92 px-2 py-0.5 text-[10px] font-bold text-[#f3d494] shadow-md backdrop-blur-xs">
+                          <span className="inline-flex items-center gap-1">
+                            <Lock className="h-2.5 w-2.5 shrink-0" />
+                            {formatBookPrice(priceInfo.currentPrice, primaryBook.currency)}
+                          </span>
+                          {priceInfo.hasDiscount && (
+                            <span className="font-mono-num text-[9px] font-normal text-white/65 line-through">
+                              {formatBookPrice(priceInfo.originalPrice, primaryBook.currency)}
+                            </span>
+                          )}
+                        </span>
+                      ) : isBookPaidUnlocked(primaryBook) ? (
+                        <span className="absolute left-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-emerald-400/70 bg-emerald-950/90 px-2 py-0.5 text-[10px] font-bold text-emerald-200 shadow-md backdrop-blur-xs">
+                          <Unlock className="h-2.5 w-2.5 shrink-0" />
+                          مُتاح لك
+                        </span>
+                      ) : null}
+                      {priceInfo.promoActive && priceInfo.remainingLabelAr && (
+                        <span className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-center gap-1 bg-rose-950/88 py-1 text-[9px] font-semibold text-rose-100 backdrop-blur-xs">
+                          <Clock className="h-2.5 w-2.5 shrink-0" />
+                          {priceInfo.remainingLabelAr}
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
               </motion.button>
             ) : (
               <div className="featured-showcase-stage relative flex w-full max-w-[430px] items-end justify-center gap-0 py-3 sm:py-4">
@@ -885,17 +917,46 @@ export function LibraryView({
                         aria-hidden="true"
                         className="pointer-events-none absolute inset-y-0 right-0 w-2.5 bg-gradient-to-l from-black/26 to-transparent"
                       />
-                      {isBookPaidLocked(book) ? (
-                        <span className="absolute left-1.5 top-1.5 z-20 inline-flex items-center gap-0.5 rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1.5 py-0.5 text-[9px] font-bold leading-none text-[#f3d494] shadow backdrop-blur-xs">
-                          <Lock className="h-2.5 w-2.5 shrink-0" />
-                          {formatBookPrice(book.price, book.currency)}
-                        </span>
-                      ) : isBookPaidUnlocked(book) ? (
-                        <span className="absolute left-1.5 top-1.5 z-20 inline-flex items-center gap-0.5 rounded border border-emerald-400/70 bg-emerald-950/90 px-1.5 py-0.5 text-[9px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs">
-                          <Unlock className="h-2.5 w-2.5 shrink-0" />
-                          مُتاح
-                        </span>
-                      ) : null}
+                      {(() => {
+                        const showNew = isNewBadgeActive(book);
+                        const priceInfo = getEffectiveBookPrice(book);
+                        return (
+                          <>
+                            {(showNew || priceInfo.promoActive) && (
+                              <div className="pointer-events-none absolute right-1.5 top-1.5 z-20 flex flex-col items-end gap-0.5">
+                                {showNew && (
+                                  <span className="inline-flex items-center gap-0.5 rounded border border-emerald-300/70 bg-emerald-700/95 px-1.5 py-0.5 text-[8.5px] font-bold leading-none text-white shadow backdrop-blur-xs">
+                                    جديد
+                                  </span>
+                                )}
+                                {priceInfo.promoActive && (
+                                  <span className="inline-flex items-center gap-0.5 rounded border border-rose-300/70 bg-rose-700/95 px-1.5 py-0.5 text-[8.5px] font-bold leading-none text-white shadow backdrop-blur-xs">
+                                    {priceInfo.promoLabel}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {isBookPaidLocked(book) ? (
+                              <span className="absolute left-1.5 top-1.5 z-20 inline-flex flex-col items-start rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1.5 py-0.5 text-[9px] font-bold leading-tight text-[#f3d494] shadow backdrop-blur-xs">
+                                <span className="inline-flex items-center gap-0.5">
+                                  <Lock className="h-2.5 w-2.5 shrink-0" />
+                                  {formatBookPrice(priceInfo.currentPrice, book.currency)}
+                                </span>
+                                {priceInfo.hasDiscount && (
+                                  <span className="font-mono-num text-[7.5px] font-normal text-white/65 line-through">
+                                    {formatBookPrice(priceInfo.originalPrice, book.currency)}
+                                  </span>
+                                )}
+                              </span>
+                            ) : isBookPaidUnlocked(book) ? (
+                              <span className="absolute left-1.5 top-1.5 z-20 inline-flex items-center gap-0.5 rounded border border-emerald-400/70 bg-emerald-950/90 px-1.5 py-0.5 text-[9px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs">
+                                <Unlock className="h-2.5 w-2.5 shrink-0" />
+                                مُتاح
+                              </span>
+                            ) : null}
+                          </>
+                        );
+                      })()}
                     </motion.button>
                   );
                 })}
@@ -1300,17 +1361,51 @@ export function LibraryView({
                                               : 'bg-gradient-to-br from-white/6 via-transparent to-black/20'
                                           )}
                                         />
-                                        {isBookPaidLocked(book) ? (
-                                          <span className="absolute left-1 top-1 z-20 inline-flex items-center gap-0.5 rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1 py-0.5 text-[8px] font-bold leading-none text-[#f3d494] shadow backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
-                                            <Lock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
-                                            {formatBookPrice(book.price, book.currency)}
-                                          </span>
-                                        ) : isBookPaidUnlocked(book) ? (
-                                          <span className="absolute left-1 top-1 z-20 inline-flex items-center gap-0.5 rounded border border-emerald-400/70 bg-emerald-950/90 px-1 py-0.5 text-[8px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
-                                            <Unlock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
-                                            مُتاح
-                                          </span>
-                                        ) : null}
+                                        {(() => {
+                                          const showNew = isNewBadgeActive(book);
+                                          const priceInfo = getEffectiveBookPrice(book);
+                                          return (
+                                            <>
+                                              {(showNew || priceInfo.promoActive) && (
+                                                <div className="pointer-events-none absolute right-1 top-1 z-20 flex flex-col items-end gap-0.5">
+                                                  {showNew && (
+                                                    <span className="inline-flex items-center rounded border border-emerald-300/70 bg-emerald-700/95 px-1 py-0.5 text-[7.5px] font-bold leading-none text-white shadow sm:px-1.5 sm:text-[8.5px]">
+                                                      جديد
+                                                    </span>
+                                                  )}
+                                                  {priceInfo.promoActive && (
+                                                    <span className="inline-flex items-center rounded border border-rose-300/70 bg-rose-700/95 px-1 py-0.5 text-[7.5px] font-bold leading-none text-white shadow sm:px-1.5 sm:text-[8.5px]">
+                                                      {priceInfo.promoLabel}
+                                                    </span>
+                                                  )}
+                                                </div>
+                                              )}
+                                              {isBookPaidLocked(book) ? (
+                                                <span className="absolute left-1 top-1 z-20 inline-flex flex-col items-start rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1 py-0.5 text-[8px] font-bold leading-tight text-[#f3d494] shadow backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
+                                                  <span className="inline-flex items-center gap-0.5">
+                                                    <Lock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
+                                                    {formatBookPrice(priceInfo.currentPrice, book.currency)}
+                                                  </span>
+                                                  {priceInfo.hasDiscount && (
+                                                    <span className="font-mono-num text-[7px] font-normal text-white/65 line-through">
+                                                      {formatBookPrice(priceInfo.originalPrice, book.currency)}
+                                                    </span>
+                                                  )}
+                                                </span>
+                                              ) : isBookPaidUnlocked(book) ? (
+                                                <span className="absolute left-1 top-1 z-20 inline-flex items-center gap-0.5 rounded border border-emerald-400/70 bg-emerald-950/90 px-1 py-0.5 text-[8px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
+                                                  <Unlock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
+                                                  مُتاح
+                                                </span>
+                                              ) : null}
+                                              {priceInfo.promoActive && priceInfo.remainingLabelAr && (
+                                                <span className="pointer-events-none absolute inset-x-0 bottom-0 z-20 truncate bg-rose-950/88 px-1 py-0.5 text-center text-[7px] font-semibold text-rose-100 sm:text-[8px]">
+                                                  {priceInfo.remainingLabelAr}
+                                                </span>
+                                              )}
+                                            </>
+                                          );
+                                        })()}
                                       </div>
                                     <div
                                       aria-hidden="true"
@@ -1436,10 +1531,20 @@ export function LibraryView({
                                     {isAvailable ? (
                                       <>
                                         {isBookPaidLocked(book) ? (
-                                          <span className="font-mono-num inline-flex items-center gap-0.5 truncate font-bold text-amber-700 dark:text-amber-300">
-                                            <Lock className="h-2.5 w-2.5 shrink-0" />
-                                            <span>{formatBookPrice(book.price, book.currency)}</span>
-                                          </span>
+                                          (() => {
+                                            const priceInfo = getEffectiveBookPrice(book);
+                                            return (
+                                              <span className="font-mono-num inline-flex items-center gap-1 truncate font-bold text-amber-700 dark:text-amber-300">
+                                                <Lock className="h-2.5 w-2.5 shrink-0" />
+                                                <span>{formatBookPrice(priceInfo.currentPrice, book.currency)}</span>
+                                                {priceInfo.hasDiscount && (
+                                                  <span className="font-normal text-[var(--ink-muted)] line-through">
+                                                    {formatBookPrice(priceInfo.originalPrice, book.currency)}
+                                                  </span>
+                                                )}
+                                              </span>
+                                            );
+                                          })()
                                         ) : isBookPaidUnlocked(book) && pct === 0 && p < 86 ? (
                                           <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400">
                                             <Unlock className="h-2.5 w-2.5" />

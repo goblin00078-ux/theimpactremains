@@ -4,23 +4,38 @@ export interface CuratedColorOption {
   hex: string;
   nameAr: string;
   themeKeyHint: 'brass' | 'lapis' | 'cedar';
+  motifId:
+    | 'brass-sunburst'
+    | 'lapis-arch'
+    | 'cedar-lattice'
+    | 'crimson-rosette'
+    | 'midnight-crescent'
+    | 'olive-laurel'
+    | 'teal-waves'
+    | 'violet-star'
+    | 'leather-filigree'
+    | 'copper-chevrons'
+    | 'gold-compass'
+    | 'slate-columns'
+    | 'emerald-tile'
+    | 'charcoal-stripes';
 }
 
 export const CURATED_BOOK_COLORS: CuratedColorOption[] = [
-  { hex: '#9a7038', nameAr: 'نحاسي تراثي', themeKeyHint: 'brass' },
-  { hex: '#234b8a', nameAr: 'لازوردي ملكي', themeKeyHint: 'lapis' },
-  { hex: '#1f6a4f', nameAr: 'أخضر الأرز', themeKeyHint: 'cedar' },
-  { hex: '#7b2432', nameAr: 'عنابي قرمزي', themeKeyHint: 'brass' },
-  { hex: '#1d2d4a', nameAr: 'كحلي ليلي', themeKeyHint: 'lapis' },
-  { hex: '#4f5e2c', nameAr: 'زيتوني داكن', themeKeyHint: 'cedar' },
-  { hex: '#145d66', nameAr: 'فيروزي بترولي', themeKeyHint: 'lapis' },
-  { hex: '#5c2d6e', nameAr: 'بنفسجي ملكي', themeKeyHint: 'lapis' },
-  { hex: '#5b3a29', nameAr: 'بني جلد فاخر', themeKeyHint: 'brass' },
-  { hex: '#9b4628', nameAr: 'نحاسي محروق', themeKeyHint: 'brass' },
-  { hex: '#8a6f20', nameAr: 'ذهبي معتّق', themeKeyHint: 'brass' },
-  { hex: '#3f4c5c', nameAr: 'رمادي أردوازي', themeKeyHint: 'lapis' },
-  { hex: '#1e5b4e', nameAr: 'زمردي عميق', themeKeyHint: 'cedar' },
-  { hex: '#2f3338', nameAr: 'فحمي كلاسيكي', themeKeyHint: 'brass' },
+  { hex: '#9a7038', nameAr: 'نحاسي تراثي', themeKeyHint: 'brass', motifId: 'brass-sunburst' },
+  { hex: '#234b8a', nameAr: 'لازوردي ملكي', themeKeyHint: 'lapis', motifId: 'lapis-arch' },
+  { hex: '#1f6a4f', nameAr: 'أخضر الأرز', themeKeyHint: 'cedar', motifId: 'cedar-lattice' },
+  { hex: '#7b2432', nameAr: 'عنابي قرمزي', themeKeyHint: 'brass', motifId: 'crimson-rosette' },
+  { hex: '#1d2d4a', nameAr: 'كحلي ليلي', themeKeyHint: 'lapis', motifId: 'midnight-crescent' },
+  { hex: '#4f5e2c', nameAr: 'زيتوني داكن', themeKeyHint: 'cedar', motifId: 'olive-laurel' },
+  { hex: '#145d66', nameAr: 'فيروزي بترولي', themeKeyHint: 'lapis', motifId: 'teal-waves' },
+  { hex: '#5c2d6e', nameAr: 'بنفسجي ملكي', themeKeyHint: 'lapis', motifId: 'violet-star' },
+  { hex: '#5b3a29', nameAr: 'بني جلد فاخر', themeKeyHint: 'brass', motifId: 'leather-filigree' },
+  { hex: '#9b4628', nameAr: 'نحاسي محروق', themeKeyHint: 'brass', motifId: 'copper-chevrons' },
+  { hex: '#8a6f20', nameAr: 'ذهبي معتّق', themeKeyHint: 'brass', motifId: 'gold-compass' },
+  { hex: '#3f4c5c', nameAr: 'رمادي أردوازي', themeKeyHint: 'lapis', motifId: 'slate-columns' },
+  { hex: '#1e5b4e', nameAr: 'زمردي عميق', themeKeyHint: 'cedar', motifId: 'emerald-tile' },
+  { hex: '#2f3338', nameAr: 'فحمي كلاسيكي', themeKeyHint: 'brass', motifId: 'charcoal-stripes' },
 ];
 
 export function isValidHexColor(hex: string | null | undefined): boolean {

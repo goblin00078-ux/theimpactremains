@@ -33,6 +33,7 @@ interface TopBarProps {
   onOpenInfo: () => void;
   onOpenShare: () => void;
   isSpread: boolean;
+  canDownloadPdf?: boolean;
   onToggleViewMode: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -52,6 +53,7 @@ export function TopBar({
   onOpenInfo,
   onOpenShare,
   isSpread,
+  canDownloadPdf = true,
   onToggleViewMode,
   onSignIn,
   onSignOut,
@@ -373,7 +375,7 @@ export function TopBar({
                   <Info className="h-4 w-4 text-[var(--accent)]" />
                   عن الكتاب والمؤلف
                 </button>
-                {book?.showPdfDownload !== false && pdfUrl && (
+                {book?.showPdfDownload !== false && canDownloadPdf && pdfUrl && (
                   <a
                     href={pdfUrl}
                     download={pdfFilename}

@@ -80,6 +80,13 @@ export interface LibraryBookEntry {
   price?: number;
   currency?: string;
   whatsappNumber?: string;
+  badgeNewEnabled?: boolean;
+  badgeNewUntilMs?: number;
+  promoEnabled?: boolean;
+  promoLabel?: string;
+  promoPrice?: number;
+  promoStartsAtMs?: number;
+  promoEndsAtMs?: number;
   title: string;
   subtitle: string;
   author: string;
@@ -137,6 +144,13 @@ export interface CmsBookRecord {
   price?: number;
   currency?: string;
   whatsappNumber?: string;
+  badgeNewEnabled?: boolean;
+  badgeNewUntilMs?: number;
+  promoEnabled?: boolean;
+  promoLabel?: string;
+  promoPrice?: number;
+  promoStartsAtMs?: number;
+  promoEndsAtMs?: number;
   title: string;
   subtitle: string;
   author: string;
@@ -345,6 +359,7 @@ export interface CustomerRecord {
   photoUrl: string;
   phone: string;
   status: CustomerStatus;
+  allowDownload?: boolean;
   notes: string;
   lastPurchaseRequestAtMs?: number;
   createdAtMs: number;

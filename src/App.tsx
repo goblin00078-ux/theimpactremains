@@ -69,17 +69,15 @@ import {
   DEFAULT_FEATURED_LIMIT,
   DEFAULT_SHELVES_PER_PAGE,
   buildPurchaseKey,
-  fetchMyAdminAccess,
   getLibraryDisplayConfig,
+  invalidateAllPublicCaches,
   listActivePublicReleaseAlerts,
   listAuthors,
   listPublicCatalogBooks,
-  loadMyPurchaseAccess,
   loadPublicBookContent,
-  submitBookPurchaseRequest,
-} from './lib/cmsService';
+} from './lib/publicCatalogService';
+import type { loadMyPurchaseAccess } from './lib/cmsService';
 import { formatBookPrice } from './lib/bookPricing';
-import { invalidateSignedUrlCache, invalidateSignedUrlCacheByBook } from './lib/supabaseStorage';
 import { trackBookView, trackPageView, trackReadStart } from './lib/analyticsTracker';
 import { pageFlipAudio } from './lib/pageFlipAudio';
 import {
@@ -261,6 +259,7 @@ function ReaderApp() {
   unlockedBookIdsRef.current = unlockedBookIds;
   const [pendingPurchaseBookIds, setPendingPurchaseBookIds] = useState<string[]>([]);
   const [customerSuspended, setCustomerSuspended] = useState(false);
+  const [customerAllowDownload, setCustomerAllowDownload] = useState(true);
   const [purchaseAccessUid, setPurchaseAccessUid] = useState<string | null>(null);
   const [purchasePhone, setPurchasePhone] = useState('');
   const [purchaseSubmitting, setPurchaseSubmitting] = useState(false);
@@ -269,6 +268,7 @@ function ReaderApp() {
   const fsHideTimerRef = useRef<number | null>(null);
   const saveDebounceRef = useRef<number | null>(null);
   const saveStatusTimerRef = useRef<number | null>(null);
+  const pendingCloudSaveRef = useRef<(() => void) | null>(null);
   const authSessionSeqRef = useRef<number>(0);
   const openBookSeqRef = useRef<number>(0);
   const activeBookIdRef = useRef<string | null>(activeBookId);
@@ -329,8 +329,14 @@ function ReaderApp() {
           m.clearPdfDocCache();
         })
         .catch(() => {});
+      void import('./lib/supabaseStorage')
+        .then((m) => {
+          for (const id of uniqueIds) {
+            m.invalidateSignedUrlCacheByBook(id);
+          }
+        })
+        .catch(() => {});
       for (const id of uniqueIds) {
-        invalidateSignedUrlCacheByBook(id);
         loadedBookContentIdsRef.current.delete(id);
       }
       setCatalogBooks((prev) => {
@@ -374,6 +380,7 @@ function ReaderApp() {
         }
       }
       setCustomerSuspended(access.suspended);
+      setCustomerAllowDownload(access.allowDownload);
       setUnlockedBookIds(access.unlockedBookIds);
       setPendingPurchaseBookIds(access.pendingBookIds);
       setPurchaseAccessUid(uid);
@@ -403,7 +410,8 @@ function ReaderApp() {
 
   const refreshMyPurchaseAccess = useCallback(async (uid: string) => {
     lastPurchaseRefreshMsRef.current = Date.now();
-    const access = await loadMyPurchaseAccess(uid);
+    const { loadMyPurchaseAccess: loadAccess } = await import('./lib/cmsService');
+    const access = await loadAccess(uid);
     applyPurchaseAccessUpdate(uid, access);
     return access;
   }, [applyPurchaseAccessUpdate]);
@@ -413,6 +421,7 @@ function ReaderApp() {
   useEffect(() => {
     if (!user) {
       setCustomerSuspended(false);
+      setCustomerAllowDownload(true);
       setUnlockedBookIds([]);
       setPendingPurchaseBookIds([]);
       setPurchaseAccessUid(null);
@@ -426,10 +435,13 @@ function ReaderApp() {
     }
     let cancelled = false;
     lastPurchaseRefreshMsRef.current = Date.now();
-    void loadMyPurchaseAccess(user.uid).then((access) => {
-      if (cancelled) return;
-      applyPurchaseAccessUpdate(user.uid, access);
-    });
+    void import('./lib/cmsService')
+      .then((m) => m.loadMyPurchaseAccess(user.uid))
+      .then((access) => {
+        if (cancelled) return;
+        applyPurchaseAccessUpdate(user.uid, access);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -488,7 +500,8 @@ function ReaderApp() {
     const uid = user.uid;
     const seq = ++adminCheckSeqRef.current;
     let active = true;
-    void fetchMyAdminAccess(user, { includePendingFlows: false })
+    void import('./lib/cmsService')
+      .then((m) => m.fetchMyAdminAccess(user, { includePendingFlows: false }))
       .then((res) => {
         if (!active || seq !== adminCheckSeqRef.current) return;
         checkedAdminUidRef.current = uid;
@@ -1128,7 +1141,9 @@ function ReaderApp() {
           setAuthError(null);
         }
         if (!nextUser) {
-          invalidateSignedUrlCache();
+          void import('./lib/supabaseStorage')
+            .then((m) => m.invalidateSignedUrlCache())
+            .catch(() => {});
           loadedBookContentIdsRef.current.clear();
           void clearPaidOfflineCaches(
             catalogBooksRef.current.filter((b) => b.isPaid).map((b) => b.id)
@@ -1148,7 +1163,9 @@ function ReaderApp() {
           setCloudReady(false);
           return;
         }
-        invalidateSignedUrlCache();
+        void import('./lib/supabaseStorage')
+          .then((m) => m.invalidateSignedUrlCache())
+          .catch(() => {});
         loadedBookContentIdsRef.current.clear();
         void clearPaidOfflineCaches(
           catalogBooksRef.current.filter((b) => b.isPaid).map((b) => b.id)
@@ -1224,35 +1241,47 @@ function ReaderApp() {
     if (saveDebounceRef.current !== null) {
       window.clearTimeout(saveDebounceRef.current);
     }
-    saveDebounceRef.current = window.setTimeout(async () => {
-      try {
-        if (bookKey === DEFAULT_BOOK_ID) {
-          await saveCloudProgress(user, currentPage);
-          lastSavedCloudPageRef.current = currentPage;
-        }
-        await saveCloudBookProgress(
-          user,
-          bookKey,
-          currentPage,
-          currentPage >= Math.max(1, activeTotalPages - 3)
-        );
-        lastSavedCloudBookPagesRef.current.set(bookKey, currentPage);
-        setSaveStatus('تم حفظ مكان القراءة');
-        if (saveStatusTimerRef.current !== null) {
-          window.clearTimeout(saveStatusTimerRef.current);
-        }
-        saveStatusTimerRef.current = window.setTimeout(() => {
-          saveStatusTimerRef.current = null;
-          setSaveStatus(null);
-        }, 1800);
-      } catch {
-        setSaveStatus(null);
+
+    const executeCloudSave = () => {
+      pendingCloudSaveRef.current = null;
+      if (saveDebounceRef.current !== null) {
+        window.clearTimeout(saveDebounceRef.current);
+        saveDebounceRef.current = null;
       }
-    }, 2500);
+      void (async () => {
+        try {
+          if (bookKey === DEFAULT_BOOK_ID) {
+            await saveCloudProgress(user, currentPage);
+            lastSavedCloudPageRef.current = currentPage;
+          }
+          await saveCloudBookProgress(
+            user,
+            bookKey,
+            currentPage,
+            currentPage >= Math.max(1, activeTotalPages - 3)
+          );
+          lastSavedCloudBookPagesRef.current.set(bookKey, currentPage);
+          setSaveStatus('تم حفظ مكان القراءة');
+          if (saveStatusTimerRef.current !== null) {
+            window.clearTimeout(saveStatusTimerRef.current);
+          }
+          saveStatusTimerRef.current = window.setTimeout(() => {
+            saveStatusTimerRef.current = null;
+            setSaveStatus(null);
+          }, 1800);
+        } catch {
+          setSaveStatus(null);
+        }
+      })();
+    };
+
+    pendingCloudSaveRef.current = executeCloudSave;
+    saveDebounceRef.current = window.setTimeout(executeCloudSave, 2500);
 
     return () => {
       if (saveDebounceRef.current !== null) {
         window.clearTimeout(saveDebounceRef.current);
+        saveDebounceRef.current = null;
       }
       if (saveStatusTimerRef.current !== null) {
         window.clearTimeout(saveStatusTimerRef.current);
@@ -1260,21 +1289,40 @@ function ReaderApp() {
     };
   }, [currentPage, user, cloudReady, activeBookId, activeTotalPages, previewBook]);
 
+  // Flush any pending debounced reading-position write before the tab is hidden or closed
+  useEffect(() => {
+    const flushPending = () => {
+      if (pendingCloudSaveRef.current) {
+        pendingCloudSaveRef.current();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushPending();
+    };
+    window.addEventListener('pagehide', flushPending);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushPending);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
+
   const updatePrefs = useCallback(
     (patch: Partial<ReaderPreferences>) => {
       const prev = prefsRef.current;
       const next = { ...prev, ...patch };
-      if (
-        next.viewMode === prev.viewMode &&
-        next.theme === prev.theme &&
-        next.soundEnabled === prev.soundEnabled
-      ) {
+      const cloudChanged =
+        next.viewMode !== prev.viewMode ||
+        next.theme !== prev.theme ||
+        next.soundEnabled !== prev.soundEnabled;
+      const localChanged = cloudChanged || next.watermarkEnabled !== prev.watermarkEnabled;
+      if (!localChanged) {
         return;
       }
       prefsRef.current = next;
       setPrefs(next);
       saveLocalPrefs(next);
-      if (user && cloudReady) {
+      if (cloudChanged && user && cloudReady) {
         void saveCloudPreferences(user, next).catch((err) => {
           console.warn('[Sync] Failed to save reader preferences:', err instanceof Error ? err.message : err);
         });
@@ -1602,7 +1650,9 @@ function ReaderApp() {
 
   const handleSignOut = useCallback(async () => {
     try {
-      invalidateSignedUrlCache();
+      void import('./lib/supabaseStorage')
+        .then((m) => m.invalidateSignedUrlCache())
+        .catch(() => {});
       loadedBookContentIdsRef.current.clear();
       void clearPaidOfflineCaches(
         catalogBooksRef.current.filter((b) => b.isPaid).map((b) => b.id)
@@ -1778,6 +1828,7 @@ function ReaderApp() {
               onExitToLibrary={handleExitAdmin}
               onPreviewBook={handlePreviewBookFromAdmin}
               onCatalogChanged={() => {
+                invalidateAllPublicCaches();
                 catalogDirtyRef.current = true;
                 hasLoadedPublicAuthorsRef.current = false;
                 setCatalogAuthors([]);
@@ -2147,7 +2198,10 @@ function ReaderApp() {
                 if (!purchaseGateDisplayBook || !user) return;
                 const reqKey = buildPurchaseKey(purchaseGateDisplayBook.id, user.uid);
                 setPurchaseSubmitting(true);
-                void submitBookPurchaseRequest(user, purchaseGateDisplayBook, purchasePhone)
+                void import('./lib/cmsService')
+                  .then((m) =>
+                    m.submitBookPurchaseRequest(user, purchaseGateDisplayBook, purchasePhone)
+                  )
                   .then(() => {
                     setPurchaseRegisteredKey(reqKey);
                     setPendingPurchaseBookIds((prev) =>
@@ -2192,7 +2246,10 @@ function ReaderApp() {
                       purchaseGateDisplayBook.id,
                       signedInUser.uid
                     );
-                    await submitBookPurchaseRequest(
+                    const { submitBookPurchaseRequest: submitReq } = await import(
+                      './lib/cmsService'
+                    );
+                    await submitReq(
                       signedInUser,
                       purchaseGateDisplayBook,
                       purchasePhone
@@ -2454,6 +2511,7 @@ function ReaderApp() {
                 onOpenInfo={() => setInfoOpen(true)}
                 onOpenShare={() => setShareOpen(true)}
                 isSpread={isSpread}
+                canDownloadPdf={!user || (purchaseAccessReady && customerAllowDownload && !customerSuspended)}
                 onToggleViewMode={handleToggleViewMode}
                 onSignIn={handleSignIn}
                 onSignOut={handleSignOut}
@@ -2699,6 +2757,8 @@ function ReaderApp() {
             authorProfile={activeAuthorProfile}
             watermarkEnabled={Boolean(prefs.watermarkEnabled)}
             offlineBlocked={Boolean(activeBook?.isPaid && isBookLockedForCurrentUser(activeBook))}
+            canDownloadPdf={!user || (purchaseAccessReady && customerAllowDownload && !customerSuspended)}
+            downloadRestrictedByAdmin={Boolean(user && purchaseAccessReady && (!customerAllowDownload || customerSuspended))}
             onToggleWatermark={handleToggleWatermark}
             onOpenCertificate={() => setCertificateOpen(true)}
             onOpenPrivacy={() => setPrivacyOpen(true)}

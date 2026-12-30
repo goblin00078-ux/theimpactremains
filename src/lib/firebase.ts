@@ -24,7 +24,6 @@ import {
   type Firestore,
   type Timestamp,
 } from 'firebase/firestore';
-import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { BookmarkItem, ReaderPreferences, ThemeMode, ViewMode } from '../types';
 import { isValidEmailAddress, sanitizeBookId, sanitizePlainText } from './sanitize';
@@ -43,17 +42,23 @@ const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// Optional Firebase App Check (activates automatically once VITE_FIREBASE_APPCHECK_SITE_KEY is configured)
+// Optional Firebase App Check (lazy-loaded only once VITE_FIREBASE_APPCHECK_SITE_KEY is configured)
 const appCheckSiteKey = (import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY || '').trim();
 if (typeof window !== 'undefined' && appCheckSiteKey) {
-  try {
-    initializeAppCheck(app, {
-      provider: new ReCaptchaV3Provider(appCheckSiteKey),
-      isTokenAutoRefreshEnabled: true,
+  void import('firebase/app-check')
+    .then(({ initializeAppCheck, ReCaptchaV3Provider }) => {
+      try {
+        initializeAppCheck(app, {
+          provider: new ReCaptchaV3Provider(appCheckSiteKey),
+          isTokenAutoRefreshEnabled: true,
+        });
+      } catch {
+        // Skip if already initialized in dev mode
+      }
+    })
+    .catch(() => {
+      // Optional enhancement; do not break app startup if chunk load fails
     });
-  } catch {
-    // Skip if already initialized in dev mode
-  }
 }
 
 function initDb(): Firestore {

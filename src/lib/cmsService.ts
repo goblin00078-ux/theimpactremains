@@ -1795,6 +1795,25 @@ function mapDocToCmsBook(id: string, data: Record<string, unknown>): CmsBookReco
       const digits = String(data.whatsappNumber || '').replace(/\D/g, '');
       return digits.length >= 8 && digits.length <= 15 ? digits : '';
     })(),
+    badgeNewEnabled: Boolean(data.badgeNewEnabled),
+    badgeNewUntilMs:
+      typeof data.badgeNewUntilMs === 'number' && Number.isFinite(data.badgeNewUntilMs) && data.badgeNewUntilMs > 0
+        ? Math.floor(data.badgeNewUntilMs)
+        : 0,
+    promoEnabled: Boolean(data.promoEnabled),
+    promoLabel: String(data.promoLabel || '').slice(0, 40),
+    promoPrice:
+      typeof data.promoPrice === 'number' && Number.isFinite(data.promoPrice)
+        ? Math.max(0, Math.min(100000, Math.round(data.promoPrice * 100) / 100))
+        : 0,
+    promoStartsAtMs:
+      typeof data.promoStartsAtMs === 'number' && Number.isFinite(data.promoStartsAtMs) && data.promoStartsAtMs > 0
+        ? Math.floor(data.promoStartsAtMs)
+        : 0,
+    promoEndsAtMs:
+      typeof data.promoEndsAtMs === 'number' && Number.isFinite(data.promoEndsAtMs) && data.promoEndsAtMs > 0
+        ? Math.floor(data.promoEndsAtMs)
+        : 0,
     title: String(data.title || ''),
     subtitle: String(data.subtitle || ''),
     author: String(data.author || ''),
@@ -2052,6 +2071,13 @@ const CATALOG_BOOK_ALLOWED_KEYS = new Set<string>([
   'price',
   'currency',
   'whatsappNumber',
+  'badgeNewEnabled',
+  'badgeNewUntilMs',
+  'promoEnabled',
+  'promoLabel',
+  'promoPrice',
+  'promoStartsAtMs',
+  'promoEndsAtMs',
   'isbnBarcodeUrl',
   'isbnBarcodeStoragePath',
   'customColor',
@@ -2151,6 +2177,42 @@ function logCatalogBookRuleDiagnostics(
         (merged.whatsappNumber !== '' && !/^\d{8,15}$/.test(merged.whatsappNumber)))
     ) {
       failedChecks.push('whatsappNumber:invalid');
+    }
+    if ('badgeNewEnabled' in merged && typeof merged.badgeNewEnabled !== 'boolean') {
+      failedChecks.push('badgeNewEnabled:notBool');
+    }
+    if (
+      'badgeNewUntilMs' in merged &&
+      (typeof merged.badgeNewUntilMs !== 'number' || !Number.isInteger(merged.badgeNewUntilMs) || merged.badgeNewUntilMs < 0)
+    ) {
+      failedChecks.push(`badgeNewUntilMs:${typeof merged.badgeNewUntilMs}`);
+    }
+    if ('promoEnabled' in merged && typeof merged.promoEnabled !== 'boolean') {
+      failedChecks.push('promoEnabled:notBool');
+    }
+    if ('promoLabel' in merged && (typeof merged.promoLabel !== 'string' || merged.promoLabel.length > 40)) {
+      failedChecks.push('promoLabel:invalid');
+    }
+    if (
+      'promoPrice' in merged &&
+      (typeof merged.promoPrice !== 'number' || !Number.isFinite(merged.promoPrice) || merged.promoPrice < 0 || merged.promoPrice > 100000)
+    ) {
+      failedChecks.push(`promoPrice:${typeof merged.promoPrice}`);
+    }
+    if (
+      'promoStartsAtMs' in merged &&
+      (typeof merged.promoStartsAtMs !== 'number' || !Number.isInteger(merged.promoStartsAtMs) || merged.promoStartsAtMs < 0)
+    ) {
+      failedChecks.push(`promoStartsAtMs:${typeof merged.promoStartsAtMs}`);
+    }
+    if (
+      'promoEndsAtMs' in merged &&
+      (typeof merged.promoEndsAtMs !== 'number' || !Number.isInteger(merged.promoEndsAtMs) || merged.promoEndsAtMs < 0)
+    ) {
+      failedChecks.push(`promoEndsAtMs:${typeof merged.promoEndsAtMs}`);
+    }
+    if (merged.isPaid === true && merged.pdfUrl !== '') {
+      failedChecks.push('paidBook:nonEmptyPdfUrl');
     }
     if (typeof merged.title !== 'string' || merged.title.length < 1 || merged.title.length > 180) {
       failedChecks.push(`title:len=${typeof merged.title === 'string' ? merged.title.length : typeof merged.title}`);
@@ -2264,6 +2326,9 @@ function logCatalogBookRuleDiagnostics(
       actorCanPublish: Boolean(actor.canPublish),
       actorIsSoleOwner: Boolean(actor.isSoleOwner),
       existingKeyCount: existingData ? Object.keys(existingData).length : null,
+      existingStatus: existingData && typeof existingData.status === 'string' ? existingData.status : null,
+      targetStatus: typeof patch.status === 'string' ? patch.status : null,
+      patchKeys: Object.keys(patch),
       addedKeys,
       failedChecks,
     });
@@ -2325,6 +2390,19 @@ function buildEffectiveCatalogPayload(
     'customColor',
     'isbnBarcodeUrl',
     'isbnBarcodeStoragePath',
+    'promoLabel',
+  ] as const;
+
+  const optionalFalseOmitKeys = [
+    'badgeNewEnabled',
+    'promoEnabled',
+  ] as const;
+
+  const optionalZeroOmitKeys = [
+    'badgeNewUntilMs',
+    'promoPrice',
+    'promoStartsAtMs',
+    'promoEndsAtMs',
   ] as const;
 
   const cleaned: Record<string, unknown> = { ...payload };
@@ -2333,6 +2411,27 @@ function buildEffectiveCatalogPayload(
     const alreadyExists = Boolean(existingData && key in existingData);
     if (val === '' && !alreadyExists) {
       delete cleaned[key];
+    }
+  }
+  for (const key of optionalFalseOmitKeys) {
+    const alreadyExists = Boolean(existingData && key in existingData);
+    if (cleaned[key] === false && !alreadyExists) {
+      delete cleaned[key];
+    }
+  }
+  for (const key of optionalZeroOmitKeys) {
+    const alreadyExists = Boolean(existingData && key in existingData);
+    if (cleaned[key] === 0 && !alreadyExists) {
+      delete cleaned[key];
+    }
+  }
+  // Never invent pricing keys on legacy free books where they were absent —
+  // prevents false pricingFieldsUnchanged() permission-denied errors for admins/editors.
+  if (existingData && existingData.isPaid !== true && cleaned.isPaid !== true) {
+    for (const key of ['isPaid', 'price', 'currency'] as const) {
+      if (!(key in existingData)) {
+        delete cleaned[key];
+      }
     }
   }
   return cleaned;
@@ -2409,6 +2508,25 @@ export async function saveCatalogBook(
       const digits = String(book.whatsappNumber || '').replace(/\D/g, '');
       return digits.length >= 8 && digits.length <= 15 ? digits : '';
     })(),
+    badgeNewEnabled: Boolean(book.badgeNewEnabled),
+    badgeNewUntilMs:
+      typeof book.badgeNewUntilMs === 'number' && Number.isFinite(book.badgeNewUntilMs) && book.badgeNewUntilMs > 0
+        ? Math.floor(book.badgeNewUntilMs)
+        : 0,
+    promoEnabled: Boolean(book.promoEnabled),
+    promoLabel: sanitizePlainText(book.promoLabel || '', 40),
+    promoPrice:
+      book.isPaid && typeof book.promoPrice === 'number' && Number.isFinite(book.promoPrice)
+        ? Math.max(0, Math.min(100000, Math.round(book.promoPrice * 100) / 100))
+        : 0,
+    promoStartsAtMs:
+      typeof book.promoStartsAtMs === 'number' && Number.isFinite(book.promoStartsAtMs) && book.promoStartsAtMs > 0
+        ? Math.floor(book.promoStartsAtMs)
+        : 0,
+    promoEndsAtMs:
+      typeof book.promoEndsAtMs === 'number' && Number.isFinite(book.promoEndsAtMs) && book.promoEndsAtMs > 0
+        ? Math.floor(book.promoEndsAtMs)
+        : 0,
     title: cleanTitle,
     subtitle: sanitizePlainText(book.subtitle, 240),
     author: cleanAuthor,
@@ -2526,12 +2644,23 @@ export async function saveCatalogBook(
           },
           existingData
         );
-        // Editors may update paid-book metadata, but cannot replace or detach its protected content.
+        // Editors/admins may update paid-book metadata, but cannot replace or detach its protected content
+        // or alter its pricing/discount fields.
         if (Boolean(existingData.isPaid) && actor.role !== 'super_admin') {
           effectivePatch = {
             ...effectivePatch,
+            isPaid: true,
+            price: typeof existingData.price === 'number' ? existingData.price : 0,
+            currency: typeof existingData.currency === 'string' ? existingData.currency : '',
+            whatsappNumber: String(existingData.whatsappNumber || ''),
+            promoEnabled: Boolean(existingData.promoEnabled),
+            promoPrice: typeof existingData.promoPrice === 'number' ? existingData.promoPrice : 0,
+            promoStartsAtMs:
+              typeof existingData.promoStartsAtMs === 'number' ? Math.floor(existingData.promoStartsAtMs) : 0,
+            promoEndsAtMs:
+              typeof existingData.promoEndsAtMs === 'number' ? Math.floor(existingData.promoEndsAtMs) : 0,
             pdfStoragePath: String(existingData.pdfStoragePath || ''),
-            pdfUrl: '',
+            pdfUrl: String(existingData.pdfUrl || ''),
             pdfFilename: String(existingData.pdfFilename || ''),
             totalPages: Number(existingData.totalPages || 0),
             printedPagesCount: Number(existingData.printedPagesCount || 0),
@@ -3830,6 +3959,7 @@ function mapDocToCustomer(id: string, data: Record<string, unknown>): CustomerRe
     photoUrl: String(data.photoUrl || ''),
     phone: String(data.phone || ''),
     status,
+    allowDownload: data.allowDownload !== false,
     notes: String(data.notes || ''),
     lastPurchaseRequestAtMs: data.lastPurchaseRequestAt ? toMillis(data.lastPurchaseRequestAt) : undefined,
     createdAtMs: toMillis(data.createdAt),
@@ -4038,13 +4168,14 @@ export async function submitBookPurchaseRequest(
 
 export async function loadMyPurchaseAccess(userId: string): Promise<{
   suspended: boolean;
+  allowDownload: boolean;
   unlockedBookIds: string[];
   pendingBookIds: string[];
   errorCode?: 'quota_exceeded' | 'network_error';
 }> {
   const safeUid = sanitizeEntityDocId(userId);
   if (!safeUid) {
-    return { suspended: false, unlockedBookIds: [], pendingBookIds: [] };
+    return { suspended: false, allowDownload: true, unlockedBookIds: [], pendingBookIds: [] };
   }
   let quotaError = false;
   let networkError = false;
@@ -4071,9 +4202,11 @@ export async function loadMyPurchaseAccess(userId: string): Promise<{
       ).catch((err) => captureErr('bookPurchaseRequests', err)),
     ]);
 
-    const suspended = Boolean(
-      customerSnap?.exists() && (customerSnap.data() as Record<string, unknown>).status === 'suspended'
-    );
+    const customerData = customerSnap?.exists()
+      ? (customerSnap.data() as Record<string, unknown>)
+      : null;
+    const suspended = Boolean(customerData && customerData.status === 'suspended');
+    const allowDownload = suspended ? false : customerData?.allowDownload !== false;
     const now = Date.now();
     const unlockedBookIds: string[] = [];
     if (!suspended && entSnap) {
@@ -4099,6 +4232,7 @@ export async function loadMyPurchaseAccess(userId: string): Promise<{
     const errorCode = quotaError ? 'quota_exceeded' : networkError ? 'network_error' : undefined;
     return {
       suspended,
+      allowDownload,
       unlockedBookIds,
       pendingBookIds,
       ...(errorCode ? { errorCode } : {}),
@@ -4106,13 +4240,13 @@ export async function loadMyPurchaseAccess(userId: string): Promise<{
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       console.warn('[PurchaseAccess] Quota exceeded while loading purchase access.');
-      return { suspended: false, unlockedBookIds: [], pendingBookIds: [], errorCode: 'quota_exceeded' };
+      return { suspended: false, allowDownload: true, unlockedBookIds: [], pendingBookIds: [], errorCode: 'quota_exceeded' };
     }
     if (isFirestoreNetworkError(err)) {
       console.warn('[PurchaseAccess] Network error while loading purchase access.');
-      return { suspended: false, unlockedBookIds: [], pendingBookIds: [], errorCode: 'network_error' };
+      return { suspended: false, allowDownload: true, unlockedBookIds: [], pendingBookIds: [], errorCode: 'network_error' };
     }
-    return { suspended: false, unlockedBookIds: [], pendingBookIds: [] };
+    return { suspended: false, allowDownload: true, unlockedBookIds: [], pendingBookIds: [] };
   }
 }
 
@@ -4160,6 +4294,7 @@ export async function adminSaveCustomer(
     displayName: string;
     phone?: string;
     status?: CustomerStatus;
+    allowDownload?: boolean;
     notes?: string;
   },
   isNew: boolean
@@ -4175,6 +4310,7 @@ export async function adminSaveCustomer(
   const cleanPhone = sanitizePhone(input.phone || '');
   const cleanNotes = sanitizePlainText(input.notes || '', 500);
   const nextStatus: CustomerStatus = input.status === 'suspended' ? 'suspended' : 'active';
+  const nextAllowDownload = input.allowDownload !== false;
   const path = `customers/${safeUid}`;
   const docRef = doc(db, 'customers', safeUid);
 
@@ -4188,6 +4324,7 @@ export async function adminSaveCustomer(
         photoUrl: '',
         phone: cleanPhone,
         status: nextStatus,
+        allowDownload: nextAllowDownload,
         notes: cleanNotes,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -4203,11 +4340,16 @@ export async function adminSaveCustomer(
       };
     }
     const existing = snap.data() as Record<string, unknown>;
+    const resolvedAllowDownload =
+      typeof input.allowDownload === 'boolean'
+        ? input.allowDownload
+        : existing.allowDownload !== false;
     const patch = {
       email: safeEmail,
       displayName: cleanName,
       phone: cleanPhone,
       status: nextStatus,
+      allowDownload: resolvedAllowDownload,
       notes: cleanNotes,
       updatedAt: serverTimestamp(),
     };
@@ -4222,7 +4364,7 @@ export async function adminSaveCustomer(
       'customer',
       safeUid,
       safeEmail,
-      `Status: ${nextStatus}`,
+      `Status: ${nextStatus}, allowDownload: ${resolvedAllowDownload}`,
       {
         result: 'success',
         previousValue: String(existing.status || 'active'),
@@ -4257,6 +4399,39 @@ export async function adminToggleCustomerStatus(
       customer.email,
       `Changed status from ${customer.status} to ${nextStatus}`,
       { result: 'success', previousValue: customer.status, nextValue: nextStatus }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminSetCustomerAllowDownload(
+  actor: AdminActor,
+  customer: CustomerRecord,
+  allowDownload: boolean
+): Promise<void> {
+  if (!canManageAdminActions(actor.role)) {
+    throw new Error('تعديل صلاحية تحميل الكتب متاح للمدير أو المالك فقط.');
+  }
+  const path = `customers/${customer.uid}`;
+  const prevAllowed = customer.allowDownload !== false;
+  try {
+    await updateDoc(doc(db, 'customers', customer.uid), {
+      allowDownload: Boolean(allowDownload),
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog(
+      actor,
+      'customer_download_permission_updated',
+      'customer',
+      customer.uid,
+      customer.email,
+      allowDownload ? 'السماح بتحميل الكتب (PDF)' : 'منع تحميل الكتب (PDF)',
+      {
+        result: 'success',
+        previousValue: String(prevAllowed),
+        nextValue: String(Boolean(allowDownload)),
+      }
     );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

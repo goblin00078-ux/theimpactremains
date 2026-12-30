@@ -19,7 +19,7 @@ import {
   getPrintedPageLabel,
 } from './bookData';
 import { assetUrl } from '../lib/assetUrl';
-import { extractSupabaseStoragePathFromUrl } from '../lib/supabaseStorage';
+import { extractSupabaseStoragePathFromUrl } from '../lib/storagePaths';
 import {
   buildCoverVisualFromHex,
   buildPaletteFromHex,
@@ -424,6 +424,25 @@ export function convertCmsBookToLibraryEntry(
     price: record.isPaid ? Math.max(0, Number(record.price) || 0) : 0,
     currency: String(record.currency || 'SAR').trim().toUpperCase().slice(0, 12) || 'SAR',
     whatsappNumber: record.whatsappNumber || '',
+    badgeNewEnabled: Boolean(record.badgeNewEnabled),
+    badgeNewUntilMs:
+      typeof record.badgeNewUntilMs === 'number' && Number.isFinite(record.badgeNewUntilMs)
+        ? record.badgeNewUntilMs
+        : 0,
+    promoEnabled: Boolean(record.promoEnabled),
+    promoLabel: record.promoLabel || '',
+    promoPrice:
+      typeof record.promoPrice === 'number' && Number.isFinite(record.promoPrice)
+        ? record.promoPrice
+        : 0,
+    promoStartsAtMs:
+      typeof record.promoStartsAtMs === 'number' && Number.isFinite(record.promoStartsAtMs)
+        ? record.promoStartsAtMs
+        : 0,
+    promoEndsAtMs:
+      typeof record.promoEndsAtMs === 'number' && Number.isFinite(record.promoEndsAtMs)
+        ? record.promoEndsAtMs
+        : 0,
     title: record.title,
     subtitle: record.subtitle,
     author: record.author,

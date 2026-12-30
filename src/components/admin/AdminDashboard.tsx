@@ -27,6 +27,7 @@ import {
   Sparkles,
   Star,
   Sun,
+  Tag,
   Trash2,
   UserCheck,
   Users,
@@ -52,6 +53,11 @@ import type {
   ThemeMode,
 } from '../../types';
 import { aggregateAnalytics, AUDIT_ACTION_LABELS_AR } from '../../lib/adminAnalytics';
+import {
+  CoverPatternArtwork,
+  getPlaceholderCoverVisual,
+  resolveCoverMotifId,
+} from '../CoverPatternArtwork';
 import {
   acceptAdminInvite,
   acceptOwnershipTransfer,
@@ -91,7 +97,7 @@ import {
   type ResolvedAdminAccess,
 } from '../../lib/cmsService';
 import { convertCmsBookToLibraryEntry, LIBRARY_BRAND, LIBRARY_BOOKS } from '../../data/library';
-import { formatBookPrice } from '../../lib/bookPricing';
+import { formatBookPrice, getEffectiveBookPrice, isNewBadgeActive } from '../../lib/bookPricing';
 import { isFirestoreNetworkError, isFirestoreQuotaError } from '../../lib/firebase';
 import { AdminBookEditor, createEmptyBook } from './AdminBookEditor';
 import { AdminDeleteBookModal } from './AdminDeleteBookModal';
@@ -685,6 +691,9 @@ export function AdminDashboard({
 
   const upcomingReleaseCards = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const builtinComingSoonIds = new Set(
+      LIBRARY_BOOKS.filter((b) => b.status === 'coming-soon').map((b) => b.id)
+    );
     type UpcomingCardItem =
       | {
           kind: 'builtin';
@@ -692,7 +701,9 @@ export function AdminDashboard({
           sortOrder: number;
           orderNumber: string;
           isImported: false;
+          isBuiltinEdition: boolean;
           isUpcoming: boolean;
+          cloudStatus: CmsBookStatus;
           title: string;
           author: string;
           year: string;
@@ -706,7 +717,9 @@ export function AdminDashboard({
           sortOrder: number;
           orderNumber: string;
           isImported: true;
-          isUpcoming: true;
+          isBuiltinEdition: boolean;
+          isUpcoming: boolean;
+          cloudStatus: CmsBookStatus;
           title: string;
           author: string;
           year: string;
@@ -716,18 +729,22 @@ export function AdminDashboard({
         };
 
     const items: UpcomingCardItem[] = [];
+    const seenIds = new Set<string>();
 
     // Built-in editions not yet saved in Firestore
     for (const builtin of unseededBuiltinBooks) {
       const sortIdx =
         builtin.sortOrder ?? (LIBRARY_BOOKS.findIndex((x) => x.id === builtin.id) + 1);
+      seenIds.add(builtin.id);
       items.push({
         kind: 'builtin',
         id: builtin.id,
         sortOrder: Math.max(1, sortIdx),
         orderNumber: builtin.orderNumber || String(Math.max(1, sortIdx)).padStart(2, '0'),
         isImported: false,
+        isBuiltinEdition: builtinComingSoonIds.has(builtin.id),
         isUpcoming: builtin.status === 'coming-soon',
+        cloudStatus: builtin.status === 'coming-soon' ? 'coming-soon' : 'published',
         title: builtin.title,
         author: builtin.author,
         year: builtin.year,
@@ -737,16 +754,23 @@ export function AdminDashboard({
       });
     }
 
-    // Firestore editions whose release status is still `coming-soon`
+    // Firestore editions that are `coming-soon`, plus any unreleased built-in upcoming edition
+    // even if its Firestore status was changed to `draft` or `archived`.
     for (const book of books) {
-      if (book.status !== 'coming-soon') continue;
+      const isBuiltinUpcoming = builtinComingSoonIds.has(book.id);
+      if (book.status === 'published') continue;
+      if (book.status !== 'coming-soon' && !isBuiltinUpcoming) continue;
+      if (seenIds.has(book.id)) continue;
+      seenIds.add(book.id);
       items.push({
         kind: 'cloud',
         id: book.id,
         sortOrder: book.sortOrder,
         orderNumber: book.orderNumber || String(Math.max(1, book.sortOrder)).padStart(2, '0'),
         isImported: true,
-        isUpcoming: true,
+        isBuiltinEdition: isBuiltinUpcoming,
+        isUpcoming: book.status === 'coming-soon',
+        cloudStatus: book.status,
         title: book.title,
         author: book.author,
         year: book.year,
@@ -758,10 +782,17 @@ export function AdminDashboard({
 
     return items
       .filter((item) => {
-        if (statusFilter === 'published' || statusFilter === 'draft' || statusFilter === 'archived') {
-          return false;
+        // Always surface built-in upcoming editions (e.g. الإصدار الثاني، الإصدار الثالث)
+        // in 'all' and 'coming-soon' views even if drafted or archived, and in matching status views.
+        if (statusFilter === 'published') {
+          if (item.cloudStatus !== 'published') return false;
+        } else if (statusFilter === 'draft') {
+          if (item.cloudStatus !== 'draft') return false;
+        } else if (statusFilter === 'archived') {
+          if (item.cloudStatus !== 'archived') return false;
+        } else if (statusFilter === 'coming-soon') {
+          if (!item.isUpcoming && !item.isBuiltinEdition) return false;
         }
-        if (statusFilter === 'coming-soon' && !item.isUpcoming) return false;
         if (pricingFilter === 'paid' && !item.isPaid) return false;
         if (pricingFilter === 'free' && item.isPaid) return false;
         if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
@@ -1008,6 +1039,29 @@ export function AdminDashboard({
         error instanceof Error && error.message
           ? error.message
           : 'تعذر إصدار الكتاب. يرجى المحاولة مرة أخرى.',
+        'error'
+      );
+    } finally {
+      setImportingBookId(null);
+    }
+  };
+
+  const handleMarkCloudBookComingSoon = async (book: CmsBookRecord) => {
+    if (!actor || !canEditContent(actor.role)) return;
+    setImportingBookId(book.id);
+    try {
+      await updateCatalogBookStatus(actor, book, 'coming-soon');
+      setBooks((prev) =>
+        prev.map((b) => (b.id === book.id ? { ...b, status: 'coming-soon' } : b))
+      );
+      onCatalogChanged();
+      showToast(`تم إظهار «${book.title}» ضمن الإصدارات القادمة (قريباً).`, 'success');
+    } catch (error) {
+      console.error('[AdminDashboard] Failed to restore coming-soon status:', error);
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : 'تعذر تحديث حالة الكتاب. يرجى المحاولة مرة أخرى.',
         'error'
       );
     } finally {
@@ -2394,6 +2448,153 @@ export function AdminDashboard({
                   )}
                 </div>
 
+                <div className="luxury-panel rounded-2xl p-5">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--ink)]">
+                      <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                      الإصدارات القادمة (لم تصدر بعد)
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => jumpToBooksWithStatus('coming-soon')}
+                      className="text-xs font-medium text-[var(--accent)]"
+                    >
+                      إدارة الكل
+                    </button>
+                  </div>
+
+                  {(() => {
+                    const builtinUpcomingIds = new Set(
+                      LIBRARY_BOOKS.filter((b) => b.status === 'coming-soon').map((b) => b.id)
+                    );
+                    const overviewUpcoming = [
+                      ...unseededBuiltinBooks
+                        .filter((b) => b.status === 'coming-soon')
+                        .map((builtin) => ({
+                          kind: 'builtin' as const,
+                          id: builtin.id,
+                          title: builtin.title,
+                          orderNumber: builtin.orderNumber,
+                          author: builtin.author,
+                          year: builtin.year,
+                          cloudStatus: 'coming-soon' as CmsBookStatus,
+                          builtin,
+                        })),
+                      ...books
+                        .filter(
+                          (b) =>
+                            b.status === 'coming-soon' ||
+                            (builtinUpcomingIds.has(b.id) && b.status !== 'published')
+                        )
+                        .map((book) => ({
+                          kind: 'cloud' as const,
+                          id: book.id,
+                          title: book.title,
+                          orderNumber: book.orderNumber,
+                          author: book.author,
+                          year: book.year,
+                          cloudStatus: book.status,
+                          book,
+                        })),
+                    ];
+                    if (overviewUpcoming.length === 0) {
+                      return (
+                        <div className="py-6 text-center text-xs text-[var(--ink-muted)]">
+                          لا توجد إصدارات قادمة حالياً.
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="space-y-2.5">
+                        {overviewUpcoming.slice(0, 6).map((item) => {
+                          const pv =
+                            item.kind === 'builtin'
+                              ? {
+                                  bg:
+                                    theme === 'dark'
+                                      ? item.builtin.coverVisual.bgDark
+                                      : item.builtin.coverVisual.bgLight,
+                                  foilTop: item.builtin.coverVisual.foilTop,
+                                  motifId: resolveCoverMotifId({
+                                    customColor: item.builtin.customColor,
+                                    swatchHex: item.builtin.palette?.swatchHex,
+                                    motif: item.builtin.coverVisual?.motif,
+                                  }),
+                                }
+                              : getPlaceholderCoverVisual({
+                                  themeKey: item.book.themeKey,
+                                  customColor: item.book.customColor,
+                                  theme,
+                                });
+                          const thumb =
+                            item.kind === 'cloud'
+                              ? item.book.coverThumbUrl || item.book.coverUrl
+                              : '';
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                {thumb ? (
+                                  <img
+                                    src={thumb}
+                                    alt={item.title}
+                                    className="h-10 w-7 shrink-0 rounded border border-black/15 object-cover shadow-sm"
+                                  />
+                                ) : (
+                                  <div
+                                    className="relative h-10 w-7 shrink-0 overflow-hidden rounded border border-black/15 shadow-sm"
+                                    style={{ background: pv.bg }}
+                                  >
+                                    <CoverPatternArtwork
+                                      motifId={pv.motifId}
+                                      color={pv.foilTop}
+                                      className="pointer-events-none absolute inset-0 h-full w-full opacity-45"
+                                    />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">
+                                      {item.orderNumber}
+                                    </span>
+                                    <span className="truncate text-sm font-semibold text-[var(--ink)]">
+                                      {item.title}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-[var(--ink-muted)]">
+                                    {item.kind === 'builtin'
+                                      ? 'أساسي (غير مستورد)'
+                                      : `${STATUS_LABELS_AR[item.cloudStatus]} • في القاعدة`}{' '}
+                                    • {item.year}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {canEditContent(role) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (item.kind === 'builtin') {
+                                      handleEditBuiltinBook(item.builtin);
+                                    } else {
+                                      setEditingBook(item.book);
+                                    }
+                                  }}
+                                  className="shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                                >
+                                  تحرير
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+
                 {canManageAdminActions(role) && (
                   <div className="luxury-panel rounded-2xl p-5">
                     <div className="mb-3 flex items-center justify-between">
@@ -2690,23 +2891,25 @@ export function AdminDashboard({
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {upcomingReleaseCards.map((item) => {
                       const busy = importingBookId === item.id;
-                      const swatchBg =
+                      const previewVisual =
                         item.kind === 'builtin'
-                          ? theme === 'dark'
-                            ? item.builtin.coverVisual?.bgDark || '#1b1d21'
-                            : item.builtin.coverVisual?.bgLight || '#f8f5ee'
-                          : item.book.customColor ||
-                            (item.book.themeKey === 'lapis'
-                              ? theme === 'dark'
-                                ? '#0f2240'
-                                : '#173664'
-                              : item.book.themeKey === 'cedar'
-                              ? theme === 'dark'
-                                ? '#0e2d21'
-                                : '#174d38'
-                              : theme === 'dark'
-                              ? '#1b1d21'
-                              : '#f8f5ee');
+                          ? {
+                              bg:
+                                theme === 'dark'
+                                  ? item.builtin.coverVisual?.bgDark || '#1b1d21'
+                                  : item.builtin.coverVisual?.bgLight || '#3a2c1c',
+                              foilTop: item.builtin.coverVisual?.foilTop || '#edd39e',
+                              motifId: resolveCoverMotifId({
+                                customColor: item.builtin.customColor,
+                                swatchHex: item.builtin.palette?.swatchHex,
+                                motif: item.builtin.coverVisual?.motif,
+                              }),
+                            }
+                          : getPlaceholderCoverVisual({
+                              themeKey: item.book.themeKey,
+                              customColor: item.book.customColor,
+                              theme,
+                            });
                       const coverThumb =
                         item.kind === 'cloud'
                           ? item.book.coverThumbUrl || item.book.coverUrl
@@ -2717,7 +2920,7 @@ export function AdminDashboard({
                           key={item.id}
                           className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3"
                         >
-                          <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">
@@ -2725,12 +2928,14 @@ export function AdminDashboard({
                                 </span>
                                 <span
                                   className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                                    item.isUpcoming
+                                    item.cloudStatus === 'published'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : item.cloudStatus === 'coming-soon'
                                       ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-slate-500/15 text-slate-700 dark:text-slate-300'
                                   }`}
                                 >
-                                  {item.isUpcoming ? 'قريباً' : 'متاح'}
+                                  {STATUS_LABELS_AR[item.cloudStatus]}
                                 </span>
                                 <span
                                   className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium ${
@@ -2742,7 +2947,7 @@ export function AdminDashboard({
                                   {item.isImported ? 'في القاعدة' : 'أساسي'}
                                 </span>
                               </div>
-                              <div className="mt-1 truncate text-xs font-bold text-[var(--ink)]">
+                              <div className="mt-1.5 truncate text-xs font-bold text-[var(--ink)]">
                                 {item.title}
                               </div>
                               <div className="truncate text-[11px] text-[var(--ink-muted)]">
@@ -2754,14 +2959,26 @@ export function AdminDashboard({
                               <img
                                 src={coverThumb}
                                 alt={item.title}
-                                className="h-7 w-5 shrink-0 rounded border border-black/15 object-cover shadow-sm"
+                                className="h-14 w-10 shrink-0 rounded-[4px] border border-black/15 object-cover shadow-sm"
                               />
                             ) : (
-                              <span
-                                className="h-7 w-5 shrink-0 rounded border border-black/15 shadow-sm"
-                                style={{ background: swatchBg }}
+                              <div
+                                className="relative flex h-14 w-10 shrink-0 flex-col items-center justify-center overflow-hidden rounded-[4px] border border-black/15 shadow-sm"
+                                style={{
+                                  background: `radial-gradient(ellipse 90% 60% at 50% 0%, rgba(255,255,255,0.14) 0%, transparent 62%), ${previewVisual.bg}`,
+                                }}
                                 aria-hidden="true"
-                              />
+                              >
+                                <div
+                                  className="pointer-events-none absolute inset-[2px] rounded-[2px] border border-dashed"
+                                  style={{ borderColor: `${previewVisual.foilTop}66` }}
+                                />
+                                <CoverPatternArtwork
+                                  motifId={previewVisual.motifId}
+                                  color={previewVisual.foilTop}
+                                  className="pointer-events-none absolute inset-0 h-full w-full opacity-45"
+                                />
+                              </div>
                             )}
                           </div>
 
@@ -2786,7 +3003,21 @@ export function AdminDashboard({
                                 </button>
                               )}
 
-                              {item.isUpcoming && canPublishContent(actor.role, actor.canPublish) && (
+                              {item.kind === 'cloud' &&
+                                (item.cloudStatus === 'draft' || item.cloudStatus === 'archived') &&
+                                canEditContent(role) && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleMarkCloudBookComingSoon(item.book)}
+                                    className="admin-btn text-amber-700 hover:border-amber-500/40 dark:text-amber-300"
+                                  >
+                                    <Clock className="h-3 w-3" />
+                                    إظهار كـ قريباً
+                                  </button>
+                                )}
+
+                              {item.cloudStatus !== 'published' && canPublishContent(actor.role, actor.canPublish) && (
                                 <button
                                   type="button"
                                   disabled={busy}
@@ -2848,11 +3079,37 @@ export function AdminDashboard({
                             <span className="inline-flex rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-0.5 text-[10px] font-semibold">
                               {STATUS_LABELS_AR[book.status]}
                             </span>
-                            {book.isPaid && (
-                              <span className="inline-flex rounded-md border border-amber-600/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
-                                {formatBookPrice(book.price, book.currency)}
+                            {isNewBadgeActive(book) && (
+                              <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-600/35 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
+                                <Sparkles className="h-2.5 w-2.5" />
+                                جديد
                               </span>
                             )}
+                            {(() => {
+                              const eff = getEffectiveBookPrice(book);
+                              return (
+                                <>
+                                  {eff.promoActive && (
+                                    <span className="inline-flex items-center gap-0.5 rounded-md border border-rose-600/35 bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                                      <Tag className="h-2.5 w-2.5" />
+                                      {eff.promoLabel}
+                                    </span>
+                                  )}
+                                  {book.isPaid && (
+                                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-600/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
+                                      <span className="font-mono-num">
+                                        {formatBookPrice(eff.currentPrice, book.currency)}
+                                      </span>
+                                      {eff.hasDiscount && (
+                                        <span className="font-mono-num font-normal text-[var(--ink-muted)] line-through">
+                                          {formatBookPrice(eff.originalPrice, book.currency)}
+                                        </span>
+                                      )}
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </div>
 
                           <h3 className="mt-1.5 truncate text-sm font-bold text-[var(--ink)]">
@@ -2945,13 +3202,35 @@ export function AdminDashboard({
                           </td>
 
                           <td className="px-4 py-3">
-                            {book.isPaid ? (
-                              <span className="font-mono-num inline-flex rounded-md border border-amber-600/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
-                                {formatBookPrice(book.price, book.currency)}
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-[var(--ink-muted)]">مجاني</span>
-                            )}
+                            <div className="flex flex-wrap items-center gap-1">
+                              {book.isPaid ? (() => {
+                                const eff = getEffectiveBookPrice(book);
+                                return (
+                                  <>
+                                    <span className="font-mono-num inline-flex rounded-md border border-amber-600/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
+                                      {formatBookPrice(eff.currentPrice, book.currency)}
+                                    </span>
+                                    {eff.hasDiscount && (
+                                      <span className="font-mono-num text-[10px] text-[var(--ink-muted)] line-through">
+                                        {formatBookPrice(eff.originalPrice, book.currency)}
+                                      </span>
+                                    )}
+                                    {eff.promoActive && (
+                                      <span className="inline-flex items-center gap-0.5 rounded-md border border-rose-600/35 bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                                        {eff.promoLabel}
+                                      </span>
+                                    )}
+                                  </>
+                                );
+                              })() : (
+                                <span className="text-[11px] text-[var(--ink-muted)]">مجاني</span>
+                              )}
+                              {isNewBadgeActive(book) && (
+                                <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-600/35 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
+                                  جديد
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           <td className="font-mono-num px-4 py-3 text-[var(--ink-muted)]">

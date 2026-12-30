@@ -55,6 +55,7 @@ export const AUDIT_ACTION_LABELS_AR: Record<string, string> = {
   customer_updated: 'تعديل بيانات مستخدم',
   customer_suspended: 'إيقاف مستخدم',
   customer_reactivated: 'تفعيل مستخدم',
+  customer_download_permission_updated: 'تعديل صلاحية تحميل الكتب',
   customer_deleted: 'حذف مستخدم',
   purchase_request_approved: 'تأكيد شراء وإتاحة كتاب',
   purchase_request_rejected: 'رفض طلب شراء',
