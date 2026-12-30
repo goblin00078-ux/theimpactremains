@@ -1162,7 +1162,8 @@ service cloud.firestore {
           // This narrow path intentionally skips full catalog validation for legacy book records.
           // It cannot modify pricing, ownership, content references, or any other book field.
           && changed.hasOnly(['status', 'updatedAt'])
-          && changed.hasAll(['status', 'updatedAt'])
+          // updatedAt always changes; status may legitimately remain unchanged.
+          && changed.hasAll(['updatedAt'])
           && incoming().status is string
           && incoming().status in ['draft', 'published', 'coming-soon', 'archived']
           && incoming().updatedAt == request.time
