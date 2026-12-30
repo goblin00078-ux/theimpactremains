@@ -672,6 +672,19 @@ function getIntegerField(doc: Record<string, unknown> | null, fieldName: string)
   return 0;
 }
 
+function hasValidNonNegativeIntegerField(
+  doc: Record<string, unknown> | null,
+  fieldName: string
+): boolean {
+  const fields = doc?.fields as
+    | Record<string, { integerValue?: string | number; doubleValue?: number }>
+    | undefined;
+  const entry = fields?.[fieldName];
+  if (!entry) return false;
+  const raw = entry.integerValue !== undefined ? Number(entry.integerValue) : entry.doubleValue;
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0;
+}
+
 async function fetchFirestoreDoc(
   docPath: string,
   bearerToken?: string
@@ -718,7 +731,7 @@ async function resolveVerifiedCallerRole(user: VerifiedFirebaseUser): Promise<Ad
   }
 
   const status = getStringField(roleRes.data, 'status') || 'active';
-  if (status === 'suspended') {
+  if (status !== 'active') {
     return null;
   }
 
@@ -764,6 +777,12 @@ async function hasActivePaidEntitlement(
   const entId = `${bookId}_${caller.uid}`;
   const entRes = await fetchFirestoreDoc(`bookEntitlements/${entId}`, caller.idToken);
   if (entRes.status !== 200 || !entRes.data) {
+    entitlementCache.set(bookId, false);
+    return false;
+  }
+
+  // Missing or malformed expiry data must fail closed (never silently become permanent).
+  if (!hasValidNonNegativeIntegerField(entRes.data, 'expiresAtMs')) {
     entitlementCache.set(bookId, false);
     return false;
   }
