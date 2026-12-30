@@ -101,13 +101,8 @@ const MAX_FORMDATA_PDF_BYTES = 25 * 1024 * 1024;
 const MAX_PDF_BYTES = 45 * 1024 * 1024; // 45 MB safe cap under Supabase Free 50 MB limit
 const MAX_SIGN_PATHS_PER_REQUEST = 100;
 const MIN_SIGN_TTL = 60;
-<<<<<<< HEAD
-const MAX_SIGN_TTL = 15 * 60; // 15 minutes hard cap
-const DEFAULT_SIGN_TTL = 15 * 60; // 15 minutes default
-=======
 const MAX_SIGN_TTL = 5 * 60; // Keep revocation exposure bounded to 5 minutes
 const DEFAULT_SIGN_TTL = 5 * 60; // 5 minutes
->>>>>>> 2258071 (security(storage): bind paid entitlements and shorten signed URL lifetime)
 
 type AdminRole = 'super_admin' | 'admin' | 'editor' | 'viewer';
 type StorageCategory = 'covers' | 'authors' | 'books';
