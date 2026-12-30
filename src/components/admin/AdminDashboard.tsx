@@ -1586,7 +1586,7 @@ export function AdminDashboard({
       show: canManageUsersSection(role),
       badge: pendingPurchaseCount,
     },
-    { id: 'roles', label: 'إدارة المستخدمين والصلاحيات', icon: Shield, show: canManageUsersSection(role) },
+    { id: 'roles', label: 'الإدارة والصلاحيات', icon: Shield, show: canManageUsersSection(role) },
     { id: 'logs', label: 'سجل العمليات', icon: History, show: canManageAdminActions(role) },
     { id: 'gmail', label: 'ربط Gmail', icon: Mail, show: role === 'super_admin' && ownership?.ownerUid === user?.uid },
     { id: 'about', label: 'حول', icon: Info, show: true },
