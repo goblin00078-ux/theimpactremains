@@ -1087,7 +1087,10 @@ service cloud.firestore {
       }
 
       function canReadParentBookContent() {
-        return isViewer()
+        // The owner may inspect all content. Other staff may preview free books,
+        // but paid pages/chapters always require the reader's own active entitlement.
+        return isSoleOwner()
+          || (isViewer() && !isParentBookPaid())
           || (
             isParentBookPublished()
             && (!isParentBookPaid() || hasActiveBookEntitlement(bookId))
