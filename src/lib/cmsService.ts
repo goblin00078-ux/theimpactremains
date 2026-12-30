@@ -131,6 +131,7 @@ let inFlightPublicCatalog: Promise<LibraryBookEntry[]> | null = null;
 
 const publicBookRecordsCache = new Map<string, PublicCacheEntry<CmsBookRecord>>();
 const publicBookContentCache = new Map<string, PublicCacheEntry<LibraryBookEntry>>();
+const publicMissingBookIdsCache = new Map<string, number>();
 const inFlightBookContent = new Map<string, Promise<LibraryBookEntry | null>>();
 
 const publicBookPagesCache = new Map<string, PublicCacheEntry<CmsBookPageRecord[]>>();
@@ -161,11 +162,13 @@ export function invalidatePublicCatalogCache(bookId?: string): void {
   if (bookId) {
     publicBookRecordsCache.delete(bookId);
     publicBookContentCache.delete(bookId);
+    publicMissingBookIdsCache.delete(bookId);
     publicBookPagesCache.delete(bookId);
     publicBookChaptersCache.delete(bookId);
   } else {
     publicBookRecordsCache.clear();
     publicBookContentCache.clear();
+    publicMissingBookIdsCache.clear();
     publicBookPagesCache.clear();
     publicBookChaptersCache.clear();
   }
@@ -1907,6 +1910,10 @@ export async function loadPublicBookContent(
   const useCache = options?.useCache ?? true;
 
   if (useCache) {
+    const missingUntil = publicMissingBookIdsCache.get(safeId);
+    if (missingUntil && Date.now() < missingUntil) {
+      return null;
+    }
     const cached = publicBookContentCache.get(safeId);
     if (cached && Date.now() < cached.expiresAt) {
       return cached.value;
@@ -1934,9 +1941,20 @@ export async function loadPublicBookContent(
 
       if (!record) {
         const snap = await getDoc(doc(db, 'books', safeId));
-        if (!snap.exists()) return null;
+        if (!snap.exists()) {
+          if (useCache) {
+            publicMissingBookIdsCache.set(safeId, Date.now() + 5 * 60 * 1000);
+          }
+          return null;
+        }
+        publicMissingBookIdsCache.delete(safeId);
         const raw = mapDocToCmsBook(snap.id, snap.data() as Record<string, unknown>);
-        if (raw.status !== 'published' && raw.status !== 'coming-soon') return null;
+        if (raw.status !== 'published' && raw.status !== 'coming-soon') {
+          if (useCache) {
+            publicMissingBookIdsCache.set(safeId, Date.now() + 5 * 60 * 1000);
+          }
+          return null;
+        }
         const [hydrated] = await hydrateBookSignedUrls([raw], { includePdf: true });
         record = hydrated ?? raw;
         if (!raw.isPaid) {
@@ -3750,11 +3768,13 @@ export async function adminDeleteReleaseSubscription(
 export async function listAnalyticsEvents(daysBack: number = 90): Promise<AnalyticsEventRecord[]> {
   const path = 'analyticsEvents';
   try {
-    const startKey = getDaysAgoDateKeyUTC(Math.max(1, Math.min(180, daysBack)) - 1);
+    const clampedDays = Math.max(1, Math.min(180, daysBack));
+    const startKey = getDaysAgoDateKeyUTC(clampedDays - 1);
+    const readCap = clampedDays <= 7 ? 500 : clampedDays <= 30 ? 1000 : 1500;
     const q = query(
       collection(db, 'analyticsEvents'),
       where('dateKey', '>=', startKey),
-      limit(1500)
+      limit(readCap)
     );
     const snap = await getDocs(q);
     return snap.docs

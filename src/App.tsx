@@ -219,6 +219,8 @@ function ReaderApp() {
     loadLocalPage(initialBookIdRef.current ?? DEFAULT_BOOK_ID)
   );
   const [prefs, setPrefs] = useState<ReaderPreferences>(() => loadLocalPrefs());
+  const prefsRef = useRef<ReaderPreferences>(prefs);
+  prefsRef.current = prefs;
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() =>
     loadLocalBookmarks(initialBookIdRef.current ?? DEFAULT_BOOK_ID)
   );
@@ -697,8 +699,9 @@ function ReaderApp() {
     const requestedBookId = activeBookId;
     void loadPublicBookContent(requestedBookId)
       .then((hydratedEntry) => {
-        if (cancelled || !hydratedEntry) return;
+        if (cancelled) return;
         loadedBookContentIdsRef.current.add(requestedBookId);
+        if (!hydratedEntry) return;
         setCatalogBooks((prev) => {
           const exists = prev.some((b) => b.id === hydratedEntry.id);
           const next = exists
@@ -710,6 +713,7 @@ function ReaderApp() {
       })
       .catch((err) => {
         if (!cancelled) {
+          loadedBookContentIdsRef.current.add(requestedBookId);
           console.warn(
             '[Reader] Failed to load book content:',
             requestedBookId,
@@ -741,7 +745,7 @@ function ReaderApp() {
     if (!activeBookId || adminView || previewBook) return;
     const timer = window.setTimeout(() => {
       trackPageView(activeBookId, currentPage);
-    }, 1500);
+    }, 3000);
     return () => window.clearTimeout(timer);
   }, [activeBookId, currentPage, adminView, previewBook]);
 
@@ -1211,6 +1215,7 @@ function ReaderApp() {
     if (!user || !cloudReady || previewBook) return;
     const prevSavedForBook = lastSavedCloudBookPagesRef.current.get(bookKey);
     if (prevSavedForBook === currentPage) return;
+    if (prevSavedForBook === undefined && currentPage === 1) return;
     if (bookKey === DEFAULT_BOOK_ID && prevSavedForBook === undefined && currentPage === lastSavedCloudPageRef.current) {
       return;
     }
@@ -1243,7 +1248,7 @@ function ReaderApp() {
       } catch {
         setSaveStatus(null);
       }
-    }, 1200);
+    }, 2500);
 
     return () => {
       if (saveDebounceRef.current !== null) {
@@ -1257,16 +1262,23 @@ function ReaderApp() {
 
   const updatePrefs = useCallback(
     (patch: Partial<ReaderPreferences>) => {
-      setPrefs((prev) => {
-        const next = { ...prev, ...patch };
-        saveLocalPrefs(next);
-        if (user && cloudReady) {
-          void saveCloudPreferences(user, next).catch((err) => {
-            console.warn('[Sync] Failed to save reader preferences:', err instanceof Error ? err.message : err);
-          });
-        }
-        return next;
-      });
+      const prev = prefsRef.current;
+      const next = { ...prev, ...patch };
+      if (
+        next.viewMode === prev.viewMode &&
+        next.theme === prev.theme &&
+        next.soundEnabled === prev.soundEnabled
+      ) {
+        return;
+      }
+      prefsRef.current = next;
+      setPrefs(next);
+      saveLocalPrefs(next);
+      if (user && cloudReady) {
+        void saveCloudPreferences(user, next).catch((err) => {
+          console.warn('[Sync] Failed to save reader preferences:', err instanceof Error ? err.message : err);
+        });
+      }
     },
     [user, cloudReady]
   );
