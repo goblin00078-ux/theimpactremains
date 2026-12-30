@@ -31,6 +31,7 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
   const lastRenewAtRef = useRef<number>(0);
   const isStoragePath = isSupabaseStoragePath(pdfUrl);
   const [activeUrl, setActiveUrl] = useState(isStoragePath ? '' : pdfUrl);
+  const [activeSource, setActiveSource] = useState(pdfUrl);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'denied'>('loading');
 
   useEffect(() => {
@@ -40,6 +41,7 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
 
     if (!isSupabaseStoragePath(pdfUrl)) {
       setActiveUrl(pdfUrl);
+      setActiveSource(pdfUrl);
       return () => {
         active = false;
       };
@@ -47,11 +49,13 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
 
     // Resolve private storage paths only through the entitlement-checking Edge Function.
     setActiveUrl('');
+    setActiveSource('');
     setStatus('loading');
     void refreshSignedReadUrlWithStatus(pdfUrl).then((result) => {
       if (!active) return;
       if (result.status === 'ok' && result.url) {
         setActiveUrl(result.url);
+        setActiveSource(pdfUrl);
       } else if (result.status === 'unauthorized' || result.status === 'forbidden') {
         setStatus('denied');
         if (bookId) onAccessDenied?.(bookId);
@@ -69,7 +73,7 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
     let active = true;
     let cancelRender: (() => void) | null = null;
     setStatus('loading');
-    if (!activeUrl) {
+    if (!activeUrl || activeSource !== pdfUrl) {
       return () => {
         active = false;
       };
@@ -120,7 +124,7 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
       active = false;
       cancelRender?.();
     };
-  }, [activeUrl, pageNumber, bookId, onAccessDenied]);
+  }, [activeUrl, activeSource, pdfUrl, pageNumber, bookId, onAccessDenied]);
 
   const isSignedSupabaseUrl = activeUrl.includes('/storage/v1/object/sign/');
   const safeHref =

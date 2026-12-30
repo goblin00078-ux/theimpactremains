@@ -343,6 +343,8 @@ export function convertCmsBookToLibraryEntry(
           }))
       : builtin?.tableOfContents ?? [];
 
+  const privatePdfPath =
+    record.pdfStoragePath || extractSupabaseStoragePathFromUrl(record.pdfUrl || '');
   const coverUrl = record.coverUrl || sortedPages[0]?.imageUrl || '';
   const coverThumbUrl =
     record.coverThumbUrl ||
@@ -435,12 +437,10 @@ export function convertCmsBookToLibraryEntry(
     depositNumber: record.depositNumber || undefined,
     isbn: record.isbn || undefined,
     isbnBarcodeUrl: record.isbnBarcodeUrl || builtin?.isbnBarcodeUrl,
-    pdfDownloadUrl:
-      record.pdfUrl && !extractSupabaseStoragePathFromUrl(record.pdfUrl)
-        ? record.pdfUrl
-        : builtin?.pdfDownloadUrl || undefined,
-    pdfStoragePath:
-      record.pdfStoragePath || extractSupabaseStoragePathFromUrl(record.pdfUrl) || undefined,
+    pdfDownloadUrl: privatePdfPath
+      ? undefined
+      : record.pdfUrl || builtin?.pdfDownloadUrl || undefined,
+    pdfStoragePath: privatePdfPath || undefined,
     pdfFilename: record.pdfFilename || builtin?.pdfFilename || `${record.slug || record.id}.pdf`,
     category: record.category || 'عام',
     summary: record.summary,
