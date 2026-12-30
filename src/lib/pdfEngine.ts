@@ -1,6 +1,10 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { hasPdfMagicHeader } from './pdfValidation';
+import {
+  encodeCanvasAdaptiveWebp,
+  isTextOrGrayscaleCanvas,
+} from './mediaCompression';
 
 let pdfjsModulePromise: Promise<typeof import('pdfjs-dist')> | null = null;
 
@@ -214,12 +218,14 @@ export interface RenderedPdfPageImage {
   ext: 'webp' | 'jpg';
   width: number;
   height: number;
+  isTextLike?: boolean;
 }
 
 /**
  * Renders a single PDF page ONCE onto a canvas and optionally downsamples it to a thumbnail
  * directly on canvas (avoids re-parsing & re-rasterizing the PDF page a second time).
- * Encodes main and thumbnail blobs in parallel and immediately releases canvas memory.
+ * Encodes main and thumbnail blobs in parallel using adaptive text/color WebP compression
+ * and immediately releases canvas memory.
  */
 export async function renderPdfPageWithThumb(
   doc: PDFDocumentProxy,
@@ -230,15 +236,17 @@ export async function renderPdfPageWithThumb(
     includeThumb?: boolean;
     thumbMaxWidth?: number;
     thumbQuality?: number;
+    adaptive?: boolean;
   } = {}
 ): Promise<{ main: RenderedPdfPageImage; thumb: RenderedPdfPageImage | null }> {
   const safePage = Math.max(1, Math.min(doc.numPages, Math.floor(pageNumber)));
   const page = await doc.getPage(safePage);
   const maxWidth = options.maxWidth ?? 1280;
-  const quality = options.quality ?? 0.84;
+  const quality = options.quality ?? 0.78;
   const includeThumb = options.includeThumb === true;
-  const thumbMaxWidth = options.thumbMaxWidth ?? 360;
-  const thumbQuality = options.thumbQuality ?? 0.78;
+  const thumbMaxWidth = options.thumbMaxWidth ?? 320;
+  const thumbQuality = options.thumbQuality ?? 0.66;
+  const useAdaptive = options.adaptive !== false;
 
   const baseViewport = page.getViewport({ scale: 1 });
   const scale = Math.max(0.2, Math.min(2.5, maxWidth / Math.max(1, baseViewport.width)));
@@ -278,11 +286,54 @@ export async function renderPdfPageWithThumb(
       }
     }
 
-    const [main, thumb] = await Promise.all([
-      canvasToImageBlob(canvas, quality),
-      thumbCanvas ? canvasToImageBlob(thumbCanvas, thumbQuality).catch(() => null) : Promise.resolve(null),
-    ]);
+    const encodeMain = async (): Promise<RenderedPdfPageImage> => {
+      if (!useAdaptive) {
+        return canvasToImageBlob(canvas, quality);
+      }
+      const isTextLike = isTextOrGrayscaleCanvas(canvas);
+      const encoded = await encodeCanvasAdaptiveWebp(canvas, {
+        initialQuality: isTextLike ? 0.72 : quality,
+        minQuality: isTextLike ? 0.58 : 0.62,
+        targetBytes: isTextLike ? 260 * 1024 : 420 * 1024,
+        maxIterations: 4,
+        preferredMime: 'image/webp',
+      });
+      return {
+        blob: encoded.blob,
+        contentType: encoded.contentType,
+        ext: encoded.ext === 'jpg' ? 'jpg' : 'webp',
+        width: canvas.width,
+        height: canvas.height,
+        isTextLike,
+      };
+    };
 
+    const encodeThumb = async (): Promise<RenderedPdfPageImage | null> => {
+      if (!thumbCanvas) return null;
+      if (!useAdaptive) {
+        return canvasToImageBlob(thumbCanvas, thumbQuality).catch(() => null);
+      }
+      try {
+        const encoded = await encodeCanvasAdaptiveWebp(thumbCanvas, {
+          initialQuality: thumbQuality,
+          minQuality: 0.54,
+          targetBytes: 35 * 1024,
+          maxIterations: 3,
+          preferredMime: 'image/webp',
+        });
+        return {
+          blob: encoded.blob,
+          contentType: encoded.contentType,
+          ext: encoded.ext === 'jpg' ? 'jpg' : 'webp',
+          width: thumbCanvas.width,
+          height: thumbCanvas.height,
+        };
+      } catch {
+        return null;
+      }
+    };
+
+    const [main, thumb] = await Promise.all([encodeMain(), encodeThumb()]);
     return { main, thumb };
   } finally {
     page.cleanup();

@@ -23,6 +23,10 @@ import {
 } from '../../lib/cmsService';
 import { mapStorageUploadErrorAr } from '../../lib/pdfValidation';
 import { buildCanonicalStoragePath } from '../../lib/storagePaths';
+import {
+  compressImageForUpload,
+  formatCompressionStatsAr,
+} from '../../lib/mediaCompression';
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/webp', 'image/jpeg', 'image/png']);
 const MAX_AUTHOR_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -126,26 +130,32 @@ export function AdminAuthorsPanel({
       setFormError('حجم صورة المؤلف يجب أن يكون أقل من 5 ميجابايت.');
       return;
     }
-    const ext =
-      file.type === 'image/webp' ? 'webp' : file.type === 'image/png' ? 'png' : 'jpg';
-    const targetId = editing?.id || `author-${Date.now()}`;
-    const safeId = targetId.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 64) || 'author';
-    const storagePath = buildCanonicalStoragePath({
-      category: 'authors',
-      entityId: safeId,
-      fileName: `photo-${Date.now()}.${ext}`,
-    });
-
     setUploadingPhoto(true);
     setUploadPercent(0);
     setFormError(null);
     try {
-      const handle = uploadFileToStorage(storagePath, file, file.type, (pct) => {
-        setUploadPercent(pct);
+      const compressed = await compressImageForUpload(file, 'author');
+      const targetId = editing?.id || `author-${Date.now()}`;
+      const safeId = targetId.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 64) || 'author';
+      const storagePath = buildCanonicalStoragePath({
+        category: 'authors',
+        entityId: safeId,
+        fileName: `photo-${Date.now()}.${compressed.ext}`,
       });
+      const handle = uploadFileToStorage(
+        storagePath,
+        compressed.blob,
+        compressed.contentType,
+        (pct) => {
+          setUploadPercent(pct);
+        }
+      );
       const result = await handle.promise;
       setPhotoUrl(result.downloadUrl);
-      onToast('تم رفع صورة المؤلف إلى التخزين السحابي.', 'success');
+      onToast(
+        `تم رفع صورة المؤلف ${formatCompressionStatsAr(compressed)}.`,
+        'success'
+      );
     } catch (err) {
       const mapped = mapStorageUploadErrorAr(err, 'صورة المؤلف');
       setFormError(mapped.message);

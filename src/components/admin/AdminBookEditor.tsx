@@ -43,7 +43,6 @@ import {
   cleanupReplacedPdfPath,
   deleteBookChapter,
   deleteBookPage,
-  generateWebpThumbnail,
   listBookChapters,
   listBookPages,
   reorderBookChapters,
@@ -77,6 +76,13 @@ import {
   openPdfFromUrl,
   renderPdfPageWithThumb,
 } from '../../lib/pdfEngine';
+import {
+  compressImageForUpload,
+  compressImageWithThumb,
+  compressPdfForUpload,
+  computeCompressionMetrics,
+  formatCompressionStatsAr,
+} from '../../lib/mediaCompression';
 import {
   CURATED_BOOK_COLORS,
   isValidHexColor,
@@ -517,37 +523,47 @@ export function AdminBookEditor({
     const previousCoverPath = saved.coverStoragePath || '';
     const previousThumbPath = saved.coverThumbStoragePath || '';
     const stamp = Date.now();
-    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-    const coverPath = buildCanonicalStoragePath({
-      category: 'covers',
-      entityId: saved.id,
-      fileName: `cover-${stamp}.${ext}`,
-    });
     setCoverUploadPct(0);
     try {
-      const coverHandle = uploadFileToStorage(coverPath, file, file.type, (pct) => {
-        setCoverUploadPct(pct);
-      });
-      const coverRes = await coverHandle.promise;
-
-      let thumbUrl = coverRes.downloadUrl;
-      let thumbPath = '';
+      let mainCompressed;
+      let thumbCompressed = null;
       if (autoGenerateThumbs) {
-        try {
-          const thumbBlob = await generateWebpThumbnail(file, 420, 0.84);
-          const tExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg';
-          const builtThumbPath = buildCanonicalStoragePath({
-            category: 'covers',
-            entityId: saved.id,
-            fileName: `thumb-${stamp}.${tExt}`,
-          });
-          const thumbRes = await uploadFileToStorage(builtThumbPath, thumbBlob, thumbBlob.type).promise;
-          thumbPath = thumbRes.storagePath;
-          thumbUrl = thumbRes.downloadUrl;
-        } catch {
-          // Keep cover URL as thumb fallback
-        }
+        const pair = await compressImageWithThumb(file, 'cover', 'cover-thumb');
+        mainCompressed = pair.main;
+        thumbCompressed = pair.thumb;
+      } else {
+        mainCompressed = await compressImageForUpload(file, 'cover');
       }
+
+      const coverPath = buildCanonicalStoragePath({
+        category: 'covers',
+        entityId: saved.id,
+        fileName: `cover-${stamp}.${mainCompressed.ext}`,
+      });
+      const coverPromise = uploadFileToStorage(
+        coverPath,
+        mainCompressed.blob,
+        mainCompressed.contentType,
+        (pct) => {
+          setCoverUploadPct(pct);
+        }
+      ).promise;
+
+      const thumbPromise = thumbCompressed
+        ? uploadFileToStorage(
+            buildCanonicalStoragePath({
+              category: 'covers',
+              entityId: saved.id,
+              fileName: `thumb-${stamp}.${thumbCompressed.ext}`,
+            }),
+            thumbCompressed.blob,
+            thumbCompressed.contentType
+          ).promise.catch(() => null)
+        : Promise.resolve(null);
+
+      const [coverRes, thumbRes] = await Promise.all([coverPromise, thumbPromise]);
+      const thumbUrl = thumbRes?.downloadUrl || coverRes.downloadUrl;
+      const thumbPath = thumbRes?.storagePath || '';
 
       const updated: CmsBookRecord = {
         ...saved,
@@ -568,10 +584,11 @@ export function AdminBookEditor({
         const res = await cleanupReplacedCoverPath(actor, previousThumbPath, thumbPath);
         if (!res.deleted && !res.skipped) cleanupWarn = true;
       }
+      const savingsNote = formatCompressionStatsAr(mainCompressed);
       onToast(
         cleanupWarn
-          ? 'تم رفع الغلاف الجديد، لكن تعذر حذف الملف القديم من التخزين.'
-          : 'تم رفع الغلاف وتوليد الصورة المصغرة بنجاح.',
+          ? `تم رفع الغلاف الجديد ${savingsNote}، لكن تعذر حذف الملف القديم من التخزين.`
+          : `تم رفع الغلاف وتوليد الصورة المصغرة ${savingsNote}.`,
         cleanupWarn ? 'info' : 'success'
       );
     } catch (err) {
@@ -601,17 +618,22 @@ export function AdminBookEditor({
 
     const previousBarcodePath = saved.isbnBarcodeStoragePath || '';
     const stamp = Date.now();
-    const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-    const barcodePath = buildCanonicalStoragePath({
-      category: 'covers',
-      entityId: saved.id,
-      fileName: `barcode-${stamp}.${ext}`,
-    });
     setBarcodeUploadPct(0);
     try {
-      const handle = uploadFileToStorage(barcodePath, file, file.type, (pct) => {
-        setBarcodeUploadPct(pct);
+      const compressed = await compressImageForUpload(file, 'barcode');
+      const barcodePath = buildCanonicalStoragePath({
+        category: 'covers',
+        entityId: saved.id,
+        fileName: `barcode-${stamp}.${compressed.ext}`,
       });
+      const handle = uploadFileToStorage(
+        barcodePath,
+        compressed.blob,
+        compressed.contentType,
+        (pct) => {
+          setBarcodeUploadPct(pct);
+        }
+      );
       const res = await handle.promise;
       const updated: CmsBookRecord = {
         ...saved,
@@ -628,7 +650,10 @@ export function AdminBookEditor({
           return;
         }
       }
-      onToast('تم رفع صورة باركود ISBN بنجاح.', 'success');
+      onToast(
+        `تم رفع صورة باركود ISBN ${formatCompressionStatsAr(compressed)}.`,
+        'success'
+      );
     } catch (err) {
       const mapped = mapStorageUploadErrorAr(err, 'صورة الباركود');
       onToast(mapped.message, mapped.canceled ? 'info' : 'error');
@@ -706,6 +731,19 @@ export function AdminBookEditor({
       return;
     }
 
+    // Automatic client-side PDF optimization (strictly fail-safe: preserves original on any issue)
+    const pdfCompression = await compressPdfForUpload(file);
+    const canUseOptimized =
+      !pdfCompression.keptOriginal &&
+      (!detectedPages || pdfCompression.pageCount === detectedPages);
+    const uploadFile = canUseOptimized ? pdfCompression.file : file;
+    const effectivePdfMetrics = canUseOptimized
+      ? pdfCompression
+      : computeCompressionMetrics(file.size, file.size, true);
+
+    lastPdfFileRef.current = uploadFile;
+    setPdfTotalBytes(uploadFile.size);
+
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setIsOffline(true);
       setPdfUploadState('error');
@@ -723,16 +761,16 @@ export function AdminBookEditor({
     const previousPdfPath = saved.pdfStoragePath || '';
     const stamp = Date.now();
     const pdfPath = buildSafePdfStoragePath(saved.id, stamp);
-    const cleanFilename = sanitizePdfDownloadFilename(file.name, saved.slug || saved.id);
+    const cleanFilename = sanitizePdfDownloadFilename(uploadFile.name, saved.slug || saved.id);
 
     setPdfUploadPct(0);
     setPdfUploadState('uploading');
 
-    const handle = uploadFileToStorage(pdfPath, file, 'application/pdf', (pct, info) => {
+    const handle = uploadFileToStorage(pdfPath, uploadFile, 'application/pdf', (pct, info) => {
       setPdfUploadPct(pct);
       if (info) {
         setPdfBytesTransferred(info.bytesTransferred);
-        setPdfTotalBytes(info.totalBytes || file.size);
+        setPdfTotalBytes(info.totalBytes || uploadFile.size);
         if (info.state === 'paused') {
           setPdfUploadState('paused');
         } else if (info.state === 'running') {
@@ -774,7 +812,11 @@ export function AdminBookEditor({
         'book',
         saved.id,
         saved.title,
-        `File: ${cleanFilename}, Size: ${formatBytesAr(file.size)}${detectedPages ? `, Pages: ${detectedPages}` : ''}`
+        `File: ${cleanFilename}, Size: ${formatBytesAr(uploadFile.size)}${
+          effectivePdfMetrics.keptOriginal
+            ? ''
+            : ` (compressed -${effectivePdfMetrics.savedPercent}% from ${formatBytesAr(file.size)})`
+        }${detectedPages ? `, Pages: ${detectedPages}` : ''}`
       );
       let oldPdfCleanupFailed = false;
       if (previousPdfPath && previousPdfPath !== res.storagePath) {
@@ -784,12 +826,13 @@ export function AdminBookEditor({
       setPdfUploadPct(100);
       setPdfUploadState('success');
       setPdfErrorMsg(null);
+      const pdfSavingsNote = formatCompressionStatsAr(effectivePdfMetrics);
       onToast(
         oldPdfCleanupFailed
-          ? 'تم رفع ملف PDF الجديد بنجاح، لكن تعذر حذف النسخة القديمة من التخزين.'
+          ? `تم رفع ملف PDF الجديد ${pdfSavingsNote}، لكن تعذر حذف النسخة القديمة من التخزين.`
           : detectedPages
-            ? `تم رفع ملف PDF (${detectedPages} صفحة) وربطه بالكتاب بنجاح.`
-            : 'تم رفع ملف PDF وربطه بالكتاب بنجاح.',
+            ? `تم رفع ملف PDF (${detectedPages} صفحة) ${pdfSavingsNote}.`
+            : `تم رفع ملف PDF وربطه بالكتاب ${pdfSavingsNote}.`,
         oldPdfCleanupFailed ? 'info' : 'success'
       );
     } catch (err) {
@@ -1028,6 +1071,7 @@ export function AdminBookEditor({
       const nextPages: CmsBookPageRecord[] = [...pages];
       const existingPageIds = new Set<string>(pages.map((p) => p.id));
       let successCount = 0;
+      let totalExtractedBytes = 0;
 
       // Chunk size of 20 pages -> at most 40 images per batch (safely under server limit of 50)
       const CHUNK_SIZE = 20;
@@ -1036,7 +1080,7 @@ export function AdminBookEditor({
         if (cancelConvertRef.current) break;
         const chunkEnd = Math.min(total, chunkStart + CHUNK_SIZE - 1);
 
-        // 1) Render each page ONCE on canvas and downsample thumbnail directly (no double PDF parse)
+        // 1) Render each page ONCE on canvas with adaptive text/color WebP compression
         const renderedPages: Array<{
           pageNum: number;
           pageDocId: string;
@@ -1051,11 +1095,13 @@ export function AdminBookEditor({
           if (cancelConvertRef.current) break;
           const { main, thumb } = await renderPdfPageWithThumb(pdfDoc, pageNum, {
             maxWidth: 1280,
-            quality: 0.84,
+            quality: 0.78,
             includeThumb: autoGenerateThumbs,
-            thumbMaxWidth: 360,
-            thumbQuality: 0.78,
+            thumbMaxWidth: 320,
+            thumbQuality: 0.66,
+            adaptive: true,
           });
+          totalExtractedBytes += main.blob.size + (thumb?.blob.size || 0);
           const padded = String(pageNum).padStart(4, '0');
           const pageDocId = `p-${padded}`;
           const mainPath = buildCanonicalStoragePath({
@@ -1189,12 +1235,12 @@ export function AdminBookEditor({
           'book',
           saved.id,
           saved.title,
-          `Converted ${successCount}/${total} PDF pages to WebP images`
+          `Converted ${successCount}/${total} PDF pages to adaptive WebP images (${formatBytesAr(totalExtractedBytes)})`
         );
         onToast(
           cancelConvertRef.current
             ? `تم إيقاف التحويل بعد حفظ ${successCount} من أصل ${total} صفحة.`
-            : `تم تحويل ورفع ${successCount} صفحة بنجاح لتعمل بسرعة داخل القارئ.`,
+            : `تم تحويل وضغط ${successCount} صفحة تلقائياً (الحجم الكلي: ${formatBytesAr(totalExtractedBytes)}).`,
           'success'
         );
       }
@@ -1249,6 +1295,8 @@ export function AdminBookEditor({
     cancelBatchRef.current = false;
 
     let uploadedCount = 0;
+    let totalOriginalBytes = 0;
+    let totalCompressedBytes = 0;
     const nextPages = [...pages];
     const existingPageIds = new Set<string>(pages.map((p) => p.id));
     const CHUNK_SIZE = 20;
@@ -1262,6 +1310,7 @@ export function AdminBookEditor({
         file: File;
         item: UploadQueueItem;
         pageDocId: string;
+        mainSizeBytes: number;
         mainUploadIdx: number;
         thumbUploadIdx: number | null;
       }> = [];
@@ -1288,60 +1337,109 @@ export function AdminBookEditor({
         );
       }
 
-      // Generate thumbnails in parallel for this chunk (bounded to avoid RAM spikes)
-      const thumbBlobs = new Map<number, Blob>();
-      if (autoGenerateThumbs) {
-        let tCursor = start;
-        await Promise.all(
-          Array.from({ length: Math.min(3, end - start) }, async () => {
-            while (!cancelBatchRef.current) {
-              const i = tCursor++;
-              if (i >= end) break;
-              const file = sortedFiles[i];
-              if (file.size > 15 * 1024 * 1024) continue;
-              try {
-                const tb = await generateWebpThumbnail(file, 340, 0.8);
-                thumbBlobs.set(i, tb);
-              } catch {
-                // fallback to full page URL
+      // Single-decode compression for main page + thumbnail in bounded parallel (avoids RAM spikes)
+      const compressedMap = new Map<
+        number,
+        {
+          mainBlob: Blob;
+          mainType: string;
+          mainExt: string;
+          thumbBlob: Blob | null;
+          thumbType: string;
+          thumbExt: string;
+        }
+      >();
+      let cCursor = start;
+      await Promise.all(
+        Array.from({ length: Math.min(3, end - start) }, async () => {
+          while (!cancelBatchRef.current) {
+            const i = cCursor++;
+            if (i >= end) break;
+            const file = sortedFiles[i];
+            if (file.size > 15 * 1024 * 1024) continue;
+            try {
+              if (autoGenerateThumbs) {
+                const pair = await compressImageWithThumb(file, 'page', 'page-thumb');
+                compressedMap.set(i, {
+                  mainBlob: pair.main.blob,
+                  mainType: pair.main.contentType,
+                  mainExt: pair.main.ext,
+                  thumbBlob: pair.thumb.blob,
+                  thumbType: pair.thumb.contentType,
+                  thumbExt: pair.thumb.ext,
+                });
+              } else {
+                const single = await compressImageForUpload(file, 'page');
+                compressedMap.set(i, {
+                  mainBlob: single.blob,
+                  mainType: single.contentType,
+                  mainExt: single.ext,
+                  thumbBlob: null,
+                  thumbType: '',
+                  thumbExt: '',
+                });
               }
+            } catch {
+              const fallbackExt =
+                file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+              compressedMap.set(i, {
+                mainBlob: file,
+                mainType: file.type,
+                mainExt: fallbackExt,
+                thumbBlob: null,
+                thumbType: '',
+                thumbExt: '',
+              });
             }
-          })
-        );
-      }
+          }
+        })
+      );
 
       for (let i = start; i < end; i++) {
         const file = sortedFiles[i];
         const item = queue[i];
         if (file.size > 15 * 1024 * 1024) continue;
-        const ext =
-          file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+        const prepared = compressedMap.get(i);
+        if (!prepared) continue;
         const padded = String(item.pageNumber).padStart(4, '0');
         const pageDocId = `p-${padded}`;
         const mainPath = buildCanonicalStoragePath({
           category: 'books',
           entityId: saved.id,
           subfolder: 'pages',
-          fileName: `page-${padded}-${stamp}.${ext}`,
+          fileName: `page-${padded}-${stamp}.${prepared.mainExt}`,
         });
         const mainUploadIdx = uploadItems.length;
-        uploadItems.push({ path: mainPath, blob: file, contentType: file.type });
+        uploadItems.push({
+          path: mainPath,
+          blob: prepared.mainBlob,
+          contentType: prepared.mainType,
+        });
 
         let thumbUploadIdx: number | null = null;
-        const thumbBlob = thumbBlobs.get(i);
-        if (thumbBlob) {
-          const tExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg';
+        if (prepared.thumbBlob) {
           const thumbPath = buildCanonicalStoragePath({
             category: 'books',
             entityId: saved.id,
             subfolder: 'thumbs',
-            fileName: `thumb-${padded}-${stamp}.${tExt}`,
+            fileName: `thumb-${padded}-${stamp}.${prepared.thumbExt}`,
           });
           thumbUploadIdx = uploadItems.length;
-          uploadItems.push({ path: thumbPath, blob: thumbBlob, contentType: thumbBlob.type });
+          uploadItems.push({
+            path: thumbPath,
+            blob: prepared.thumbBlob,
+            contentType: prepared.thumbType,
+          });
         }
 
-        validEntries.push({ file, item, pageDocId, mainUploadIdx, thumbUploadIdx });
+        validEntries.push({
+          file,
+          item,
+          pageDocId,
+          mainSizeBytes: prepared.mainBlob.size,
+          mainUploadIdx,
+          thumbUploadIdx,
+        });
       }
 
       if (validEntries.length === 0) continue;
@@ -1390,6 +1488,8 @@ export function AdminBookEditor({
       for (const entry of validEntries) {
         const mainOut = uploadResults.get(entry.mainUploadIdx);
         if (!mainOut) continue;
+        totalOriginalBytes += entry.file.size;
+        totalCompressedBytes += entry.mainSizeBytes;
         const thumbOut =
           entry.thumbUploadIdx !== null ? uploadResults.get(entry.thumbUploadIdx) : undefined;
         batchRecords.push({
@@ -1401,7 +1501,7 @@ export function AdminBookEditor({
           storagePath: mainOut.storagePath,
           thumbStoragePath: thumbOut?.storagePath || '',
           fileName: entry.file.name.slice(0, 180),
-          sizeBytes: entry.file.size,
+          sizeBytes: entry.mainSizeBytes,
         });
       }
 
@@ -1441,6 +1541,11 @@ export function AdminBookEditor({
     setBatchUploading(false);
 
     if (uploadedCount > 0) {
+      const batchMetrics = computeCompressionMetrics(
+        totalOriginalBytes,
+        totalCompressedBytes,
+        totalCompressedBytes >= totalOriginalBytes
+      );
       const updatedBook = await saveCatalogBook(
         actor,
         {
@@ -1462,9 +1567,12 @@ export function AdminBookEditor({
         'book',
         saved.id,
         saved.title,
-        `Uploaded ${uploadedCount}/${sortedFiles.length} pages`
+        `Uploaded ${uploadedCount}/${sortedFiles.length} pages (${formatBytesAr(totalOriginalBytes)} -> ${formatBytesAr(totalCompressedBytes)}, -${batchMetrics.savedPercent}%)`
       );
-      onToast(`تم رفع ${uploadedCount} صفحة من أصل ${sortedFiles.length}.`, 'success');
+      onToast(
+        `تم رفع ${uploadedCount} صفحة من أصل ${sortedFiles.length} ${formatCompressionStatsAr(batchMetrics)}.`,
+        'success'
+      );
     } else {
       onToast('فشل رفع الصفحات. تحقق من إعدادات Supabase Storage ودالة library-storage.', 'error');
     }
@@ -1481,40 +1589,45 @@ export function AdminBookEditor({
       return;
     }
     try {
-      const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
       const stamp = Date.now();
       const padded = String(page.pageNumber).padStart(4, '0');
+      let mainCompressed;
+      let thumbCompressed = null;
+      if (autoGenerateThumbs) {
+        const pair = await compressImageWithThumb(file, 'page', 'page-thumb');
+        mainCompressed = pair.main;
+        thumbCompressed = pair.thumb;
+      } else {
+        mainCompressed = await compressImageForUpload(file, 'page');
+      }
+
       const storagePath = buildCanonicalStoragePath({
         category: 'books',
         entityId: form.id,
         subfolder: 'pages',
-        fileName: `page-${padded}-${stamp}.${ext}`,
+        fileName: `page-${padded}-${stamp}.${mainCompressed.ext}`,
       });
-
-      const thumbPromise = autoGenerateThumbs
-        ? generateWebpThumbnail(file, 340, 0.8).catch(() => null)
+      const mainUploadPromise = uploadFileToStorage(
+        storagePath,
+        mainCompressed.blob,
+        mainCompressed.contentType
+      ).promise;
+      const thumbUploadPromise = thumbCompressed
+        ? uploadFileToStorage(
+            buildCanonicalStoragePath({
+              category: 'books',
+              entityId: form.id,
+              subfolder: 'thumbs',
+              fileName: `thumb-${padded}-${stamp}.${thumbCompressed.ext}`,
+            }),
+            thumbCompressed.blob,
+            thumbCompressed.contentType
+          ).promise.catch(() => null)
         : Promise.resolve(null);
-      const mainUploadPromise = uploadFileToStorage(storagePath, file, file.type).promise;
-      const [res, thumbBlob] = await Promise.all([mainUploadPromise, thumbPromise]);
+      const [res, tRes] = await Promise.all([mainUploadPromise, thumbUploadPromise]);
+      const thumbUrl = tRes?.downloadUrl || res.downloadUrl;
+      const thumbStoragePath = tRes?.storagePath || '';
 
-      let thumbUrl = res.downloadUrl;
-      let thumbStoragePath = '';
-      if (thumbBlob) {
-        try {
-          const tExt = thumbBlob.type === 'image/webp' ? 'webp' : 'jpg';
-          const builtThumb = buildCanonicalStoragePath({
-            category: 'books',
-            entityId: form.id,
-            subfolder: 'thumbs',
-            fileName: `thumb-${padded}-${stamp}.${tExt}`,
-          });
-          const tRes = await uploadFileToStorage(builtThumb, thumbBlob, thumbBlob.type).promise;
-          thumbStoragePath = tRes.storagePath;
-          thumbUrl = tRes.downloadUrl;
-        } catch {
-          // fallback
-        }
-      }
       const nextPageRecord: CmsBookPageRecord = {
         ...page,
         imageUrl: res.downloadUrl,
@@ -1522,7 +1635,7 @@ export function AdminBookEditor({
         storagePath: res.storagePath,
         thumbStoragePath,
         fileName: file.name.slice(0, 180),
-        sizeBytes: file.size,
+        sizeBytes: mainCompressed.blob.size,
         updatedAtMs: Date.now(),
       };
       await upsertBookPage(actor, nextPageRecord, { knownExists: true });
@@ -1535,10 +1648,11 @@ export function AdminBookEditor({
         thumbStoragePath
       );
       const cleanupFailed = cleanupResults.some((r) => !r.deleted && !r.skipped);
+      const savingsNote = formatCompressionStatsAr(mainCompressed);
       onToast(
         cleanupFailed
-          ? `تم استبدال الصفحة ${page.pageNumber}، لكن تعذر حذف الملف القديم من التخزين.`
-          : `تم استبدال الصفحة ${page.pageNumber} بنجاح.`,
+          ? `تم استبدال الصفحة ${page.pageNumber} ${savingsNote}، لكن تعذر حذف الملف القديم من التخزين.`
+          : `تم استبدال الصفحة ${page.pageNumber} ${savingsNote}.`,
         cleanupFailed ? 'info' : 'success'
       );
     } catch (err) {
@@ -2688,7 +2802,7 @@ export function AdminBookEditor({
               <div className="space-y-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3">
                 <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ink)]">
                   <span>
-                    {pdfUploadState === 'validating' && 'جارٍ فحص ملف PDF وعدد الصفحات...'}
+                    {pdfUploadState === 'validating' && 'جارٍ فحص ملف PDF وضغطه تلقائياً مع الحفاظ على الجودة...'}
                     {pdfUploadState === 'uploading' &&
                       `جارٍ الرفع إلى Supabase Storage (${pdfUploadPct ?? 0}%)`}
                     {pdfUploadState === 'paused' &&
