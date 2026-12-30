@@ -1617,7 +1617,9 @@ async function hydrateBookSignedUrls(
     if (pdfPath) paths.push(pdfPath);
     if (barcodePath) paths.push(barcodePath);
   }
-  if (paths.length === 0) return records;
+  if (paths.length === 0) {
+    return includePdf ? records : records.map((record) => ({ ...record, pdfUrl: '' }));
+  }
   const signedMap = await signSupabaseReadUrls(paths);
 
   return records.map((r) => {
