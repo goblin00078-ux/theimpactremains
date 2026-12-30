@@ -640,6 +640,23 @@ export function invalidateSignedUrlCache(storagePath?: string): void {
   signedUrlCache.delete(clean || storagePath.trim());
 }
 
+/** Evicts all cached signed URLs belonging to one book, including its cover assets. */
+export function invalidateSignedUrlCacheByBook(bookId: string): void {
+  const safeId = String(bookId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(safeId)) return;
+  const prefixes = [`books/${safeId}/`, `covers/${safeId}/`];
+  for (const key of Array.from(signedUrlCache.keys())) {
+    if (prefixes.some((prefix) => key.startsWith(prefix))) {
+      signedUrlCache.delete(key);
+    }
+  }
+  for (const key of Array.from(inFlightSignRequests.keys())) {
+    if (prefixes.some((prefix) => key.includes(prefix))) {
+      inFlightSignRequests.delete(key);
+    }
+  }
+}
+
 /**
  * Invalidates all cached signed read URLs for a book's protected content folders (pages, thumbs, pdf).
  * Leaves public cover artwork intact.
