@@ -1155,7 +1155,36 @@ service cloud.firestore {
           || incoming().status in ['draft', 'coming-soon']
         );
 
-      allow update: if isValidBookId(bookId)
+      function canUpdateBookStatusOnly() {
+        let changed = incoming().diff(existing()).affectedKeys();
+        return isValidBookId(bookId)
+          && isEditor()
+          // This narrow path intentionally skips full catalog validation for legacy book records.
+          // It cannot modify pricing, ownership, content references, or any other book field.
+          && changed.hasOnly(['status', 'updatedAt'])
+          && changed.hasAll(['status', 'updatedAt'])
+          && incoming().status is string
+          && incoming().status in ['draft', 'published', 'coming-soon', 'archived']
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              incoming().status != 'archived'
+              && existing().status != 'archived'
+              && (
+                canPublishBooks()
+                || incoming().status == existing().status
+                || (
+                  existing().status in ['draft', 'coming-soon']
+                  && incoming().status in ['draft', 'coming-soon']
+                )
+              )
+            )
+          );
+      }
+
+      allow update: if (
+        isValidBookId(bookId)
         && isEditor()
         && isValidCatalogBook(incoming(), bookId)
         && incoming().id == existing().id
@@ -1174,7 +1203,8 @@ service cloud.firestore {
               || (existing().status in ['draft', 'coming-soon'] && incoming().status in ['draft', 'coming-soon'])
             )
           )
-        );
+        )
+      ) || canUpdateBookStatusOnly();
 
       allow delete: if isValidBookId(bookId)
         && (isSoleOwner() || (existing().get('isPaid', false) != true && isAdmin()));
