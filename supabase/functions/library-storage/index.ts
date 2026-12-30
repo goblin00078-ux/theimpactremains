@@ -715,7 +715,7 @@ async function resolveVerifiedCallerRole(user: VerifiedFirebaseUser): Promise<Ad
   const ownershipRes = await fetchFirestoreDoc('systemConfig/ownership', user.idToken);
   // Only an explicit missing/denied ownership document may fall through to RBAC.
   // Network, quota, authentication, and server errors must fail closed.
-  if (ownershipRes.status !== 200 && ownershipRes.status !== 403 && ownershipRes.status !== 404) {
+  if (ownershipRes.status !== 200 && ownershipRes.status !== 403) {
     return null;
   }
   if (ownershipRes.status === 200) {
