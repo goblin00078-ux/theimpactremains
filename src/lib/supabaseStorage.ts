@@ -641,37 +641,25 @@ export function invalidateSignedUrlCache(storagePath?: string): void {
 }
 
 /** Evicts all cached signed URLs belonging to one book, including its cover assets. */
+/**
+ * Evicts all cached signed URLs belonging to one book, including protected
+ * content and cover assets, and removes matching in-flight signing requests.
+ */
 export function invalidateSignedUrlCacheByBook(bookId: string): void {
   const safeId = String(bookId || '').trim();
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(safeId)) return;
+
   const prefixes = [`books/${safeId}/`, `covers/${safeId}/`];
+
   for (const key of Array.from(signedUrlCache.keys())) {
     if (prefixes.some((prefix) => key.startsWith(prefix))) {
       signedUrlCache.delete(key);
     }
   }
+
   for (const key of Array.from(inFlightSignRequests.keys())) {
     if (prefixes.some((prefix) => key.includes(prefix))) {
       inFlightSignRequests.delete(key);
-    }
-  }
-}
-
-/**
- * Invalidates all cached signed read URLs for a book's protected content folders (pages, thumbs, pdf).
- * Leaves public cover artwork intact.
- */
-export function invalidateSignedUrlCacheByBook(bookId: string): void {
-  const safeId = (bookId || '').trim();
-  if (!safeId) return;
-  const prefixes = [
-    `books/${safeId}/pages/`,
-    `books/${safeId}/thumbs/`,
-    `books/${safeId}/pdf/`,
-  ];
-  for (const key of Array.from(signedUrlCache.keys())) {
-    if (prefixes.some((prefix) => key.startsWith(prefix))) {
-      signedUrlCache.delete(key);
     }
   }
 }
