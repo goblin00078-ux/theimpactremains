@@ -1586,7 +1586,7 @@ export function AdminDashboard({
       show: canManageUsersSection(role),
       badge: pendingPurchaseCount,
     },
-    { id: 'roles', label: 'إدارة المستخدمين والصلاحيات', icon: Shield, show: canManageUsersSection(role) },
+    { id: 'roles', label: 'الإدارة والصلاحيات', icon: Shield, show: canManageUsersSection(role) },
     { id: 'logs', label: 'سجل العمليات', icon: History, show: canManageAdminActions(role) },
     { id: 'gmail', label: 'ربط Gmail', icon: Mail, show: role === 'super_admin' && ownership?.ownerUid === user?.uid },
     { id: 'about', label: 'حول', icon: Info, show: true },
@@ -1770,14 +1770,20 @@ export function AdminDashboard({
             />
           ) : section === 'overview' ? (
             <div className="space-y-6">
-              {Object.keys(sectionErrors).length > 0 && (
+              {Object.values(sectionErrors).some(
+                (msg) => typeof msg === 'string' && msg.trim().length > 0
+              ) && (
                 <div
                   role="alert"
                   className="space-y-1 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-300"
                 >
-                  {Object.values(sectionErrors).map((msg, idx) => (
-                    <div key={idx}>{msg}</div>
-                  ))}
+                  {Object.values(sectionErrors)
+                    .filter((msg): msg is string =>
+                      typeof msg === 'string' && msg.trim().length > 0
+                    )
+                    .map((msg, idx) => (
+                      <div key={idx}>{msg}</div>
+                    ))}
                 </div>
               )}
 
