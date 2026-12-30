@@ -67,6 +67,7 @@ import { normalizeHexColor } from './colorPalette';
 import { getDaysAgoDateKeyUTC, scrubSensitiveText } from './adminAnalytics';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  auth,
   db,
   handleFirestoreError,
   isFirestoreNetworkError,
@@ -2319,6 +2320,30 @@ function buildEffectiveCatalogPayload(
   return cleaned;
 }
 
+async function refreshCatalogBookWriterAuth(actor: AdminActor): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('انتهت جلسة تسجيل الدخول. سجّل الدخول مجدداً ثم أعد حفظ الكتاب.');
+  }
+
+  if (user.uid !== actor.uid) {
+    throw new Error('تغيّر حساب تسجيل الدخول. أعد تحميل لوحة الإدارة ثم حاول الحفظ مجدداً.');
+  }
+
+  await user.reload();
+  const tokenResult = await user.getIdTokenResult(true);
+  const tokenUid = typeof tokenResult.claims.sub === 'string' ? tokenResult.claims.sub : '';
+  const tokenEmailVerified = tokenResult.claims.email_verified === true;
+
+  if (user.uid !== actor.uid || tokenUid !== actor.uid) {
+    throw new Error('تعذر مطابقة حساب Firebase الحالي مع منفذ عملية الحفظ. أعد تحميل لوحة الإدارة.');
+  }
+
+  if (user.emailVerified !== true || !tokenEmailVerified) {
+    throw new Error('Firebase لم يؤكد توثيق البريد في رمز الدخول الحالي. حدّث جلسة الدخول ثم أعد المحاولة.');
+  }
+}
+
 export async function saveCatalogBook(
   actor: AdminActor,
   book: Omit<CmsBookRecord, 'createdBy' | 'createdAtMs' | 'updatedAtMs'> & {
@@ -2420,6 +2445,9 @@ export async function saveCatalogBook(
   let saveStage = 'prepare';
 
   try {
+    saveStage = 'refresh-auth';
+    await refreshCatalogBookWriterAuth(actor);
+
     if (isNew) {
       saveStage = 'check-existing-book';
       const existingNew = await getDoc(docRef);
