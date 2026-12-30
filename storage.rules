@@ -84,14 +84,18 @@ service firebase.storage {
 
     // Book pages (WebP / JPEG / PNG — delete restricted to Admin / Super Admin)
     match /books/{bookId}/pages/{fileName} {
-      allow read: if isSafePathId(bookId) && isSafeFileName(fileName);
+      // Book page assets are served only from private Supabase Storage through library-storage.
+      // Deny legacy Firebase Storage reads so old public paths cannot bypass entitlements.
+      allow read: if false;
       allow create, update: if isSafePathId(bookId) && isEditorClaim() && isValidImage(fileName);
       allow delete: if isSafePathId(bookId) && isAdminClaim();
     }
 
     // Book PDF downloads (delete restricted to Admin / Super Admin)
     match /books/{bookId}/pdf/{fileName} {
-      allow read: if isSafePathId(bookId) && isSafeFileName(fileName);
+      // Book PDF assets are served only from private Supabase Storage through library-storage.
+      // Deny legacy Firebase Storage reads so old public paths cannot bypass entitlements.
+      allow read: if false;
       allow create, update: if isSafePathId(bookId) && isEditorClaim() && isValidPdf(fileName);
       allow delete: if isSafePathId(bookId) && isAdminClaim();
     }
