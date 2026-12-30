@@ -326,17 +326,6 @@ export function AdminDashboard({
     };
   }, []);
 
-  const toastTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = null;
-      }
-    };
-  }, []);
-
   const showToast = useCallback(
     (message: string, kind: 'success' | 'error' | 'info' = 'info') => {
       setToast({ message, kind });
