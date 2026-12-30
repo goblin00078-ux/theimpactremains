@@ -106,6 +106,25 @@ service cloud.firestore {
         || (isActiveRoleDoc() && callerRoleDoc().role == 'viewer');
     }
 
+    // Paid-book content is readable only by an active entitlement holder or verified staff.
+    // The entitlement document is bound to both the requested book and the authenticated UID.
+    function hasActiveBookEntitlement(bookId) {
+      let entitlementId = bookId + '_' + request.auth.uid;
+      let entitlementPath =
+        /databases/$(database)/documents/bookEntitlements/$(entitlementId);
+      return isVerifiedUser()
+        && isValidBookId(bookId)
+        && exists(entitlementPath)
+        && get(entitlementPath).data.bookId == bookId
+        && get(entitlementPath).data.userId == request.auth.uid
+        && get(entitlementPath).data.status == 'active'
+        && get(entitlementPath).data.expiresAtMs is int
+        && (
+          get(entitlementPath).data.expiresAtMs == 0
+          || get(entitlementPath).data.expiresAtMs > request.time.toMillis()
+        );
+    }
+
     function canPublishBooks() {
       return isAdmin()
         || (isActiveRoleDoc()
@@ -1060,6 +1079,19 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/books/$(bookId)).data.status == 'published';
       }
 
+      function isParentBookPaid() {
+        return exists(/databases/$(database)/documents/books/$(bookId))
+          && get(/databases/$(database)/documents/books/$(bookId)).data.get('isPaid', false) == true;
+      }
+
+      function canReadParentBookContent() {
+        return isViewer()
+          || (
+            isParentBookPublished()
+            && (!isParentBookPaid() || hasActiveBookEntitlement(bookId))
+          );
+      }
+
       allow get: if isValidBookId(bookId)
         && (existing().status == 'published' || existing().status == 'coming-soon' || isViewer());
 
@@ -1104,9 +1136,9 @@ service cloud.firestore {
       match /pages/{pageId} {
         allow get: if isValidBookId(bookId)
           && isValidId(pageId)
-          && (isParentBookPublished() || isViewer());
+          && canReadParentBookContent();
 
-        allow list: if isParentBookPublished() || isViewer();
+        allow list: if canReadParentBookContent();
 
         allow create: if isValidBookId(bookId)
           && isValidId(pageId)
@@ -1130,9 +1162,9 @@ service cloud.firestore {
       match /chapters/{chapterId} {
         allow get: if isValidBookId(bookId)
           && isValidId(chapterId)
-          && (isParentBookPublished() || isViewer());
+          && canReadParentBookContent();
 
-        allow list: if isParentBookPublished() || isViewer();
+        allow list: if canReadParentBookContent();
 
         allow create: if isValidBookId(bookId)
           && isValidId(chapterId)
