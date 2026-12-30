@@ -121,7 +121,7 @@ service cloud.firestore {
         && get(entitlementPath).data.expiresAtMs is int
         && (
           get(entitlementPath).data.expiresAtMs == 0
-          || get(entitlementPath).data.expiresAtMs > request.time.toMillis()
+          || get(entitlementPath).data.expiresAtMs > (request.time.seconds * 1000 + request.time.nanos / 1000000)
         );
     }
 
