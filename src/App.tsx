@@ -197,7 +197,7 @@ function ReaderApp() {
   const [featuredLimit, setFeaturedLimit] = useState<number>(DEFAULT_FEATURED_LIMIT);
   const [shelvesPerPage, setShelvesPerPage] = useState<number>(DEFAULT_SHELVES_PER_PAGE);
   const [showShelfPagination, setShowShelfPagination] = useState(true);
-  const [featuredConfigLoaded, setFeaturedConfigLoaded] = useState(false);
+  const [featuredConfigLoaded, setFeaturedConfigLoaded] = useState(true);
   const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
   const [catalogAuthors, setCatalogAuthors] = useState<CmsAuthorRecord[]>([]);
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
@@ -593,41 +593,58 @@ function ReaderApp() {
 
   const refreshPublicCatalog = useCallback(async (options?: { forceRefresh?: boolean }) => {
     const forceRefresh = options?.forceRefresh ?? false;
-    try {
-      const [cloudEntries, displayCfg, publicAuthors] = await Promise.all([
-        listPublicCatalogBooks({ useCache: !forceRefresh }),
-        getLibraryDisplayConfig({ useCache: !forceRefresh }),
-        listAuthors({ useCache: !forceRefresh }).catch((err) => {
-          console.warn('[Catalog] Failed to load authors:', err instanceof Error ? err.message : err);
-          return [] as CmsAuthorRecord[];
-        }),
-      ]);
-      hasLoadedPublicCatalogRef.current = true;
-      catalogDirtyRef.current = false;
-      if (forceRefresh) {
-        loadedBookContentIdsRef.current.clear();
-      }
-      setFeaturedLimit(displayCfg.featuredLimit);
-      setShelvesPerPage(displayCfg.shelvesPerPage);
-      setShowShelfPagination(displayCfg.showShelfPagination);
-      setCatalogAuthors(publicAuthors);
-      const merged = mergeCatalogBooks(cloudEntries);
-      setRuntimeCatalogBooks(merged);
-      setCatalogBooks(merged);
 
-      // If opened via ?book=<cloudId>, resolve it once catalog finishes loading.
-      const rawUrlBook = !isAdminRoute() ? getRawBookIdFromUrl() : null;
-      if (rawUrlBook) {
-        const matched = getBookById(rawUrlBook, merged);
-        if (matched && matched.status === 'available') {
-          setActiveBookId((prev) => prev ?? matched.id);
+
+    // Load the book index independently. Optional author/config reads must never
+    // hold the entire library catalog behind a slower request.
+    const catalogTask = listPublicCatalogBooks({ useCache: !forceRefresh })
+      .then((cloudEntries) => {
+        hasLoadedPublicCatalogRef.current = true;
+        catalogDirtyRef.current = false;
+        if (forceRefresh) {
+          loadedBookContentIdsRef.current.clear();
         }
-      }
-    } catch (error) {
-      console.error('تعذر تحميل إعدادات وبيانات المكتبة:', error);
-    } finally {
-      setFeaturedConfigLoaded(true);
-    }
+
+        const merged = mergeCatalogBooks(cloudEntries);
+        setRuntimeCatalogBooks(merged);
+        setCatalogBooks(merged);
+
+        // Resolve a direct book URL as soon as the catalog is ready.
+        const rawUrlBook = !isAdminRoute() ? getRawBookIdFromUrl() : null;
+        if (rawUrlBook) {
+          const matched = getBookById(rawUrlBook, merged);
+          if (matched && matched.status === 'available') {
+            setActiveBookId((prev) => prev ?? matched.id);
+          }
+        }
+      })
+      .catch((error) => {
+        console.error('تعذر تحميل فهرس الكتب:', error);
+      });
+
+    // Display settings are optional. Defaults are usable immediately, and
+    // their eventual response updates the presentation without delaying books.
+    const displayConfigTask = getLibraryDisplayConfig({ useCache: !forceRefresh })
+      .then((displayCfg) => {
+        setFeaturedLimit(displayCfg.featuredLimit);
+        setShelvesPerPage(displayCfg.shelvesPerPage);
+        setShowShelfPagination(displayCfg.showShelfPagination);
+      })
+      .catch((error) => {
+        console.warn('تعذر تحميل إعدادات عرض المكتبة؛ سيتم استخدام الإعدادات الافتراضية:', error);
+      })
+      .finally(() => {
+        setFeaturedConfigLoaded(true);
+      });
+
+    // Author profiles are supplementary metadata and must not block the catalog.
+    const authorsTask = listAuthors({ useCache: !forceRefresh })
+      .then(setCatalogAuthors)
+      .catch((error) => {
+        console.warn('تعذر تحميل بيانات المؤلفين:', error);
+      });
+
+    await Promise.allSettled([catalogTask, displayConfigTask, authorsTask]);
   }, []);
 
   useEffect(() => {
