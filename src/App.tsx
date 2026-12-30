@@ -207,6 +207,7 @@ function ReaderApp() {
   const adminCheckSeqRef = useRef<number>(0);
   const adminViewRef = useRef<boolean>(adminView);
   const hasLoadedPublicCatalogRef = useRef(false);
+  const hasLoadedPublicAuthorsRef = useRef(false);
   const hasLoadedReleaseAlertsRef = useRef(false);
   const catalogDirtyRef = useRef(false);
   const hydratedReaderUidRef = useRef<string | null>(null);
@@ -591,6 +592,26 @@ function ReaderApp() {
     return catalogAuthors.find((a) => a.name.trim() === targetName) ?? null;
   }, [activeBook?.author, catalogAuthors]);
 
+  // Author profiles are not needed to browse the catalog. Fetch them only when
+  // a reader opens a book or a purchase gate needs the author's contact details.
+  const publicAuthorLookupBookId = activeBookId || purchaseGateDisplayBook?.id || null;
+  useEffect(() => {
+    if (adminView || !publicAuthorLookupBookId || hasLoadedPublicAuthorsRef.current) return;
+    let active = true;
+    void listAuthors()
+      .then((authors) => {
+        if (!active) return;
+        setCatalogAuthors(authors);
+        hasLoadedPublicAuthorsRef.current = true;
+      })
+      .catch((error) => {
+        console.warn('تعذر تحميل بيانات المؤلفين:', error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [adminView, publicAuthorLookupBookId]);
+
   const refreshPublicCatalog = useCallback(async (options?: { forceRefresh?: boolean }) => {
     const forceRefresh = options?.forceRefresh ?? false;
 
@@ -637,14 +658,7 @@ function ReaderApp() {
         setFeaturedConfigLoaded(true);
       });
 
-    // Author profiles are supplementary metadata and must not block the catalog.
-    const authorsTask = listAuthors({ useCache: !forceRefresh })
-      .then(setCatalogAuthors)
-      .catch((error) => {
-        console.warn('تعذر تحميل بيانات المؤلفين:', error);
-      });
-
-    await Promise.allSettled([catalogTask, displayConfigTask, authorsTask]);
+    await Promise.allSettled([catalogTask, displayConfigTask]);
   }, []);
 
   useEffect(() => {
@@ -1751,6 +1765,8 @@ function ReaderApp() {
               onPreviewBook={handlePreviewBookFromAdmin}
               onCatalogChanged={() => {
                 catalogDirtyRef.current = true;
+                hasLoadedPublicAuthorsRef.current = false;
+                setCatalogAuthors([]);
                 loadedBookContentIdsRef.current.clear();
                 hasLoadedReleaseAlertsRef.current = false;
                 if (!adminViewRef.current) {
