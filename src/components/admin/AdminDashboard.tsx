@@ -315,6 +315,16 @@ export function AdminDashboard({
   const [importingBookId, setImportingBookId] = useState<string | null>(null);
 
   const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const toastTimerRef = useRef<number | null>(null);
 
