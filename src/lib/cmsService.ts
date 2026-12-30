@@ -1639,7 +1639,12 @@ async function hydrateBookSignedUrls(
       coverThumbUrl: (thumbPath && signedMap.get(thumbPath)) || r.coverThumbUrl,
       // Public catalog hydration must never retain a stale/legacy PDF URL.
       // Private PDF URLs are hydrated only on the authorized book-content path.
-      pdfUrl: includePdf ? (pdfPath ? (signedMap.get(pdfPath) || '') : r.pdfUrl) : ''
+      // Paid books must never fall back to an unsigned legacy/local URL when signing is denied.
+      pdfUrl: includePdf
+        ? (pdfPath
+          ? (signedMap.get(pdfPath) || '')
+          : (r.isPaid ? '' : r.pdfUrl))
+        : '',
       isbnBarcodeUrl: (barcodePath && signedMap.get(barcodePath)) || r.isbnBarcodeUrl,
     };
   });
