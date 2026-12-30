@@ -1618,7 +1618,10 @@ async function hydrateBookSignedUrls(
     if (barcodePath) paths.push(barcodePath);
   }
   if (paths.length === 0) {
-    return includePdf ? records : records.map((record) => ({ ...record, pdfUrl: '' }));
+    return records.map((record) => ({
+      ...record,
+      pdfUrl: includePdf && !record.isPaid ? record.pdfUrl : '',
+    }));
   }
   const signedMap = await signSupabaseReadUrls(paths);
 
@@ -2385,13 +2388,11 @@ export async function saveCatalogBook(
     coverStoragePath: sanitizeStoragePath(book.coverStoragePath),
     coverThumbStoragePath: sanitizeStoragePath(book.coverThumbStoragePath),
     pdfUrl: (() => {
+      // Paid books must never persist raw external/legacy or signed PDF URLs;
+      // read URLs are always minted dynamically on verified entitlement checks.
+      if (book.isPaid) return '';
       const cleanPdfStoragePath = sanitizeStoragePath(book.pdfStoragePath);
       const rawPdfUrl = sanitizeUrl(book.pdfUrl);
-      if (book.isPaid) {
-        // Paid books must never persist raw external/legacy or signed PDF URLs;
-        // read URLs are always minted dynamically on verified entitlement checks.
-        return '';
-      }
       if (
         cleanPdfStoragePath &&
         (extractSupabaseStoragePathFromUrl(rawPdfUrl) ||
@@ -2479,6 +2480,17 @@ export async function saveCatalogBook(
           },
           existingData
         );
+        // Editors may update paid-book metadata, but cannot replace or detach its protected content.
+        if (Boolean(existingData.isPaid) && actor.role !== 'super_admin') {
+          effectivePatch = {
+            ...effectivePatch,
+            pdfStoragePath: String(existingData.pdfStoragePath || ''),
+            pdfUrl: '',
+            pdfFilename: String(existingData.pdfFilename || ''),
+            totalPages: Number(existingData.totalPages || 0),
+            printedPagesCount: Number(existingData.printedPagesCount || 0),
+          };
+        }
         saveStage = 'update-book';
         await updateDoc(docRef, effectivePatch);
       }
