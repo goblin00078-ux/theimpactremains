@@ -121,7 +121,7 @@ service cloud.firestore {
         && get(entitlementPath).data.expiresAtMs is int
         && (
           get(entitlementPath).data.expiresAtMs == 0
-          || get(entitlementPath).data.expiresAtMs > (request.time.seconds * 1000 + request.time.nanos / 1000000)
+          || get(entitlementPath).data.expiresAtMs > request.time.toMillis()
         );
     }
 
@@ -471,6 +471,8 @@ service cloud.firestore {
         && data.coverThumbStoragePath is string
         && data.coverThumbStoragePath.size() <= 400
         && isSafeUrl(data.pdfUrl)
+        // Paid PDFs must be stored privately in Supabase; never persist a public URL in the catalog doc.
+        && (!data.get('isPaid', false) || data.pdfUrl == '')
         && data.pdfStoragePath is string
         && data.pdfStoragePath.size() <= 400
         && data.pdfFilename is string
