@@ -2575,6 +2575,7 @@ export async function updateCatalogBookStatus(
   };
   let previousStatus: string | undefined = book.status;
   try {
+    await refreshCatalogBookWriterAuth(actor);
     await updateDoc(doc(db, 'books', book.id), patch);
     invalidatePublicCatalogCache(book.id);
     await writeAuditLog(
