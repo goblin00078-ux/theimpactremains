@@ -713,12 +713,17 @@ async function resolveVerifiedCallerRole(user: VerifiedFirebaseUser): Promise<Ad
   if (!user.emailVerified) return null;
 
   const ownershipRes = await fetchFirestoreDoc('systemConfig/ownership', user.idToken);
+  // Only an explicit missing/denied ownership document may fall through to RBAC.
+  // Network, quota, authentication, and server errors must fail closed.
+  if (ownershipRes.status !== 200 && ownershipRes.status !== 403 && ownershipRes.status !== 404) {
+    return null;
+  }
   if (ownershipRes.status === 200) {
     const ownerUid = getStringField(ownershipRes.data, 'ownerUid');
     if (ownerUid && ownerUid === user.uid) {
       return 'super_admin';
     }
-  } else if (ownershipRes.status !== 403) {
+  } else if (ownershipRes.status !== 403 && ownershipRes.status !== 404) {
     // Fail closed on 404, 429, 5xx, network errors (503), or unexpected statuses.
     // HTTP 403 is legitimately returned to editor/viewer accounts because firestore.rules
     // restricts /systemConfig/ownership reads to owner/admin; fallback below never grants super_admin.
@@ -730,7 +735,7 @@ async function resolveVerifiedCallerRole(user: VerifiedFirebaseUser): Promise<Ad
     return null;
   }
 
-  const status = getStringField(roleRes.data, 'status') || 'active';
+  const status = getStringField(roleRes.data, 'status');
   if (status !== 'active') {
     return null;
   }
@@ -897,9 +902,9 @@ async function canPublicReaderReadPath(
   bookMetaCache: Map<string, BookAccessMeta | null>,
   authorExistsCache: Map<string, boolean>,
   verifiedUser: VerifiedFirebaseUser | null,
+  allowFreeDraftForStaff: boolean,
   customerSuspendedCache: Map<string, boolean>,
-  entitlementCache: Map<string, boolean>,
-  options?: { allowFreeDraftForStaff?: boolean }
+  entitlementCache: Map<string, boolean>
 ): Promise<boolean> {
   if (parsed.category === 'authors') {
     if (authorExistsCache.has(parsed.entityId)) {
@@ -914,7 +919,7 @@ async function canPublicReaderReadPath(
   const meta = await fetchBookAccessMeta(
     parsed.entityId,
     bookMetaCache,
-    options?.allowFreeDraftForStaff ? verifiedUser?.idToken : undefined
+    allowFreeDraftForStaff ? verifiedUser?.idToken : undefined
   );
 
   if (!meta || !meta.status) return false;
@@ -925,12 +930,16 @@ async function canPublicReaderReadPath(
     parsed.subfolder === 'cover'
   ) {
     if (meta.status === 'published' || meta.status === 'coming-soon') return true;
-    return Boolean(options?.allowFreeDraftForStaff);
+    return allowFreeDraftForStaff &&
+      (meta.status === 'draft' || meta.status === 'archived');
   }
+  // Free published books are public. Staff may preview only free drafts/archived books.
   if (!meta.isPaid) {
     if (meta.status === 'published') return true;
-    return Boolean(options?.allowFreeDraftForStaff);
+    return allowFreeDraftForStaff &&
+      (meta.status === 'draft' || meta.status === 'archived');
   }
+
   // Paid book content: ONLY published + active non-expired entitlement for a non-suspended user.
   // (super_admin bypass is handled explicitly by the caller before reaching this helper.)
   if (meta.status !== 'published') return false;
@@ -1333,6 +1342,7 @@ Deno.serve(async (req: Request) => {
     for (const raw of rawPaths) {
       const parsed = parseSafePath(raw);
       if (!parsed) continue;
+      // Only the verified owner may bypass all visibility and entitlement checks.
       if (isSuperAdmin) {
         if (!seen.has(parsed.path)) {
           seen.add(parsed.path);
@@ -1345,9 +1355,9 @@ Deno.serve(async (req: Request) => {
         bookMetaCache,
         authorExistsCache,
         verifiedUser,
+        Boolean(callerRole),
         customerSuspendedCache,
-        entitlementCache,
-        { allowFreeDraftForStaff }
+        entitlementCache
       );
       if (allowed && !seen.has(parsed.path)) {
         seen.add(parsed.path);
