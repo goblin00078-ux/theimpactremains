@@ -94,6 +94,8 @@ export interface LibraryBookEntry {
   isbn?: string;
   isbnBarcodeUrl?: string;
   pdfDownloadUrl?: string;
+  /** Canonical private Supabase Storage path; never a persisted signed URL. */
+  pdfStoragePath?: string;
   pdfFilename?: string;
   category: string;
   summary: string;

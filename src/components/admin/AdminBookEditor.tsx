@@ -82,6 +82,7 @@ import {
   normalizeHexColor,
 } from '../../lib/colorPalette';
 import { normalizeIsbnToEan13 } from '../../lib/isbnBarcode';
+import { signSupabaseReadUrl } from '../../lib/supabaseStorage';
 import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from '../../lib/bookPricing';
 import { IsbnBarcode } from '../IsbnBarcode';
 import { AdminDateTimePicker } from './AdminDateTimePicker';
@@ -747,7 +748,8 @@ export function AdminBookEditor({
 
       const updated: CmsBookRecord = {
         ...saved,
-        pdfUrl: res.downloadUrl,
+        // Signed URLs are short-lived bearer credentials. Persist only the canonical path.
+        pdfUrl: '',
         pdfStoragePath: res.storagePath,
         pdfFilename: cleanFilename,
         totalPages: nextTotalPages,
@@ -870,7 +872,8 @@ export function AdminBookEditor({
     }
     const localFile = lastPdfFileRef.current;
     const remoteUrl = form.pdfUrl.trim();
-    if (!localFile && !remoteUrl) {
+    const remoteStoragePath = form.pdfStoragePath.trim();
+    if (!localFile && !remoteUrl && !remoteStoragePath) {
       onToast('ارفع ملف PDF أو أدخل رابطه أولاً قبل استخراج الصفحات.', 'error');
       return;
     }
@@ -896,7 +899,13 @@ export function AdminBookEditor({
         pdfDoc = inspected.doc;
         localDocToDestroy = inspected.doc;
       } else {
-        pdfDoc = await openPdfFromUrl(remoteUrl);
+        const sourceUrl = remoteStoragePath
+          ? await signSupabaseReadUrl(remoteStoragePath)
+          : remoteUrl;
+        if (!sourceUrl) {
+          throw new Error('تعذر إنشاء رابط قراءة مؤقت لملف PDF. تحقق من صلاحية الوصول ثم أعد المحاولة.');
+        }
+        pdfDoc = await openPdfFromUrl(sourceUrl);
       }
 
       const total = pdfDoc.numPages;
@@ -2343,7 +2352,7 @@ export function AdminBookEditor({
                   }`}
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  {form.pdfUrl ? 'استبدال ملف PDF' : 'اختيار ورفع ملف PDF'}
+                  {form.pdfUrl || form.pdfStoragePath ? 'استبدال ملف PDF' : 'اختيار ورفع ملف PDF'}
                   <input
                     type="file"
                     accept="application/pdf,.pdf"

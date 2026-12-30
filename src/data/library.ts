@@ -19,6 +19,7 @@ import {
   getPrintedPageLabel,
 } from './bookData';
 import { assetUrl } from '../lib/assetUrl';
+import { extractSupabaseStoragePathFromUrl } from '../lib/supabaseStorage';
 import {
   buildCoverVisualFromHex,
   buildPaletteFromHex,
@@ -434,7 +435,12 @@ export function convertCmsBookToLibraryEntry(
     depositNumber: record.depositNumber || undefined,
     isbn: record.isbn || undefined,
     isbnBarcodeUrl: record.isbnBarcodeUrl || builtin?.isbnBarcodeUrl,
-    pdfDownloadUrl: record.pdfUrl || builtin?.pdfDownloadUrl || undefined,
+    pdfDownloadUrl:
+      record.pdfUrl && !extractSupabaseStoragePathFromUrl(record.pdfUrl)
+        ? record.pdfUrl
+        : builtin?.pdfDownloadUrl || undefined,
+    pdfStoragePath:
+      record.pdfStoragePath || extractSupabaseStoragePathFromUrl(record.pdfUrl) || undefined,
     pdfFilename: record.pdfFilename || builtin?.pdfFilename || `${record.slug || record.id}.pdf`,
     category: record.category || 'عام',
     summary: record.summary,

@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { BookOpen, ExternalLink, Loader2, ShieldAlert } from 'lucide-react';
 import { openPdfFromUrl, renderPdfPageToCanvas } from '../lib/pdfEngine';
-import { refreshSignedReadUrlWithStatus } from '../lib/supabaseStorage';
+import { isSupabaseStoragePath, refreshSignedReadUrlWithStatus } from '../lib/supabaseStorage';
 
 interface PdfPageRendererProps {
   bookId?: string;
@@ -29,19 +29,51 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const attemptedUrlsRef = useRef<Set<string>>(new Set());
   const lastRenewAtRef = useRef<number>(0);
-  const [activeUrl, setActiveUrl] = useState(pdfUrl);
+  const isStoragePath = isSupabaseStoragePath(pdfUrl);
+  const [activeUrl, setActiveUrl] = useState(isStoragePath ? '' : pdfUrl);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'denied'>('loading');
 
   useEffect(() => {
     attemptedUrlsRef.current = new Set();
     lastRenewAtRef.current = 0;
-    setActiveUrl(pdfUrl);
-  }, [pdfUrl]);
+    let active = true;
+
+    if (!isSupabaseStoragePath(pdfUrl)) {
+      setActiveUrl(pdfUrl);
+      return () => {
+        active = false;
+      };
+    }
+
+    // Resolve private storage paths only through the entitlement-checking Edge Function.
+    setActiveUrl('');
+    setStatus('loading');
+    void refreshSignedReadUrlWithStatus(pdfUrl).then((result) => {
+      if (!active) return;
+      if (result.status === 'ok' && result.url) {
+        setActiveUrl(result.url);
+      } else if (result.status === 'unauthorized' || result.status === 'forbidden') {
+        setStatus('denied');
+        if (bookId) onAccessDenied?.(bookId);
+      } else {
+        setStatus('error');
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [pdfUrl, bookId, onAccessDenied]);
 
   useEffect(() => {
     let active = true;
     let cancelRender: (() => void) | null = null;
     setStatus('loading');
+    if (!activeUrl) {
+      return () => {
+        active = false;
+      };
+    }
 
     (async () => {
       try {
@@ -65,7 +97,9 @@ export const PdfPageRenderer = memo(function PdfPageRenderer({
         if (canAttempt) {
           attemptedUrlsRef.current.add(activeUrl);
           lastRenewAtRef.current = now;
-          const renewed = await refreshSignedReadUrlWithStatus(activeUrl);
+          const renewed = await refreshSignedReadUrlWithStatus(
+            isSupabaseStoragePath(pdfUrl) ? pdfUrl : activeUrl
+          );
           if (!active) return;
           if (renewed.status === 'ok' && renewed.url) {
             if (renewed.url !== activeUrl) {

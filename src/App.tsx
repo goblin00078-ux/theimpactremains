@@ -334,7 +334,7 @@ function ReaderApp() {
       setCatalogBooks((prev) => {
         const next = prev.map((b) =>
           b.isPaid && revokedSet.has(b.id)
-            ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '' }
+            ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '', pdfStoragePath: '' }
             : b
         );
         setRuntimeCatalogBooks(next);
@@ -1132,7 +1132,7 @@ function ReaderApp() {
           setCatalogBooks((prev) => {
             const next = prev.map((b) =>
               b.isPaid
-                ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '' }
+                ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '', pdfStoragePath: '' }
                 : b
             );
             setRuntimeCatalogBooks(next);
@@ -1152,7 +1152,7 @@ function ReaderApp() {
         setCatalogBooks((prev) => {
           const next = prev.map((b) =>
             b.isPaid
-              ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '' }
+              ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '', pdfStoragePath: '' }
               : b
           );
           setRuntimeCatalogBooks(next);
@@ -1604,7 +1604,7 @@ function ReaderApp() {
       setCatalogBooks((prev) => {
         const next = prev.map((b) =>
           b.isPaid
-            ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '' }
+            ? { ...b, pages: [], tableOfContents: [], pdfDownloadUrl: '', pdfStoragePath: '' }
             : b
         );
         setRuntimeCatalogBooks(next);

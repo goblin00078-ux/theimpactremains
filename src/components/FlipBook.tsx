@@ -1868,7 +1868,7 @@ export function FlipBook({
                   pageNumber={effectiveLeftBase}
                   resolveImageUrl={resolveImageUrl}
                   resolveThumbUrl={resolveThumbUrl}
-                  pdfUrl={activeBook?.pdfDownloadUrl}
+                  pdfUrl={activeBook?.pdfStoragePath || activeBook?.pdfDownloadUrl}
                   onAccessDenied={onAccessDenied}
                   alt={
                     effectiveLeftBase === 1
@@ -1915,7 +1915,7 @@ export function FlipBook({
                   pageNumber={effectiveRightBase}
                   resolveImageUrl={resolveImageUrl}
                   resolveThumbUrl={resolveThumbUrl}
-                  pdfUrl={activeBook?.pdfDownloadUrl}
+                  pdfUrl={activeBook?.pdfStoragePath || activeBook?.pdfDownloadUrl}
                   onAccessDenied={onAccessDenied}
                   alt={
                     effectiveRightBase === totalPages
@@ -1960,7 +1960,7 @@ export function FlipBook({
               backPage={foldBack}
               resolveImageUrl={resolveImageUrl}
               resolveThumbUrl={resolveThumbUrl}
-              pdfUrl={activeBook?.pdfDownloadUrl}
+              pdfUrl={activeBook?.pdfStoragePath || activeBook?.pdfDownloadUrl}
               geom={foldGeom}
               onAccessDenied={onAccessDenied}
             />
@@ -2032,7 +2032,7 @@ export function FlipBook({
             pageNumber={underneathPage}
             resolveImageUrl={resolveImageUrl}
             resolveThumbUrl={resolveThumbUrl}
-            pdfUrl={activeBook?.pdfDownloadUrl}
+            pdfUrl={activeBook?.pdfStoragePath || activeBook?.pdfDownloadUrl}
             onAccessDenied={onAccessDenied}
             alt={`صفحة ${underneathPage} من كتاب ${activeBookTitle}`}
           />
@@ -2052,7 +2052,7 @@ export function FlipBook({
             backPage={null}
             resolveImageUrl={resolveImageUrl}
             resolveThumbUrl={resolveThumbUrl}
-            pdfUrl={activeBook?.pdfDownloadUrl}
+            pdfUrl={activeBook?.pdfStoragePath || activeBook?.pdfDownloadUrl}
             geom={foldGeom}
             translucentSingleBack={true}
             onAccessDenied={onAccessDenied}
