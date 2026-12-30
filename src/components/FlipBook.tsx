@@ -52,6 +52,8 @@ export function clearDecodedImageCache(bookId?: string): void {
     if (key.startsWith(prefix)) inFlightPreloads.delete(key);
   }
 }
+  }
+}
 
 function pageCacheKey(bookId: string, page: number): string {
   return `${bookId}:${page}`;
