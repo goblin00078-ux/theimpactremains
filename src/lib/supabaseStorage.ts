@@ -29,8 +29,8 @@ const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_FORMDATA_PDF_BYTES = 25 * 1024 * 1024;
 const MAX_PDF_BYTES = 45 * 1024 * 1024; // 45 MB safe cap under Supabase Free 50 MB limit
 
-const DEFAULT_READ_EXPIRES_SECONDS = 15 * 60; // 15 minutes max TTL
-const CACHE_SAFETY_MARGIN_MS = 2 * 60 * 1000; // Refresh 2 minutes before expiry
+const DEFAULT_READ_EXPIRES_SECONDS = 5 * 60; // Match the server's 5-minute signed URL ceiling
+const CACHE_SAFETY_MARGIN_MS = 30 * 1000; // Refresh 30 seconds before expiry
 
 export class StorageServiceError extends Error {
   code: string;
