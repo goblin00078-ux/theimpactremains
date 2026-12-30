@@ -1230,7 +1230,7 @@ export function AdminDashboard({
   const handlePreviewExistingBook = async (book: CmsBookRecord) => {
     if (book.isPaid && actor?.role !== 'super_admin') {
       showToast(
-        'معاينة محتوى الكتب المدفوعة متاحة للمالك الأساسي فقط (أو لحساب يملك استحقاق شراء فعّال).',
+        'معاينة محتوى الكتب المدفوعة متاحة للمالك الأساسي فقط.',
         'info'
       );
       return;
