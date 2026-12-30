@@ -2639,6 +2639,9 @@ export async function deleteCatalogBookAndFiles(
   failedStorageDeletes: number;
 }> {
   const path = `books/${book.id}`;
+  if (book.isPaid && actor.role !== 'super_admin') {
+    throw new Error('حذف الكتب المدفوعة وملفاتها متاح للمالك الأساسي فقط.');
+  }
   try {
     const [pages, chapters, catalog] = await Promise.all([
       listBookPages(book.id),
