@@ -63,6 +63,7 @@ import type {
   ReleaseSubscriptionRecord,
 } from '../types';
 import { convertCmsBookToLibraryEntry } from '../data/library';
+import { getEffectiveBookPrice } from './bookPricing';
 import { normalizeHexColor } from './colorPalette';
 import { getDaysAgoDateKeyUTC, scrubSensitiveText } from './adminAnalytics';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -4170,9 +4171,10 @@ export async function submitBookPurchaseRequest(
   const cleanName = sanitizePlainText(user.displayName || safeEmail.split('@')[0] || 'مستخدم', 120);
   const cleanPhone = sanitizePhone(phone);
   const cleanTitle = sanitizePlainText(book.title, 180) || safeBookId;
+  const effectivePrice = getEffectiveBookPrice(book).currentPrice;
   const safePrice =
-    typeof book.price === 'number' && Number.isFinite(book.price)
-      ? Math.max(0, Math.min(100000, Math.round(book.price * 100) / 100))
+    typeof effectivePrice === 'number' && Number.isFinite(effectivePrice)
+      ? Math.max(0, Math.min(100000, Math.round(effectivePrice * 100) / 100))
       : 0;
   const cleanCurrency = sanitizePlainText(String(book.currency || 'SAR').toUpperCase(), 12) || 'SAR';
   const path = `bookPurchaseRequests/${requestId}`;

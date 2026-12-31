@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Minimize2,
   ShieldCheck,
+  Tag,
   Unlock,
 } from 'lucide-react';
 import {
@@ -77,7 +78,7 @@ import {
   loadPublicBookContent,
 } from './lib/publicCatalogService';
 import type { loadMyPurchaseAccess } from './lib/cmsService';
-import { formatBookPrice } from './lib/bookPricing';
+import { formatBookPrice, getEffectiveBookPrice } from './lib/bookPricing';
 import { trackBookView, trackPageView, trackReadStart } from './lib/analyticsTracker';
 import { pageFlipAudio } from './lib/pageFlipAudio';
 import {
@@ -574,16 +575,49 @@ function ReaderApp() {
       ? buildPurchaseKey(purchaseGateDisplayBook.id, user.uid)
       : '';
 
-  const purchasePriceLabel = purchaseGateDisplayBook
-    ? formatBookPrice(purchaseGateDisplayBook.price, purchaseGateDisplayBook.currency)
-    : '';
+  const purchasePriceInfo = purchaseGateDisplayBook
+    ? getEffectiveBookPrice(purchaseGateDisplayBook)
+    : null;
+
+  const purchasePriceLabel =
+    purchaseGateDisplayBook && purchasePriceInfo
+      ? formatBookPrice(purchasePriceInfo.currentPrice, purchaseGateDisplayBook.currency)
+      : '';
+
+  const purchaseOriginalPriceLabel =
+    purchaseGateDisplayBook && purchasePriceInfo && purchasePriceInfo.hasDiscount
+      ? formatBookPrice(purchasePriceInfo.originalPrice, purchaseGateDisplayBook.currency)
+      : '';
+
+  const buildPurchasePriceLines = (book: LibraryBookEntry): string[] => {
+    const info = getEffectiveBookPrice(book);
+    const currentLabel = formatBookPrice(info.currentPrice, book.currency);
+    if (info.promoActive && info.hasDiscount) {
+      const originalLabel = formatBookPrice(info.originalPrice, book.currency);
+      const lines = [
+        `سعر العرض (${info.promoLabel}): ${currentLabel} (بدلاً من ${originalLabel})`,
+      ];
+      if (info.remainingLabelAr && info.remainingLabelAr !== 'منتهي') {
+        lines.push(`مدة العرض المتبقية: ${info.remainingLabelAr}`);
+      }
+      return lines;
+    }
+    if (info.promoActive) {
+      const lines = [`السعر: ${currentLabel}`, `العرض: ${info.promoLabel}`];
+      if (info.remainingLabelAr && info.remainingLabelAr !== 'منتهي') {
+        lines.push(`مدة العرض المتبقية: ${info.remainingLabelAr}`);
+      }
+      return lines;
+    }
+    return [`السعر: ${currentLabel}`];
+  };
 
   const purchaseMessage = purchaseGateDisplayBook
     ? [
         'السلام عليكم، أرغب في طلب شراء الكتاب التالي:',
         `عنوان الكتاب: ${purchaseGateDisplayBook.title}`,
         `المؤلف: ${purchaseGateDisplayBook.author || 'غير محدد'}`,
-        `السعر: ${purchasePriceLabel}`,
+        ...buildPurchasePriceLines(purchaseGateDisplayBook),
         `معرّف الكتاب: ${purchaseGateDisplayBook.id}`,
         ...(user
           ? [
@@ -2152,14 +2186,48 @@ function ReaderApp() {
         </p>
       </div>
 
-      <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--accent)]/[0.07] px-3 py-2">
-        <div>
-          <div className="text-xs font-bold text-[var(--ink-muted)]">سعر الكتاب</div>
-          <div className="mt-0.5 text-[9px] text-[var(--ink-muted)]">قيمة اقتناء النسخة الرقمية</div>
+      <div className="rounded-xl bg-[var(--accent)]/[0.07] px-3 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-bold text-[var(--ink-muted)]">
+                {purchasePriceInfo?.hasDiscount ? 'سعر العرض' : 'سعر الكتاب'}
+              </span>
+              {purchasePriceInfo?.promoActive && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-rose-600/35 bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:border-rose-400/35 dark:text-rose-300">
+                  <Tag className="h-2.5 w-2.5 shrink-0" />
+                  <span>{purchasePriceInfo.promoLabel}</span>
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] text-[var(--ink-muted)]">
+              <span>قيمة اقتناء النسخة الرقمية</span>
+              {purchasePriceInfo?.remainingLabelAr &&
+                purchasePriceInfo.remainingLabelAr !== 'منتهي' && (
+                  <span className="inline-flex items-center gap-0.5 font-semibold text-rose-700 dark:text-rose-300">
+                    <Clock className="h-2.5 w-2.5 shrink-0" />
+                    <span>{purchasePriceInfo.remainingLabelAr}</span>
+                  </span>
+                )}
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-col items-end">
+            <strong
+              className={`font-mono-num text-xl font-black tracking-tight sm:text-2xl ${
+                purchasePriceInfo?.hasDiscount
+                  ? 'text-rose-700 dark:text-rose-300'
+                  : 'text-[var(--accent)]'
+              }`}
+            >
+              {purchasePriceLabel}
+            </strong>
+            {purchaseOriginalPriceLabel && (
+              <span className="font-mono-num text-[11px] font-medium text-[var(--ink-muted)] line-through">
+                {purchaseOriginalPriceLabel}
+              </span>
+            )}
+          </div>
         </div>
-        <strong className="text-xl font-black tracking-tight text-[var(--accent)] sm:text-2xl">
-          {purchasePriceLabel}
-        </strong>
       </div>
 
       {user && purchaseGateDisplayBook && (
@@ -2269,7 +2337,7 @@ function ReaderApp() {
                         'السلام عليكم، أرغب في طلب شراء الكتاب التالي:',
                         `عنوان الكتاب: ${purchaseGateDisplayBook.title}`,
                         `المؤلف: ${purchaseGateDisplayBook.author || 'غير محدد'}`,
-                        `السعر: ${formatBookPrice(purchaseGateDisplayBook.price, purchaseGateDisplayBook.currency)}`,
+                        ...buildPurchasePriceLines(purchaseGateDisplayBook),
                         `معرّف الكتاب: ${purchaseGateDisplayBook.id}`,
                         `اسم الحساب: ${signedInUser.displayName || 'مستخدم'}`,
                         `البريد الإلكتروني: ${signedInUser.email || ''}`,
