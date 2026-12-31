@@ -43,6 +43,7 @@ import {
   cleanupReplacedCoverPath,
   cleanupReplacedPagePaths,
   cleanupReplacedPdfPath,
+  deleteAllBookPages,
   deleteBookChapter,
   deleteBookPage,
   listBookChapters,
@@ -248,6 +249,11 @@ export function AdminBookEditor({
     () => initialBook?.customColor || ''
   );
   const [pdfUploadPct, setPdfUploadPct] = useState<number | null>(null);
+  const [removingPdf, setRemovingPdf] = useState(false);
+  const [confirmRemovePdf, setConfirmRemovePdf] = useState(false);
+  const [deletingAllPages, setDeletingAllPages] = useState(false);
+  const [confirmDeleteAllPages, setConfirmDeleteAllPages] = useState(false);
+  const [deletePagesProgress, setDeletePagesProgress] = useState<{ done: number; total: number } | null>(null);
   const [pdfUploadState, setPdfUploadState] = useState<
     'idle' | 'validating' | 'uploading' | 'paused' | 'saving' | 'success' | 'error' | 'canceled'
   >('idle');
@@ -977,21 +983,19 @@ export function AdminBookEditor({
       onToast('إزالة أو تعديل ملفات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
       return;
     }
-    if (!form.pdfUrl && !form.pdfStoragePath) return;
-    const ok = window.confirm(
-      'هل تريد فصل ملف PDF عن هذا الكتاب؟ لن يتم حذف أي صفحات صور مرفوعة مسبقاً.'
-    );
-    if (!ok) return;
-    const saved = await ensureBookSavedBeforeUpload();
-    if (!saved) return;
-    const oldPath = saved.pdfStoragePath;
-    const updated: CmsBookRecord = {
-      ...saved,
-      pdfUrl: '',
-      pdfStoragePath: '',
-      pdfFilename: '',
-    };
+    if (removingPdf || (!form.pdfUrl && !form.pdfStoragePath)) return;
+    setConfirmRemovePdf(false);
+    setRemovingPdf(true);
     try {
+      const saved = await ensureBookSavedBeforeUpload();
+      if (!saved) return;
+      const oldPath = saved.pdfStoragePath;
+      const updated: CmsBookRecord = {
+        ...saved,
+        pdfUrl: '',
+        pdfStoragePath: '',
+        pdfFilename: '',
+      };
       const persisted = await saveCatalogBook(actor, updated, false);
       setForm(persisted);
       onSaved(persisted);
@@ -1000,18 +1004,22 @@ export function AdminBookEditor({
         const cleanup = await cleanupReplacedPdfPath(actor, oldPath, '');
         oldPdfCleanupFailed = !cleanup.deleted && !cleanup.skipped;
       }
+      lastPdfFileRef.current = null;
       setPdfUploadState('idle');
       setPdfUploadPct(null);
       setPdfDetectedPages(null);
       setPdfErrorMsg(null);
       onToast(
         oldPdfCleanupFailed
-          ? 'تمت إزالة ربط ملف PDF، لكن تعذر حذف الملف القديم من التخزين.'
-          : 'تمت إزالة ربط ملف PDF من الكتاب.',
+          ? 'تم حذف ملف PDF من الكتاب، لكن تعذر حذف النسخة القديمة من التخزين.'
+          : 'تم حذف ملف PDF من الكتاب بنجاح.',
         oldPdfCleanupFailed ? 'info' : 'success'
       );
-    } catch {
-      onToast('تعذر تحديث بيانات الكتاب لإزالة رابط PDF.', 'error');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر تحديث بيانات الكتاب لحذف ملف PDF.';
+      onToast(msg, 'error');
+    } finally {
+      setRemovingPdf(false);
     }
   };
 
@@ -1774,6 +1782,37 @@ export function AdminBookEditor({
       onToast(`تم حذف الصفحة ${page.pageNumber}.`, 'success');
     } catch {
       onToast('تعذر حذف الصفحة.', 'error');
+    }
+  };
+
+  const handleDeleteAllPages = async () => {
+    if (isPaidLockedForActor) {
+      onToast('حذف صفحات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
+      return;
+    }
+    if (deletingAllPages || batchUploading || convertingPdf || pages.length === 0 || !form.id) return;
+    setConfirmDeleteAllPages(false);
+    setDeletingAllPages(true);
+    setDeletePagesProgress({ done: 0, total: pages.length });
+    try {
+      const result = await deleteAllBookPages(actor, form.id, pages, (done, total) => {
+        setDeletePagesProgress({ done, total });
+      });
+      setPages([]);
+      setPreviewPage(null);
+      onToast(
+        result.failedStorageDeletes > 0
+          ? `تم حذف ${result.deletedPages} صفحة، لكن تعذر حذف ${result.failedStorageDeletes} ملف من التخزين.`
+          : `تم حذف جميع الصفحات (${result.deletedPages} صفحة) بنجاح.`,
+        result.failedStorageDeletes > 0 ? 'info' : 'success'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر حذف جميع الصفحات.';
+      onToast(msg, 'error');
+      await loadSubcollections(form.id);
+    } finally {
+      setDeletingAllPages(false);
+      setDeletePagesProgress(null);
     }
   };
 
@@ -3291,16 +3330,39 @@ export function AdminBookEditor({
                         فتح PDF
                       </a>
                     )}
-                    {canArchiveOrDelete && (form.pdfUrl || form.pdfStoragePath) && (
-                      <button
-                        type="button"
-                        onClick={() => void handleRemovePdfLink()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-600/25 px-2.5 py-1.5 text-[11px] text-red-700 hover:bg-red-500/10 dark:text-red-400"
-                        title="فصل رابط PDF"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        فصل
-                      </button>
+                    {canArchiveOrDelete && !isPaidLockedForActor && (form.pdfUrl || form.pdfStoragePath) && (
+                      confirmRemovePdf ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={removingPdf}
+                            onClick={() => void handleRemovePdfLink()}
+                            className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            {removingPdf ? 'جارٍ الحذف...' : 'تأكيد حذف PDF'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={removingPdf}
+                            onClick={() => setConfirmRemovePdf(false)}
+                            className="rounded-lg border border-[var(--border-hairline)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-60"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={removingPdf}
+                          onClick={() => setConfirmRemovePdf(true)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-600/35 bg-red-500/8 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-500/15 disabled:opacity-60 dark:text-red-400"
+                          title="حذف ملف PDF من الكتاب"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          حذف PDF
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
@@ -3458,6 +3520,46 @@ export function AdminBookEditor({
                 >
                   إيقاف الدفعة
                 </button>
+              )}
+              {pages.length > 0 && canArchiveOrDelete && !isPaidLockedForActor && (
+                confirmDeleteAllPages ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-red-600/35 bg-red-500/10 px-3 py-1.5 text-xs">
+                    <span className="font-semibold text-red-800 dark:text-red-300">
+                      حذف جميع الصفحات ({pages.length}) نهائياً؟
+                    </span>
+                    <button
+                      type="button"
+                      disabled={deletingAllPages}
+                      onClick={() => void handleDeleteAllPages()}
+                      className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
+                    >
+                      {deletingAllPages
+                        ? `جارٍ الحذف (${deletePagesProgress?.done ?? 0}/${deletePagesProgress?.total ?? pages.length})`
+                        : 'نعم، احذف الكل'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingAllPages}
+                      onClick={() => setConfirmDeleteAllPages(false)}
+                      className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-60"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={batchUploading || convertingPdf || deletingAllPages}
+                    onClick={() => setConfirmDeleteAllPages(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-red-600/35 bg-red-500/8 px-3 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400"
+                    title="حذف جميع صفحات الكتاب"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {deletingAllPages
+                      ? `جارٍ حذف الصفحات (${deletePagesProgress?.done ?? 0}/${deletePagesProgress?.total ?? pages.length})`
+                      : `حذف جميع الصفحات (${pages.length})`}
+                  </button>
+                )
               )}
             </div>
           </div>

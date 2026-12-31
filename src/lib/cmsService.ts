@@ -3150,6 +3150,65 @@ export async function deleteBookPage(
   }
 }
 
+export async function deleteAllBookPages(
+  actor: AdminActor,
+  bookId: string,
+  pages: CmsBookPageRecord[],
+  onProgress?: (deletedDocs: number, total: number) => void
+): Promise<{ deletedPages: number; failedStorageDeletes: number }> {
+  const safeBookId = sanitizeBookId(bookId);
+  if (!safeBookId || pages.length === 0) {
+    return { deletedPages: 0, failedStorageDeletes: 0 };
+  }
+  const path = `books/${safeBookId}/pages`;
+  try {
+    const CHUNK_SIZE = 400;
+    let deletedDocs = 0;
+    for (let i = 0; i < pages.length; i += CHUNK_SIZE) {
+      const slice = pages.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const page of slice) {
+        batch.delete(doc(db, 'books', safeBookId, 'pages', page.id));
+      }
+      await batch.commit();
+      deletedDocs += slice.length;
+      onProgress?.(deletedDocs, pages.length);
+    }
+
+    invalidatePublicCatalogCache(safeBookId);
+
+    const uniquePaths = new Set<string>();
+    for (const p of pages) {
+      const sp = resolveCanonicalStoragePath(p.storagePath);
+      const tp = resolveCanonicalStoragePath(p.thumbStoragePath);
+      if (sp) uniquePaths.add(sp);
+      if (tp) uniquePaths.add(tp);
+    }
+
+    const allPaths = Array.from(uniquePaths);
+    let failedStorageDeletes = 0;
+    const DELETE_CONCURRENCY = 8;
+    for (let i = 0; i < allPaths.length; i += DELETE_CONCURRENCY) {
+      const chunk = allPaths.slice(i, i + DELETE_CONCURRENCY);
+      const results = await Promise.all(chunk.map((sp) => safeDeleteStoragePath(sp)));
+      failedStorageDeletes += results.filter((r) => !r.deleted && !r.skipped).length;
+    }
+
+    await writeAuditLog(
+      actor,
+      'pages_bulk_deleted',
+      'book',
+      safeBookId,
+      safeBookId,
+      `Deleted ${deletedDocs} pages (failed storage deletes: ${failedStorageDeletes})`
+    );
+
+    return { deletedPages: deletedDocs, failedStorageDeletes };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /*                               Chapters (TOC)                               */
 /* -------------------------------------------------------------------------- */
