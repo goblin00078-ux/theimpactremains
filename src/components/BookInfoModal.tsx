@@ -152,7 +152,7 @@ export function BookInfoModal({
                           </span>
                         )}
                         {book.isPaid && (
-                          <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-600/35 bg-amber-500/12 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
+                          <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 rounded-md border border-amber-600/35 bg-amber-500/12 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
                             <span>إصدار مدفوع</span>
                             {eff.currentPrice > 0 && (
                               <>

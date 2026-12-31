@@ -141,7 +141,12 @@ service cloud.firestore {
     function isSafeUrl(val) {
       return val is string
         && val.size() <= 1000
-        && (val == '' || val.matches('^https://.*') || val.matches('^\\./.*') || val.matches('^/.*'));
+        && (
+          val == ''
+          || (val.size() >= 8 && val[0:8] == 'https://')
+          || (val.size() >= 2 && val[0:2] == './')
+          || (val.size() >= 1 && val[0:1] == '/')
+        );
     }
 
     // Validation Blueprint: ReaderProfile
@@ -1201,17 +1206,43 @@ service cloud.firestore {
           )
         );
 
+      // Fast, lean path for the verified sole owner while still enforcing core invariants
+      // (id/createdBy/createdAt immutability, server updatedAt, allowed keys, status enum, paid PDF protection).
       allow update: if isValidBookId(bookId)
-        && (isSoleOwner() || isEditor())
+        && isSoleOwner()
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status is string
+        && incoming().status in ['draft', 'published', 'coming-soon', 'archived']
+        && (!incoming().get('isPaid', false) || incoming().get('pdfUrl', '') == '')
+        && incoming().keys().hasOnly([
+          'id', 'slug', 'orderNumber', 'sortOrder', 'status', 'featuredOnHome',
+          'offlineEnabled', 'showPdfDownload', 'showShareQr',
+          'isPaid', 'price', 'currency', 'whatsappNumber',
+          'badgeNewEnabled', 'badgeNewUntilMs',
+          'promoEnabled', 'promoLabel', 'promoPrice', 'promoStartsAtMs', 'promoEndsAtMs',
+          'title', 'subtitle', 'author', 'publisher', 'category',
+          'keywords', 'summary', 'year', 'edition', 'city', 'language', 'isbn',
+          'isbnBarcodeUrl', 'isbnBarcodeStoragePath',
+          'depositNumber', 'totalPages', 'printedPagesCount', 'coverUrl',
+          'coverThumbUrl', 'coverStoragePath', 'coverThumbStoragePath', 'pdfUrl',
+          'pdfStoragePath', 'pdfFilename', 'wordmarkDarkUrl', 'wordmarkLightUrl',
+          'themeKey', 'customColor', 'scheduledPublishAt', 'createdBy', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isValidBookId(bookId)
+        && isEditor()
         && isValidCatalogBook(incoming(), bookId)
         && incoming().id == existing().id
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (isSoleOwner() || (pricingFieldsUnchanged() && paidBookContentRefsUnchanged()))
+        && pricingFieldsUnchanged()
+        && paidBookContentRefsUnchanged()
         && (
-          isSoleOwner()
-          || isAdmin()
+          isAdmin()
           || (
             incoming().status != 'archived'
             && existing().status != 'archived'

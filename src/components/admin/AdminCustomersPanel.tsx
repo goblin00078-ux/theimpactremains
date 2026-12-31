@@ -1042,15 +1042,15 @@ export function AdminCustomersPanel({
                   const allowDl = u.allowDownload !== false;
                   return (
                     <div
-                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
+                      className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-colors sm:gap-3 sm:px-3.5 ${
                         allowDl
                           ? 'border-emerald-500/25 bg-emerald-500/[0.06]'
                           : 'border-amber-500/35 bg-amber-500/[0.08]'
                       }`}
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
                         <div
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border sm:h-9 sm:w-9 ${
                             allowDl
                               ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                               : 'border-amber-500/35 bg-amber-500/15 text-amber-800 dark:text-amber-300'
@@ -1058,11 +1058,11 @@ export function AdminCustomersPanel({
                         >
                           {allowDl ? <Download className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
                         </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
-                            <span>صلاحية تحميل PDF</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-bold leading-snug text-[var(--ink)] sm:text-xs">
+                            <span className="truncate">تحميل PDF</span>
                             <span
-                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
                                 allowDl
                                   ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
                                   : 'bg-amber-500/20 text-amber-900 dark:text-amber-200'
@@ -1071,18 +1071,18 @@ export function AdminCustomersPanel({
                               {allowDl ? 'مسموح' : 'مقيد'}
                             </span>
                           </div>
-                          <p className="text-[11px] text-[var(--ink-muted)]">
+                          <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--ink-muted)] sm:text-[11px]">
                             {allowDl
-                              ? 'يمكن لهذا الحساب تحميل نسخ PDF المتاحة على جهازه.'
-                              : 'التحميل مقيد لهذا الحساب — القراءة متاحة داخل المنصة فقط.'}
+                              ? 'يمكنه تحميل نسخ PDF المتاحة.'
+                              : 'القراءة فقط داخل المنصة.'}
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-2.5">
+                      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                         {busy && (
                           <Loader2
-                            className="h-4 w-4 animate-spin text-[var(--accent)]"
+                            className="h-3.5 w-3.5 animate-spin text-[var(--accent)] sm:h-4 sm:w-4"
                             aria-hidden="true"
                           />
                         )}
@@ -1098,17 +1098,21 @@ export function AdminCustomersPanel({
                           }
                           disabled={busy || !canManage}
                           onClick={() => void handleToggleDownloadPermission(u)}
-                          className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60 ${
-                            allowDl
-                              ? 'border-emerald-600/40 bg-emerald-600 dark:bg-emerald-500'
-                              : 'border-amber-600/40 bg-amber-600/75 dark:bg-amber-500/65'
-                          }`}
+                          className="group inline-flex min-h-[40px] min-w-[56px] cursor-pointer items-center justify-center rounded-full p-1 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <span
-                            className={`pointer-events-none block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                              allowDl ? '-translate-x-5' : 'translate-x-0'
+                            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+                              allowDl
+                                ? 'border-emerald-600/40 bg-emerald-600 dark:bg-emerald-500'
+                                : 'border-amber-600/40 bg-amber-600/80 dark:bg-amber-500/70'
                             }`}
-                          />
+                          >
+                            <span
+                              className={`pointer-events-none block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                                allowDl ? '-translate-x-[22px]' : '-translate-x-[3px]'
+                              }`}
+                            />
+                          </span>
                         </button>
                       </div>
                     </div>

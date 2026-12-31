@@ -661,12 +661,18 @@ function ReaderApp() {
       });
 
     // Display settings are optional. Defaults are usable immediately, and
-    // their eventual response updates the presentation without delaying books.
+    // their eventual response updates the presentation only if values changed.
     const displayConfigTask = getLibraryDisplayConfig({ useCache: !forceRefresh })
       .then((displayCfg) => {
-        setFeaturedLimit(displayCfg.featuredLimit);
-        setShelvesPerPage(displayCfg.shelvesPerPage);
-        setShowShelfPagination(displayCfg.showShelfPagination);
+        setFeaturedLimit((prev) =>
+          prev === displayCfg.featuredLimit ? prev : displayCfg.featuredLimit
+        );
+        setShelvesPerPage((prev) =>
+          prev === displayCfg.shelvesPerPage ? prev : displayCfg.shelvesPerPage
+        );
+        setShowShelfPagination((prev) =>
+          prev === displayCfg.showShelfPagination ? prev : displayCfg.showShelfPagination
+        );
       })
       .catch((error) => {
         console.warn('تعذر تحميل إعدادات عرض المكتبة؛ سيتم استخدام الإعدادات الافتراضية:', error);

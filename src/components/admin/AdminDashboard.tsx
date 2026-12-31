@@ -1628,7 +1628,7 @@ export function AdminDashboard({
     { id: 'books', label: 'إدارة الكتب', icon: BookOpen, show: true },
     { id: 'categories', label: 'التصنيفات', icon: FolderOpen, show: true },
     { id: 'authors', label: 'المؤلفون', icon: Users, show: true },
-    { id: 'subscribers', label: 'تنبيهات الإصدارات', icon: Bell, show: true },
+    { id: 'subscribers', label: 'التنبيهات', icon: Bell, show: true },
     { id: 'analytics', label: 'سجل المشاهدات', icon: BarChart3, show: canManageAdminActions(role) },
     {
       id: 'customers',
@@ -3288,6 +3288,7 @@ export function AdminDashboard({
               subscribersError={sectionErrors.subscribers}
               onRefresh={loadDashboardData}
               onSubscribersChanged={setSubscribers}
+              onEditBook={(book) => setEditingBook(book)}
               onToast={showToast}
             />
           ) : section === 'analytics' ? (

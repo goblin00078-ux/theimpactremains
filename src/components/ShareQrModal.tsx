@@ -132,19 +132,107 @@ function renderLuxuryQrPoster(
   ctx.font = '600 25px "IBM Plex Sans Arabic", system-ui, sans-serif';
   ctx.fillText('النسخة الرقمية التفاعلية', W / 2, 128);
 
+  const maxTextWidth = W - 180; // Keeps generous inner margin inside the double brass frame
+  let authorY = 294;
+  let dividerY = 338;
+
   if (titleImg && titleImg.complete && titleImg.naturalWidth > 0) {
-    const targetH = 102;
-    const targetW = (titleImg.naturalWidth / titleImg.naturalHeight) * targetH;
-    ctx.drawImage(titleImg, (W - targetW) / 2, 150, targetW, targetH);
+    let targetH = 102;
+    let targetW = (titleImg.naturalWidth / titleImg.naturalHeight) * targetH;
+    if (targetW > maxTextWidth) {
+      targetW = maxTextWidth;
+      targetH = (titleImg.naturalHeight / titleImg.naturalWidth) * targetW;
+    }
+    ctx.drawImage(titleImg, (W - targetW) / 2, 150 + (102 - targetH) / 2, targetW, targetH);
   } else {
+    const cleanTitle = meta.title.trim();
+    const candidateSizes = [70, 62, 54, 48, 42, 38];
+    const wrapText = (text: string, maxW: number): string[] => {
+      const words = text.split(/\s+/).filter(Boolean);
+      if (words.length === 0) return [];
+      const lines: string[] = [];
+      let current = words[0];
+      for (let i = 1; i < words.length; i++) {
+        const next = `${current} ${words[i]}`;
+        if (ctx.measureText(next).width <= maxW) {
+          current = next;
+        } else {
+          lines.push(current);
+          current = words[i];
+        }
+      }
+      lines.push(current);
+      return lines;
+    };
+
+    let chosenSize = candidateSizes[candidateSizes.length - 1];
+    let titleLines: string[] = [];
+
+    for (const size of candidateSizes) {
+      ctx.font = `700 ${size}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+      const measured = ctx.measureText(cleanTitle).width;
+      if (measured <= maxTextWidth) {
+        chosenSize = size;
+        titleLines = [cleanTitle];
+        break;
+      }
+    }
+
+    if (titleLines.length === 0) {
+      for (const size of [56, 50, 44, 40, 36]) {
+        ctx.font = `700 ${size}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+        const wrapped = wrapText(cleanTitle, maxTextWidth);
+        if (wrapped.length <= 2 && wrapped.every((line) => ctx.measureText(line).width <= maxTextWidth)) {
+          chosenSize = size;
+          titleLines = wrapped;
+          break;
+        }
+      }
+    }
+
+    if (titleLines.length === 0) {
+      chosenSize = 36;
+      ctx.font = `700 ${chosenSize}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+      const wrapped = wrapText(cleanTitle, maxTextWidth);
+      if (wrapped.length <= 3) {
+        titleLines = wrapped;
+      } else {
+        let third = wrapped.slice(2).join(' ');
+        while (third.length > 1 && ctx.measureText(`${third}…`).width > maxTextWidth) {
+          third = third.slice(0, -1).trimEnd();
+        }
+        titleLines = [wrapped[0], wrapped[1], `${third}…`];
+      }
+    }
+
     ctx.fillStyle = '#171614';
-    ctx.font = '700 72px "IBM Plex Sans Arabic", system-ui, sans-serif';
-    ctx.fillText(meta.title, W / 2, 224);
+    ctx.font = `700 ${chosenSize}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+
+    if (titleLines.length === 1) {
+      ctx.fillText(titleLines[0], W / 2, 224, maxTextWidth);
+      authorY = 294;
+      dividerY = 338;
+    } else if (titleLines.length === 2) {
+      const lineGap = Math.round(chosenSize * 1.24);
+      const firstLineY = 198;
+      ctx.fillText(titleLines[0], W / 2, firstLineY, maxTextWidth);
+      ctx.fillText(titleLines[1], W / 2, firstLineY + lineGap, maxTextWidth);
+      authorY = Math.min(318, firstLineY + lineGap + 56);
+      dividerY = Math.min(358, authorY + 38);
+    } else {
+      const lineGap = Math.round(chosenSize * 1.18);
+      const firstLineY = 178;
+      titleLines.forEach((line, idx) => {
+        ctx.fillText(line, W / 2, firstLineY + idx * lineGap, maxTextWidth);
+      });
+      authorY = 324;
+      dividerY = 360;
+    }
   }
 
   ctx.fillStyle = '#5c5953';
-  ctx.font = '500 32px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText(meta.author, W / 2, 294);
+  ctx.font = '500 30px "IBM Plex Sans Arabic", system-ui, sans-serif';
+  ctx.fillText(meta.author, W / 2, authorY, maxTextWidth);
 
   // Tapered brass divider rule with center diamond
   const divGrad = ctx.createLinearGradient(250, 0, W - 250, 0);
@@ -155,10 +243,10 @@ function renderLuxuryQrPoster(
   ctx.strokeStyle = divGrad;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(250, 338);
-  ctx.lineTo(W - 250, 338);
+  ctx.moveTo(250, dividerY);
+  ctx.lineTo(W - 250, dividerY);
   ctx.stroke();
-  drawDiamond(W / 2, 338, 5);
+  drawDiamond(W / 2, dividerY, 5);
 
   // Elevated pure-white QR pedestal card
   const qrBoxSize = 724;

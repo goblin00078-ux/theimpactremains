@@ -431,10 +431,62 @@ export function LibraryView({
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  // Keyboard navigation for bookshelf pages (RTL: ArrowLeft=next, ArrowRight=prev, Home/End, PageUp/PageDown)
+  useEffect(() => {
+    if (!showShelfPagination || shelfPages.length < 2) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (accountMenuOpen || sortMenuOpen) return;
+
+      if (e.key === 'ArrowLeft' || e.key === 'PageDown') {
+        if (safeShelfPage < shelfPages.length - 1) {
+          e.preventDefault();
+          setShelfPageDirection('next');
+          setShelfPage((p) => Math.min(shelfPages.length - 1, p + 1));
+          scrollToSection('library-shelf');
+        }
+      } else if (e.key === 'ArrowRight' || e.key === 'PageUp') {
+        if (safeShelfPage > 0) {
+          e.preventDefault();
+          setShelfPageDirection('prev');
+          setShelfPage((p) => Math.max(0, p - 1));
+          scrollToSection('library-shelf');
+        }
+      } else if (e.key === 'Home') {
+        if (safeShelfPage !== 0) {
+          e.preventDefault();
+          setShelfPageDirection('prev');
+          setShelfPage(0);
+          scrollToSection('library-shelf');
+        }
+      } else if (e.key === 'End') {
+        if (safeShelfPage !== shelfPages.length - 1) {
+          e.preventDefault();
+          setShelfPageDirection('next');
+          setShelfPage(shelfPages.length - 1);
+          scrollToSection('library-shelf');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showShelfPagination, shelfPages.length, safeShelfPage, accountMenuOpen, sortMenuOpen]);
+
   return (
     <div
       dir="rtl"
-      className="library-home-scroll reading-stage fixed inset-0 overflow-y-auto quiet-scroll text-[var(--ink)] transition-colors duration-300"
+      className="library-home-scroll reading-stage fixed inset-0 overflow-x-hidden overflow-y-auto quiet-scroll text-[var(--ink)] transition-colors duration-300"
     >
       {/* Clean 3-zone Top Bar matching the editorial contract */}
       <header className="sticky top-0 z-40 border-b border-[var(--border-hairline)] bg-[var(--surface)] pt-0 backdrop-blur-2xl">
@@ -608,9 +660,7 @@ export function LibraryView({
         id="library-top"
         className="mx-auto max-w-[1200px] px-[max(1rem,var(--safe-x))] pb-7 pt-8 sm:px-[max(1.5rem,var(--safe-x))] sm:pt-12 lg:px-[max(2rem,var(--safe-x))]"
       >
-        {releaseAlerts.length > 0 && (
-          <ReleaseAlertBanner alerts={releaseAlerts} onOpenBook={onOpenBook} />
-        )}
+        <ReleaseAlertBanner alerts={releaseAlerts} onOpenBook={onOpenBook} />
         {/* Featured / Continue Reading Hero Split */}
         <section className="grid items-center gap-10 border-b border-[var(--border-hairline)] pb-12 sm:pb-16 lg:grid-cols-12 lg:gap-12">
           <div className="order-2 flex flex-col items-start lg:order-1 lg:col-span-7">
@@ -816,7 +866,7 @@ export function LibraryView({
                 })()}
               </motion.button>
             ) : (
-              <div className="featured-showcase-stage relative flex w-full max-w-[430px] items-end justify-center gap-0 py-3 sm:py-4">
+              <div className="featured-showcase-stage relative flex w-full max-w-[430px] items-end justify-center gap-0 overflow-hidden px-2 py-3 sm:overflow-visible sm:px-0 sm:py-4">
                 {featuredLayout.ordered.map((book, idx) => {
                   const total = featuredLayout.ordered.length;
                   const dist =
@@ -837,23 +887,23 @@ export function LibraryView({
                   const overlapClass =
                     total === 2
                       ? idx === 1
-                        ? '-mr-5'
+                        ? '-mr-4 sm:-mr-5'
                         : ''
                       : dist === 0
                       ? ''
                       : idx < featuredLayout.centerIndex
-                      ? '-ml-7 sm:-ml-9'
-                      : '-mr-7 sm:-mr-9';
+                      ? '-ml-6 sm:-ml-9'
+                      : '-mr-6 sm:-mr-9';
 
                   const widthClass = isCenter
                     ? total >= 4
-                      ? 'w-[126px] sm:w-[152px]'
-                      : 'w-[144px] sm:w-[178px]'
+                      ? 'w-[116px] min-[390px]:w-[126px] sm:w-[152px]'
+                      : 'w-[132px] min-[390px]:w-[144px] sm:w-[178px]'
                     : dist === 1
                     ? total >= 4
-                      ? 'w-[100px] sm:w-[118px]'
-                      : 'w-[108px] sm:w-[132px]'
-                    : 'w-[80px] sm:w-[96px]';
+                      ? 'w-[88px] min-[390px]:w-[100px] sm:w-[118px]'
+                      : 'w-[96px] min-[390px]:w-[108px] sm:w-[132px]'
+                    : 'w-[68px] min-[390px]:w-[80px] sm:w-[96px]';
 
                   const zIndex = Math.max(10, 30 - dist * 8);
                   const liftY = isCenter ? 0 : dist === 1 ? 14 : 26;
@@ -922,38 +972,43 @@ export function LibraryView({
                         const priceInfo = getEffectiveBookPrice(book);
                         return (
                           <>
-                            {(showNew || priceInfo.promoActive) && (
-                              <div className="pointer-events-none absolute right-1.5 top-1.5 z-20 flex flex-col items-end gap-0.5">
+                            {(showNew || priceInfo.promoActive) && (isCenter || dist === 1) && (
+                              <div className="pointer-events-none absolute right-1 top-1 z-20 flex max-w-[48%] flex-col items-end gap-0.5 sm:right-1.5 sm:top-1.5">
                                 {showNew && (
-                                  <span className="inline-flex items-center gap-0.5 rounded border border-emerald-300/70 bg-emerald-700/95 px-1.5 py-0.5 text-[8.5px] font-bold leading-none text-white shadow backdrop-blur-xs">
+                                  <span className="inline-flex max-w-full items-center truncate rounded border border-emerald-300/70 bg-emerald-700/95 px-1 py-0.5 text-[7.5px] font-bold leading-none text-white shadow backdrop-blur-xs sm:px-1.5 sm:text-[8.5px]">
                                     جديد
                                   </span>
                                 )}
                                 {priceInfo.promoActive && (
-                                  <span className="inline-flex items-center gap-0.5 rounded border border-rose-300/70 bg-rose-700/95 px-1.5 py-0.5 text-[8.5px] font-bold leading-none text-white shadow backdrop-blur-xs">
+                                  <span className="inline-flex max-w-full items-center truncate rounded border border-rose-300/70 bg-rose-700/95 px-1 py-0.5 text-[7.5px] font-bold leading-none text-white shadow backdrop-blur-xs sm:px-1.5 sm:text-[8.5px]">
                                     {priceInfo.promoLabel}
                                   </span>
                                 )}
                               </div>
                             )}
                             {isBookPaidLocked(book) ? (
-                              <span className="absolute left-1.5 top-1.5 z-20 inline-flex flex-col items-start rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1.5 py-0.5 text-[9px] font-bold leading-tight text-[#f3d494] shadow backdrop-blur-xs">
-                                <span className="inline-flex items-center gap-0.5">
-                                  <Lock className="h-2.5 w-2.5 shrink-0" />
+                              <span className="absolute left-1 top-1 z-20 inline-flex max-w-[52%] flex-col items-start rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1 py-0.5 text-[7.5px] font-bold leading-tight text-[#f3d494] shadow backdrop-blur-xs sm:left-1.5 sm:top-1.5 sm:px-1.5 sm:text-[9px]">
+                                <span className="inline-flex max-w-full items-center gap-0.5 truncate">
+                                  <Lock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
                                   {formatBookPrice(priceInfo.currentPrice, book.currency)}
                                 </span>
-                                {priceInfo.hasDiscount && (
-                                  <span className="font-mono-num text-[7.5px] font-normal text-white/65 line-through">
+                                {priceInfo.hasDiscount && isCenter && (
+                                  <span className="font-mono-num text-[7px] font-normal text-white/65 line-through sm:text-[7.5px]">
                                     {formatBookPrice(priceInfo.originalPrice, book.currency)}
                                   </span>
                                 )}
                               </span>
                             ) : isBookPaidUnlocked(book) ? (
-                              <span className="absolute left-1.5 top-1.5 z-20 inline-flex items-center gap-0.5 rounded border border-emerald-400/70 bg-emerald-950/90 px-1.5 py-0.5 text-[9px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs">
-                                <Unlock className="h-2.5 w-2.5 shrink-0" />
+                              <span className="absolute left-1 top-1 z-20 inline-flex max-w-[48%] items-center gap-0.5 truncate rounded border border-emerald-400/70 bg-emerald-950/90 px-1 py-0.5 text-[7.5px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs sm:left-1.5 sm:top-1.5 sm:px-1.5 sm:text-[9px]">
+                                <Unlock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
                                 مُتاح
                               </span>
                             ) : null}
+                            {isCenter && priceInfo.promoActive && priceInfo.remainingLabelAr && (
+                              <span className="pointer-events-none absolute inset-x-0 bottom-0 z-20 truncate bg-rose-950/88 px-1 py-0.5 text-center text-[7px] font-semibold text-rose-100 backdrop-blur-xs sm:text-[8px]">
+                                {priceInfo.remainingLabelAr}
+                              </span>
+                            )}
                           </>
                         );
                       })()}
@@ -1204,6 +1259,8 @@ export function LibraryView({
           {/* Realistic Multi-Row Wooden Gallery Bookshelf (auto-wraps cleanly, max 6 shelves/page, plaques embedded inside the wood beam) */}
           <div
             ref={shelfWallRef}
+            tabIndex={0}
+            aria-label="أرفف الكتب — استخدم أسهم لوحة المفاتيح للتنقل بين صفحات الأرفف"
             onTouchStart={(event) => {
               shelfSwipeConsumedRef.current = false;
               const target = event.target as HTMLElement;
@@ -1241,7 +1298,7 @@ export function LibraryView({
               event.preventDefault();
               event.stopPropagation();
             }}
-            className="real-shelf-wall relative mt-7 touch-pan-y overflow-hidden rounded-2xl px-2.5 pb-6 pt-7 sm:mt-8 sm:px-7 sm:pb-8 sm:pt-10"
+            className="real-shelf-wall relative mt-7 touch-pan-y overflow-hidden rounded-2xl px-2.5 pb-6 pt-7 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]/60 sm:mt-8 sm:px-7 sm:pb-8 sm:pt-10"
           >
             {/* Soft overhead gallery lamp spotlight onto the shelf */}
             <div
@@ -1367,39 +1424,39 @@ export function LibraryView({
                                           return (
                                             <>
                                               {(showNew || priceInfo.promoActive) && (
-                                                <div className="pointer-events-none absolute right-1 top-1 z-20 flex flex-col items-end gap-0.5">
+                                                <div className="pointer-events-none absolute right-0.5 top-0.5 z-20 flex max-w-[48%] flex-col items-end gap-0.5 sm:right-1 sm:top-1">
                                                   {showNew && (
-                                                    <span className="inline-flex items-center rounded border border-emerald-300/70 bg-emerald-700/95 px-1 py-0.5 text-[7.5px] font-bold leading-none text-white shadow sm:px-1.5 sm:text-[8.5px]">
+                                                    <span className="inline-flex max-w-full items-center truncate rounded border border-emerald-300/70 bg-emerald-700/95 px-1 py-0.5 text-[7px] font-bold leading-none text-white shadow sm:px-1.5 sm:text-[8.5px]">
                                                       جديد
                                                     </span>
                                                   )}
                                                   {priceInfo.promoActive && (
-                                                    <span className="inline-flex items-center rounded border border-rose-300/70 bg-rose-700/95 px-1 py-0.5 text-[7.5px] font-bold leading-none text-white shadow sm:px-1.5 sm:text-[8.5px]">
+                                                    <span className="inline-flex max-w-full items-center truncate rounded border border-rose-300/70 bg-rose-700/95 px-1 py-0.5 text-[7px] font-bold leading-none text-white shadow sm:px-1.5 sm:text-[8.5px]">
                                                       {priceInfo.promoLabel}
                                                     </span>
                                                   )}
                                                 </div>
                                               )}
                                               {isBookPaidLocked(book) ? (
-                                                <span className="absolute left-1 top-1 z-20 inline-flex flex-col items-start rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1 py-0.5 text-[8px] font-bold leading-tight text-[#f3d494] shadow backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
-                                                  <span className="inline-flex items-center gap-0.5">
+                                                <span className="absolute left-0.5 top-0.5 z-20 inline-flex max-w-[52%] flex-col items-start rounded border border-[#e7c687]/80 bg-[#18130d]/92 px-1 py-0.5 text-[7px] font-bold leading-tight text-[#f3d494] shadow backdrop-blur-xs sm:left-1 sm:top-1 sm:px-1.5 sm:text-[9px]">
+                                                  <span className="inline-flex max-w-full items-center gap-0.5 truncate">
                                                     <Lock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
                                                     {formatBookPrice(priceInfo.currentPrice, book.currency)}
                                                   </span>
                                                   {priceInfo.hasDiscount && (
-                                                    <span className="font-mono-num text-[7px] font-normal text-white/65 line-through">
+                                                    <span className="hidden font-mono-num text-[7px] font-normal text-white/65 line-through sm:inline">
                                                       {formatBookPrice(priceInfo.originalPrice, book.currency)}
                                                     </span>
                                                   )}
                                                 </span>
                                               ) : isBookPaidUnlocked(book) ? (
-                                                <span className="absolute left-1 top-1 z-20 inline-flex items-center gap-0.5 rounded border border-emerald-400/70 bg-emerald-950/90 px-1 py-0.5 text-[8px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs sm:px-1.5 sm:text-[9px]">
+                                                <span className="absolute left-0.5 top-0.5 z-20 inline-flex max-w-[48%] items-center gap-0.5 truncate rounded border border-emerald-400/70 bg-emerald-950/90 px-1 py-0.5 text-[7px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs sm:left-1 sm:top-1 sm:px-1.5 sm:text-[9px]">
                                                   <Unlock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
                                                   مُتاح
                                                 </span>
                                               ) : null}
                                               {priceInfo.promoActive && priceInfo.remainingLabelAr && (
-                                                <span className="pointer-events-none absolute inset-x-0 bottom-0 z-20 truncate bg-rose-950/88 px-1 py-0.5 text-center text-[7px] font-semibold text-rose-100 sm:text-[8px]">
+                                                <span className="pointer-events-none absolute inset-x-0 bottom-0 z-20 truncate bg-rose-950/88 px-1 py-0.5 text-center text-[6.5px] font-semibold text-rose-100 sm:text-[8px]">
                                                   {priceInfo.remainingLabelAr}
                                                 </span>
                                               )}
@@ -1534,11 +1591,11 @@ export function LibraryView({
                                           (() => {
                                             const priceInfo = getEffectiveBookPrice(book);
                                             return (
-                                              <span className="font-mono-num inline-flex items-center gap-1 truncate font-bold text-amber-700 dark:text-amber-300">
+                                              <span className="font-mono-num inline-flex min-w-0 items-center gap-1 truncate font-bold text-amber-700 dark:text-amber-300">
                                                 <Lock className="h-2.5 w-2.5 shrink-0" />
-                                                <span>{formatBookPrice(priceInfo.currentPrice, book.currency)}</span>
+                                                <span className="truncate">{formatBookPrice(priceInfo.currentPrice, book.currency)}</span>
                                                 {priceInfo.hasDiscount && (
-                                                  <span className="font-normal text-[var(--ink-muted)] line-through">
+                                                  <span className="hidden font-normal text-[var(--ink-muted)] line-through sm:inline">
                                                     {formatBookPrice(priceInfo.originalPrice, book.currency)}
                                                   </span>
                                                 )}
@@ -1637,61 +1694,68 @@ export function LibraryView({
               </div>
             )}
 
-            {/* Pagination bar (shown automatically whenever there are more than 6 shelves) */}
+            {/* Ultra-compact pagination bar under shelves */}
             {showShelfPagination && shelfPages.length > 1 && (
-              <div className="relative z-10 mt-6 flex flex-wrap items-center justify-center gap-3 border-t border-[var(--border-hairline)] pt-5">
+              <nav
+                aria-label="التنقل بين صفحات الأرفف"
+                className="relative z-10 mt-5 flex items-center justify-center gap-2 border-t border-[var(--border-hairline)] pt-4"
+              >
                 <button
                   type="button"
                   disabled={safeShelfPage === 0}
+                  aria-label="الصفحة السابقة"
+                  title="السابق (سهم يمين)"
                   onClick={() => {
                     setShelfPageDirection('prev');
                     setShelfPage((p) => Math.max(0, p - 1));
                     scrollToSection('library-shelf');
                   }}
-                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <ChevronRight className="h-4 w-4" />
-                  السابق
                 </button>
 
-                <div className="flex items-center gap-1.5">
-                  {shelfPages.map((_, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => {
-                        setShelfPageDirection(idx > safeShelfPage ? 'next' : 'prev');
-                        setShelfPage(idx);
-                        scrollToSection('library-shelf');
-                      }}
-                      aria-label={`صفحة الأرفف ${idx + 1}`}
-                      aria-current={idx === safeShelfPage ? 'page' : undefined}
-                      className={cn(
-                        'font-mono-num h-8 min-w-[32px] rounded-lg border px-2 text-xs font-semibold transition',
-                        idx === safeShelfPage
-                          ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
-                          : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:border-[var(--accent)] hover:text-[var(--ink)]'
-                      )}
-                    >
-                      {idx + 1}
-                    </button>
-                  ))}
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1">
+                  {shelfPages.length <= 6 &&
+                    shelfPages.map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setShelfPageDirection(idx > safeShelfPage ? 'next' : 'prev');
+                          setShelfPage(idx);
+                          scrollToSection('library-shelf');
+                        }}
+                        aria-label={`صفحة ${idx + 1}`}
+                        aria-current={idx === safeShelfPage ? 'page' : undefined}
+                        className={cn(
+                          'h-2 rounded-full transition-all',
+                          idx === safeShelfPage
+                            ? 'w-5 bg-[var(--accent)]'
+                            : 'w-2 bg-[var(--ink-muted)]/35 hover:bg-[var(--accent)]/60'
+                        )}
+                      />
+                    ))}
+                  <span className="font-mono-num pr-1 text-[11px] font-semibold text-[var(--ink-muted)]">
+                    {safeShelfPage + 1}/{shelfPages.length}
+                  </span>
                 </div>
 
                 <button
                   type="button"
                   disabled={safeShelfPage >= shelfPages.length - 1}
+                  aria-label="الصفحة التالية"
+                  title="التالي (سهم يسار)"
                   onClick={() => {
                     setShelfPageDirection('next');
                     setShelfPage((p) => Math.min(shelfPages.length - 1, p + 1));
                     scrollToSection('library-shelf');
                   }}
-                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3.5 text-xs font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-35"
                 >
-                  التالي
                   <ChevronLeft className="h-4 w-4" />
                 </button>
-              </div>
+              </nav>
             )}
           </div>
         </section>

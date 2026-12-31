@@ -2322,6 +2322,7 @@ function logCatalogBookRuleDiagnostics(
       bookId,
       databaseId: firebaseConfig.firestoreDatabaseId,
       errorCode,
+      errorMessage: rawError instanceof Error ? rawError.message.slice(0, 200) : '',
       actorRole: actor.role,
       actorCanPublish: Boolean(actor.canPublish),
       actorIsSoleOwner: Boolean(actor.isSoleOwner),
@@ -2329,6 +2330,12 @@ function logCatalogBookRuleDiagnostics(
       existingStatus: existingData && typeof existingData.status === 'string' ? existingData.status : null,
       targetStatus: typeof patch.status === 'string' ? patch.status : null,
       patchKeys: Object.keys(patch),
+      changedKeys: existingData
+        ? Object.keys(patch).filter((k) => {
+            if (k === 'updatedAt') return false;
+            return JSON.stringify(existingData[k]) !== JSON.stringify(patch[k]);
+          })
+        : [],
       addedKeys,
       failedChecks,
     });

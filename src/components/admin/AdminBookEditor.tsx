@@ -241,6 +241,8 @@ export function AdminBookEditor({
   const [previewPage, setPreviewPage] = useState<CmsBookPageRecord | null>(null);
 
   const [coverUploadPct, setCoverUploadPct] = useState<number | null>(null);
+  const [removingCover, setRemovingCover] = useState(false);
+  const [confirmRemoveCover, setConfirmRemoveCover] = useState(false);
   const [barcodeUploadPct, setBarcodeUploadPct] = useState<number | null>(null);
   const [customHexDraft, setCustomHexDraft] = useState<string>(
     () => initialBook?.customColor || ''
@@ -615,6 +617,7 @@ export function AdminBookEditor({
       };
       const persisted = await saveCatalogBook(actor, updated, false);
       setForm(persisted);
+      setConfirmRemoveCover(false);
       onSaved(persisted);
       let cleanupWarn = false;
       if (previousCoverPath && previousCoverPath !== coverRes.storagePath) {
@@ -637,6 +640,62 @@ export function AdminBookEditor({
       onToast(mapped.message, mapped.canceled ? 'info' : 'error');
     } finally {
       setCoverUploadPct(null);
+    }
+  };
+
+  const handleRemoveCover = async () => {
+    if (removingCover || coverUploadPct !== null) return;
+    const prevCover = {
+      coverUrl: form.coverUrl,
+      coverThumbUrl: form.coverThumbUrl,
+      coverStoragePath: form.coverStoragePath,
+      coverThumbStoragePath: form.coverThumbStoragePath,
+    };
+    const clearedFields = {
+      coverUrl: '',
+      coverThumbUrl: '',
+      coverStoragePath: '',
+      coverThumbStoragePath: '',
+    };
+    setConfirmRemoveCover(false);
+    setForm((prev) => ({ ...prev, ...clearedFields }));
+
+    if (isNew || !form.id) {
+      onToast('تمت إزالة صورة الغلاف.', 'success');
+      return;
+    }
+
+    setRemovingCover(true);
+    try {
+      const persisted = await saveCatalogBook(
+        actor,
+        { ...form, ...clearedFields },
+        false
+      );
+      setForm(persisted);
+      onSaved(persisted);
+
+      let cleanupWarn = false;
+      if (prevCover.coverStoragePath) {
+        const res = await cleanupReplacedCoverPath(actor, prevCover.coverStoragePath, '');
+        if (!res.deleted && !res.skipped) cleanupWarn = true;
+      }
+      if (prevCover.coverThumbStoragePath && prevCover.coverThumbStoragePath !== prevCover.coverStoragePath) {
+        const res = await cleanupReplacedCoverPath(actor, prevCover.coverThumbStoragePath, '');
+        if (!res.deleted && !res.skipped) cleanupWarn = true;
+      }
+      onToast(
+        cleanupWarn
+          ? 'تم حذف صورة الغلاف، لكن تعذر حذف الملف القديم من التخزين.'
+          : 'تم حذف صورة الغلاف بنجاح.',
+        cleanupWarn ? 'info' : 'success'
+      );
+    } catch (err) {
+      setForm((prev) => ({ ...prev, ...prevCover }));
+      const msg = err instanceof Error ? err.message : 'تعذر حذف صورة الغلاف.';
+      onToast(msg, 'error');
+    } finally {
+      setRemovingCover(false);
     }
   };
 
@@ -2869,13 +2928,55 @@ export function AdminBookEditor({
           <div className="luxury-panel space-y-4 rounded-2xl p-5">
             <h3 className="text-sm font-bold text-[var(--ink)]">صورة الغلاف والمصغرة</h3>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-              <div className="flex h-44 w-32 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]">
+              <div className="relative flex h-44 w-32 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]">
                 {form.coverThumbUrl || form.coverUrl ? (
-                  <img
-                    src={form.coverThumbUrl || form.coverUrl}
-                    alt="معاينة الغلاف"
-                    className="h-full w-full object-cover"
-                  />
+                  <>
+                    <img
+                      src={form.coverThumbUrl || form.coverUrl}
+                      alt="معاينة الغلاف"
+                      className="h-full w-full object-cover"
+                    />
+                    {confirmRemoveCover ? (
+                      <div
+                        role="group"
+                        aria-label="تأكيد حذف صورة الغلاف"
+                        className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/75 p-2 text-center backdrop-blur-[2px]"
+                      >
+                        <span className="text-[11px] font-bold leading-snug text-white">
+                          حذف صورة الغلاف؟
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={removingCover}
+                            onClick={() => void handleRemoveCover()}
+                            className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
+                          >
+                            {removingCover ? '...' : 'حذف'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={removingCover}
+                            onClick={() => setConfirmRemoveCover(false)}
+                            className="rounded-lg border border-white/30 bg-white/10 px-2 py-1 text-[11px] font-medium text-white transition hover:bg-white/20 disabled:opacity-60"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={removingCover || coverUploadPct !== null}
+                        onClick={() => setConfirmRemoveCover(true)}
+                        aria-label="حذف صورة الغلاف"
+                        title="حذف صورة الغلاف"
+                        className="absolute left-1.5 top-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-lg border border-white/25 bg-black/65 text-white shadow-sm backdrop-blur-sm transition hover:border-red-400/60 hover:bg-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </>
                 ) : (
                   (() => {
                     const pv = getPlaceholderCoverVisual({

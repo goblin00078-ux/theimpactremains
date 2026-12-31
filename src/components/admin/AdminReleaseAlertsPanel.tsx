@@ -2,12 +2,15 @@ import { useMemo, useState } from 'react';
 import {
   Archive,
   Bell,
+  Clock,
   Download,
   Edit3,
   Info,
   Mail,
   Plus,
   Send,
+  Sparkles,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,6 +24,11 @@ import {
   ALERT_STATUS_LABELS_AR,
   computeEffectiveAlertStatus,
 } from '../../lib/adminAnalytics';
+import {
+  formatBookPrice,
+  getEffectiveBookPrice,
+  isNewBadgeActive,
+} from '../../lib/bookPricing';
 import {
   adminDeleteReleaseSubscription,
   canManageAdminActions,
@@ -63,8 +71,38 @@ interface AdminReleaseAlertsPanelProps {
   subscribersError?: string | null;
   onRefresh: () => Promise<void>;
   onSubscribersChanged: (next: ReleaseSubscriptionRecord[]) => void;
+  onEditBook?: (book: CmsBookRecord) => void;
   onToast: (message: string, kind?: 'success' | 'error' | 'info') => void;
 }
+
+interface BookBadgeAlertItem {
+  id: string;
+  book: CmsBookRecord;
+  kind: 'new' | 'promo';
+  state: 'active' | 'scheduled' | 'expired';
+  label: string;
+  detail: string;
+  endsAtMs: number;
+  startsAtMs: number;
+}
+
+const BADGE_STATE_META: Record<
+  BookBadgeAlertItem['state'],
+  { label: string; className: string }
+> = {
+  active: {
+    label: 'نشطة الآن',
+    className: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  },
+  scheduled: {
+    label: 'مجدولة',
+    className: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  },
+  expired: {
+    label: 'منتهية',
+    className: 'border-red-400/40 bg-red-500/10 text-red-700 dark:text-red-300',
+  },
+};
 
 export function AdminReleaseAlertsPanel({
   actor,
@@ -75,10 +113,11 @@ export function AdminReleaseAlertsPanel({
   subscribersError = null,
   onRefresh,
   onSubscribersChanged,
+  onEditBook,
   onToast,
 }: AdminReleaseAlertsPanelProps) {
   const canManage = canManageAdminActions(actor.role);
-  const [tab, setTab] = useState<'alerts' | 'subscribers'>('alerts');
+  const [tab, setTab] = useState<'alerts' | 'badges' | 'subscribers'>('alerts');
 
   const [editing, setEditing] = useState<ReleaseAlertRecord | null>(null);
   const [title, setTitle] = useState('');
@@ -102,6 +141,68 @@ export function AdminReleaseAlertsPanel({
   }, [books]);
 
   const nowMs = Date.now();
+
+  const badgeAlerts = useMemo<BookBadgeAlertItem[]>(() => {
+    const items: BookBadgeAlertItem[] = [];
+    for (const b of books) {
+      if (b.badgeNewEnabled) {
+        const until = Number(b.badgeNewUntilMs || 0);
+        const active = isNewBadgeActive(b, nowMs);
+        items.push({
+          id: `new:${b.id}`,
+          book: b,
+          kind: 'new',
+          state: active ? 'active' : 'expired',
+          label: 'شارة جديد',
+          detail:
+            until > 0
+              ? `تنتهي: ${new Date(until).toLocaleString('ar-SA')}`
+              : 'مفعّلة بدون تاريخ انتهاء',
+          startsAtMs: 0,
+          endsAtMs: until,
+        });
+      }
+      if (b.promoEnabled) {
+        const startsAt = Number(b.promoStartsAtMs || 0);
+        const endsAt = Number(b.promoEndsAtMs || 0);
+        const eff = getEffectiveBookPrice(b, nowMs);
+        const state: BookBadgeAlertItem['state'] = eff.promoActive
+          ? 'active'
+          : startsAt > nowMs
+          ? 'scheduled'
+          : endsAt > 0 && endsAt <= nowMs
+          ? 'expired'
+          : 'active';
+        const priceSummary =
+          b.isPaid && eff.hasDiscount
+            ? `${formatBookPrice(eff.currentPrice, b.currency)} بدلاً من ${formatBookPrice(eff.originalPrice, b.currency)}`
+            : b.isPaid && b.promoPrice && b.promoPrice > 0
+            ? `سعر العرض: ${formatBookPrice(b.promoPrice, b.currency)}`
+            : 'شارة عرض ترويجي على الغلاف';
+        items.push({
+          id: `promo:${b.id}`,
+          book: b,
+          kind: 'promo',
+          state,
+          label: b.promoLabel?.trim() || 'عرض خاص',
+          detail: eff.remainingLabelAr ? `${priceSummary} · ${eff.remainingLabelAr}` : priceSummary,
+          startsAtMs: startsAt,
+          endsAtMs: endsAt,
+        });
+      }
+    }
+    const order: Record<BookBadgeAlertItem['state'], number> = {
+      active: 0,
+      scheduled: 1,
+      expired: 2,
+    };
+    return items.sort((a, b) => order[a.state] - order[b.state]);
+  }, [books, nowMs]);
+
+  const activeBadgeCount = useMemo(
+    () => badgeAlerts.filter((item) => item.state === 'active').length,
+    [badgeAlerts]
+  );
 
   const resetForm = () => {
     setEditing(null);
@@ -255,7 +356,7 @@ export function AdminReleaseAlertsPanel({
         <button
           type="button"
           onClick={() => setTab('alerts')}
-          className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
+          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
             tab === 'alerts'
               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
               : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -264,34 +365,171 @@ export function AdminReleaseAlertsPanel({
           <Bell className="h-3.5 w-3.5" />
           التنبيهات داخل التطبيق ({alerts.length})
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('badges')}
+          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+            tab === 'badges'
+              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+          }`}
+        >
+          <Tag className="h-3.5 w-3.5" />
+          تنبيهات الشارات والعروض ({badgeAlerts.length})
+          {activeBadgeCount > 0 && (
+            <span className="font-mono-num rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+              {activeBadgeCount}
+            </span>
+          )}
+        </button>
         {canManage && (
           <button
             type="button"
             onClick={() => setTab('subscribers')}
-            className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
               tab === 'subscribers'
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
             }`}
           >
             <Mail className="h-3.5 w-3.5" />
-            مشتركو تنبيهات البريد ({subscribers.length})
+            مشتركو البريد ({subscribers.length})
           </button>
         )}
       </div>
 
       {/* Honest limitation banner */}
-      <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-4 py-3 text-xs text-[var(--ink-muted)]">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
-        <p className="leading-relaxed">
-          التنبيهات المنشورة هنا تظهر مباشرة كشريط إعلاني داخل صفحة المكتبة للقراء ضمن الفترة المحددة فقط، مع حفظ حالة الإغلاق لكل متصفح حتى لا يتكرر التنبيه.
-          <strong className="text-[var(--ink)]"> لا يتم إرسال رسائل بريد إلكتروني تلقائية أو إشعارات دفع (Push)</strong>{' '}
-          لأن ذلك يتطلب خادمًا خلفيًا موثوقًا غير مفعّل حاليًا؛ يمكنك تصدير قائمة المشتركين بصيغة CSV للاستخدام اليدوي.
-        </p>
-      </div>
+      {tab !== 'badges' && (
+        <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-4 py-3 text-xs text-[var(--ink-muted)]">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <p className="leading-relaxed">
+            التنبيهات المنشورة هنا تظهر مباشرة كشريط إعلاني داخل صفحة المكتبة للقراء ضمن الفترة المحددة فقط، مع حفظ حالة الإغلاق لكل متصفح حتى لا يتكرر التنبيه.
+            <strong className="text-[var(--ink)]"> لا يتم إرسال رسائل بريد إلكتروني تلقائية أو إشعارات دفع (Push)</strong>{' '}
+            لأن ذلك يتطلب خادمًا خلفيًا موثوقًا غير مفعّل حاليًا؛ يمكنك تصدير قائمة المشتركين بصيغة CSV للاستخدام اليدوي.
+          </p>
+        </div>
+      )}
 
-      {tab === 'alerts' ? (
+      {tab === 'badges' ? (
+        <div className="luxury-panel space-y-4 rounded-2xl p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
+                <Tag className="h-4 w-4 text-[var(--accent)]" />
+                تنبيهات شارة «جديد» والعروض الترويجية ({badgeAlerts.length})
+              </h3>
+              <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                متابعة فورية لكل الكتب التي تحمل شارة «جديد» أو عرض خصم، وحالتها الزمنية الحالية.
+              </p>
+            </div>
+          </div>
+
+          {badgeAlerts.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-hairline)] py-12 text-center text-xs text-[var(--ink-muted)]">
+              <Sparkles className="mb-2 h-6 w-6 opacity-50" />
+              لا توجد شارات «جديد» أو عروض ترويجية مفعّلة على أي كتاب حالياً.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {badgeAlerts.map((item) => {
+                const stateMeta = BADGE_STATE_META[item.state];
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-col gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <span
+                        className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                          item.kind === 'new'
+                            ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                            : 'border-rose-500/30 bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {item.kind === 'new' ? (
+                          <Sparkles className="h-4 w-4" />
+                        ) : (
+                          <Tag className="h-4 w-4" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-[var(--ink)]">{item.book.title}</span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                              item.kind === 'new'
+                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                                : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            {item.label}
+                          </span>
+                          <span
+                            className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold ${stateMeta.className}`}
+                          >
+                            {stateMeta.label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
+                          {item.detail}
+                        </p>
+                        {(item.startsAtMs > 0 || item.endsAtMs > 0) && (
+                          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-[var(--ink-muted)]">
+                            {item.startsAtMs > 0 && (
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="h-3 w-3 shrink-0" />
+                                يبدأ: {new Date(item.startsAtMs).toLocaleString('ar-SA')}
+                              </span>
+                            )}
+                            {item.endsAtMs > 0 && (
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="h-3 w-3 shrink-0" />
+                                ينتهي: {new Date(item.endsAtMs).toLocaleString('ar-SA')}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {onEditBook && (
+                      <button
+                        type="button"
+                        onClick={() => onEditBook(item.book)}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-3 py-2 text-[11px] font-semibold text-[var(--accent)] transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        تعديل الكتاب
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : tab === 'alerts' ? (
         <div className="space-y-4">
+          {badgeAlerts.length > 0 && (
+            <div className="luxury-panel flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[var(--accent)]/25 bg-[var(--accent-soft)]/35 px-4 py-3 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <Tag className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                <span className="font-semibold text-[var(--ink)]">
+                  لديك {activeBadgeCount} شارة/عرض نشط حالياً
+                  {badgeAlerts.length > activeBadgeCount
+                    ? ` (إجمالي ${badgeAlerts.length} تنبيه شارات)`
+                    : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('badges')}
+                className="rounded-lg border border-[var(--accent)]/40 bg-[var(--surface-solid)] px-3 py-1 text-[11px] font-semibold text-[var(--accent)] transition hover:bg-[var(--accent-soft)]"
+              >
+                عرض تنبيهات الشارات
+              </button>
+            </div>
+          )}
           {alertsError && (
             <div
               role="alert"
@@ -552,7 +790,7 @@ export function AdminReleaseAlertsPanel({
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-[var(--ink)]">
-              المشتركون في تنبيهات الإصدارات ({subscribers.length})
+              المشتركون في التنبيهات ({subscribers.length})
             </h3>
             {subscribers.length > 0 && (
               <button
