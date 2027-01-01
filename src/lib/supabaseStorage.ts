@@ -521,8 +521,10 @@ export async function signSupabaseReadUrls(
               map.set(normKey, signedUrl);
             }
           }
-        } catch {
-          // Leave missing; caller falls back to existing stored URL if available
+        } catch (err) {
+          const code = String((err as { code?: unknown } | null)?.code || 'storage/sign-read-failed');
+          const status = Number((err as { status?: unknown } | null)?.status || 0) || undefined;
+          logStorageDiagnostic({ action: 'sign-read', errorCode: code, httpStatus: status, pathCount: chunk.length });
         }
         return map;
       })().finally(() => {

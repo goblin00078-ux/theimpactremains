@@ -108,6 +108,8 @@ import {
 /* -------------------------------------------------------------------------- */
 
 const PUBLIC_CACHE_TTL_MS = 15 * 60 * 1000;
+// Signed image URLs expire after five minutes; image-bearing caches must not outlive them.
+const PUBLIC_SIGNED_IMAGE_CACHE_TTL_MS = 3 * 60 * 1000;
 const PUBLIC_QUOTA_COOLDOWN_MS = 60 * 1000;
 
 interface PublicCacheEntry<T> {
@@ -1672,8 +1674,8 @@ async function hydrateBookSignedUrls(
       || extractSupabaseStoragePathFromUrl(r.isbnBarcodeUrl || '');
     return {
       ...r,
-      coverUrl: (coverPath && signedMap.get(coverPath)) || r.coverUrl,
-      coverThumbUrl: (thumbPath && signedMap.get(thumbPath)) || r.coverThumbUrl,
+      coverUrl: coverPath ? (signedMap.get(coverPath) || '') : r.coverUrl,
+      coverThumbUrl: thumbPath ? (signedMap.get(thumbPath) || '') : r.coverThumbUrl,
       // Public catalog hydration must never retain a stale/legacy PDF URL.
       // Private PDF URLs are hydrated only on the authorized book-content path.
       // Paid books must never fall back to an unsigned legacy/local URL when signing is denied.
@@ -1682,7 +1684,7 @@ async function hydrateBookSignedUrls(
           ? (signedMap.get(pdfPath) || '')
           : (r.isPaid ? '' : r.pdfUrl))
         : '',
-      isbnBarcodeUrl: (barcodePath && signedMap.get(barcodePath)) || r.isbnBarcodeUrl,
+      isbnBarcodeUrl: barcodePath ? (signedMap.get(barcodePath) || '') : r.isbnBarcodeUrl,
     };
   });
 }
@@ -1727,20 +1729,23 @@ async function hydrateAuthorsSignedUrls(authors: CmsAuthorRecord[]): Promise<Cms
   if (authors.length === 0) return authors;
   const paths: string[] = [];
   for (const a of authors) {
-    const photoPath = extractSupabaseStoragePathFromUrl(a.photoUrl)
+    const photoPath = resolveCanonicalStoragePath(a.photoStoragePath || '')
+      || extractSupabaseStoragePathFromUrl(a.photoUrl)
       || (isSupabaseStoragePath(a.photoUrl) ? a.photoUrl.trim() : '');
     if (photoPath) paths.push(photoPath);
   }
   if (paths.length === 0) return authors;
   const signedMap = await signSupabaseReadUrls(paths);
-  if (signedMap.size === 0) return authors;
 
   return authors.map((a) => {
-    const photoPath = extractSupabaseStoragePathFromUrl(a.photoUrl)
+    const photoPath = resolveCanonicalStoragePath(a.photoStoragePath || '')
+      || extractSupabaseStoragePathFromUrl(a.photoUrl)
       || (isSupabaseStoragePath(a.photoUrl) ? a.photoUrl.trim() : '');
     return {
       ...a,
-      photoUrl: (photoPath && signedMap.get(photoPath)) || a.photoUrl,
+      photoStoragePath: photoPath || a.photoStoragePath || '',
+      // Never return an expired signed URL when refresh failed.
+      photoUrl: photoPath ? (signedMap.get(photoPath) || '') : a.photoUrl,
     };
   });
 }
@@ -1913,7 +1918,7 @@ export async function listPublicCatalogBooks(options?: {
       );
       const snap = await getDocs(q);
       if (snap.empty) {
-        publicCatalogCache = { value: [], expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+        publicCatalogCache = { value: [], expiresAt: Date.now() + PUBLIC_SIGNED_IMAGE_CACHE_TTL_MS };
         return [];
       }
 
@@ -1921,7 +1926,7 @@ export async function listPublicCatalogBooks(options?: {
         mapDocToCmsBook(d.id, d.data() as Record<string, unknown>)
       );
       const records = await hydrateBookSignedUrls(rawRecords, { includePdf: false });
-      const expiresAt = Date.now() + PUBLIC_CACHE_TTL_MS;
+      const expiresAt = Date.now() + PUBLIC_SIGNED_IMAGE_CACHE_TTL_MS;
       for (const rec of records) {
         if (!rec.isPaid) {
           publicBookRecordsCache.set(rec.id, { value: rec, expiresAt });
@@ -2015,7 +2020,7 @@ export async function loadPublicBookContent(
         if (!raw.isPaid) {
           publicBookRecordsCache.set(safeId, {
             value: record,
-            expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+            expiresAt: Date.now() + PUBLIC_SIGNED_IMAGE_CACHE_TTL_MS,
           });
         }
       }
@@ -2024,7 +2029,7 @@ export async function loadPublicBookContent(
         const entry = convertCmsBookToLibraryEntry(record, [], []);
         publicBookContentCache.set(safeId, {
           value: entry,
-          expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+          expiresAt: Date.now() + PUBLIC_SIGNED_IMAGE_CACHE_TTL_MS,
         });
         return entry;
       }
@@ -2037,7 +2042,7 @@ export async function loadPublicBookContent(
       if (!record.isPaid) {
         publicBookContentCache.set(safeId, {
           value: entry,
-          expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+          expiresAt: Date.now() + PUBLIC_SIGNED_IMAGE_CACHE_TTL_MS,
         });
       }
       return entry;
@@ -2524,6 +2529,15 @@ export async function saveCatalogBook(
     .map((k) => sanitizePlainText(k, 60))
     .filter(Boolean)
     .slice(0, 20);
+  const coverStoragePath = resolveCanonicalStoragePath(book.coverStoragePath)
+    || resolveCanonicalStoragePath(book.coverUrl)
+    || sanitizeStoragePath(book.coverStoragePath);
+  const coverThumbStoragePath = resolveCanonicalStoragePath(book.coverThumbStoragePath)
+    || resolveCanonicalStoragePath(book.coverThumbUrl)
+    || sanitizeStoragePath(book.coverThumbStoragePath);
+  const isbnBarcodeStoragePath = resolveCanonicalStoragePath(book.isbnBarcodeStoragePath || '')
+    || resolveCanonicalStoragePath(book.isbnBarcodeUrl || '')
+    || sanitizeStoragePath(book.isbnBarcodeStoragePath || '');
 
   const payload = {
     id: safeId,
@@ -2582,15 +2596,15 @@ export async function saveCatalogBook(
     city: sanitizePlainText(book.city, 80),
     language: sanitizePlainText(book.language || 'ar', 32) || 'ar',
     isbn: sanitizePlainText(book.isbn, 40),
-    isbnBarcodeUrl: sanitizeUrl(book.isbnBarcodeUrl || ''),
-    isbnBarcodeStoragePath: sanitizeStoragePath(book.isbnBarcodeStoragePath || ''),
+    isbnBarcodeUrl: isbnBarcodeStoragePath ? '' : sanitizeUrl(book.isbnBarcodeUrl || ''),
+    isbnBarcodeStoragePath,
     depositNumber: sanitizePlainText(book.depositNumber, 60),
     totalPages: Math.max(0, Math.min(2000, Math.floor(book.totalPages || 0))),
     printedPagesCount: Math.max(0, Math.min(2000, Math.floor(book.printedPagesCount || 0))),
-    coverUrl: sanitizeUrl(book.coverUrl),
-    coverThumbUrl: sanitizeUrl(book.coverThumbUrl),
-    coverStoragePath: sanitizeStoragePath(book.coverStoragePath),
-    coverThumbStoragePath: sanitizeStoragePath(book.coverThumbStoragePath),
+    coverUrl: coverStoragePath ? '' : sanitizeUrl(book.coverUrl),
+    coverThumbUrl: coverThumbStoragePath ? '' : sanitizeUrl(book.coverThumbUrl),
+    coverStoragePath,
+    coverThumbStoragePath,
     pdfUrl: (() => {
       // Paid books must never persist raw external/legacy or signed PDF URLs;
       // read URLs are always minted dynamically on verified entitlement checks.
@@ -2991,7 +3005,7 @@ export async function listBookPages(
       if (useCache) {
         publicBookPagesCache.set(safeId, {
           value: hydrated,
-          expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+          expiresAt: Date.now() + PUBLIC_SIGNED_IMAGE_CACHE_TTL_MS,
         });
       }
       return hydrated;
@@ -3539,10 +3553,10 @@ export async function listAuthors(options?: { useCache?: boolean }): Promise<Cms
   const useCache = options?.useCache ?? true;
   if (useCache) {
     if (publicAuthorsCache && Date.now() < publicAuthorsCache.expiresAt) {
-      return publicAuthorsCache.value;
+      return hydrateAuthorsSignedUrls(publicAuthorsCache.value);
     }
     if (isPublicQuotaCooldownActive()) {
-      return publicAuthorsCache?.value ?? [];
+      return publicAuthorsCache ? hydrateAuthorsSignedUrls(publicAuthorsCache.value) : [];
     }
     if (inFlightAuthors) {
       return inFlightAuthors;
@@ -3560,6 +3574,7 @@ export async function listAuthors(options?: { useCache?: boolean }): Promise<Cms
             name: String(data.name || ''),
             bio: String(data.bio || ''),
             photoUrl: String(data.photoUrl || ''),
+            photoStoragePath: String(data.photoStoragePath || ''),
             whatsappNumber: (() => {
               const digits = String(data.whatsappNumber || '').replace(/\D/g, '');
               return digits.length >= 8 && digits.length <= 15 ? digits : '';
@@ -3570,14 +3585,14 @@ export async function listAuthors(options?: { useCache?: boolean }): Promise<Cms
         })
         .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
       const hydrated = await hydrateAuthorsSignedUrls(sorted);
-      publicAuthorsCache = { value: hydrated, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+      publicAuthorsCache = { value: hydrated, expiresAt: Date.now() + PUBLIC_SIGNED_IMAGE_CACHE_TTL_MS };
       return hydrated;
     } catch (error) {
       if (isFirestoreQuotaError(error)) {
         recordPublicQuotaError();
         if (useCache) {
           console.warn('[Authors] Quota exceeded while loading authors list.');
-          return publicAuthorsCache?.value ?? [];
+          return publicAuthorsCache ? hydrateAuthorsSignedUrls(publicAuthorsCache.value) : [];
         }
       }
       handleFirestoreError(error, OperationType.LIST, path);
@@ -3635,7 +3650,7 @@ export async function renameAuthorOnBooks(
 
 export async function saveAuthor(
   actor: AdminActor,
-  author: { id: string; name: string; bio: string; photoUrl: string; whatsappNumber?: string },
+  author: { id: string; name: string; bio: string; photoUrl: string; photoStoragePath?: string; whatsappNumber?: string },
   isNew: boolean,
   options?: { previousName?: string; syncBooks?: boolean; books?: CmsBookRecord[] }
 ): Promise<{ syncedBooks: number }> {
@@ -3645,10 +3660,13 @@ export async function saveAuthor(
   const path = `authors/${safeId}`;
   const docRef = doc(db, 'authors', safeId);
   try {
+    const photoStoragePath = resolveCanonicalStoragePath(author.photoStoragePath || '')
+      || resolveCanonicalStoragePath(author.photoUrl);
     const payload = {
       name: cleanName,
       bio: sanitizePlainText(author.bio, 1000),
-      photoUrl: sanitizeUrl(author.photoUrl),
+      photoUrl: photoStoragePath ? '' : sanitizeUrl(author.photoUrl),
+      photoStoragePath,
       whatsappNumber: (() => {
         const digits = String(author.whatsappNumber || '').replace(/\D/g, '');
         return digits.length >= 8 && digits.length <= 15 ? digits : '';

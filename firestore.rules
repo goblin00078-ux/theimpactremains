@@ -608,7 +608,7 @@ service cloud.firestore {
     function isValidAuthor(data) {
       return data.keys().hasAll(['name', 'bio', 'photoUrl', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'name', 'bio', 'photoUrl', 'whatsappNumber', 'createdAt', 'updatedAt'
+          'name', 'bio', 'photoUrl', 'photoStoragePath', 'whatsappNumber', 'createdAt', 'updatedAt'
         ])
         && data.name is string
         && data.name.size() >= 1
@@ -616,6 +616,14 @@ service cloud.firestore {
         && data.bio is string
         && data.bio.size() <= 1000
         && isSafeUrl(data.photoUrl)
+        && (!('photoStoragePath' in data) || (
+          data.photoStoragePath is string
+          && data.photoStoragePath.size() <= 400
+          && (
+            data.photoStoragePath == ''
+            || data.photoStoragePath.matches('^authors/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9._-]{1,180}$')
+          )
+        ))
         && (!('whatsappNumber' in data) || (
           data.whatsappNumber is string
           && data.whatsappNumber.size() <= 20
