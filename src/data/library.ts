@@ -466,6 +466,8 @@ export function convertCmsBookToLibraryEntry(
     totalPages: effectiveTotalPages || undefined,
     printedPagesCount: record.printedPagesCount || effectiveTotalPages || undefined,
     coverThumbUrl: coverThumbUrl || undefined,
+    coverStoragePath: record.coverStoragePath || undefined,
+    coverThumbStoragePath: record.coverThumbStoragePath || record.coverStoragePath || undefined,
     wordmarkDarkUrl: record.wordmarkDarkUrl || builtin?.wordmarkDarkUrl || undefined,
     wordmarkLightUrl: record.wordmarkLightUrl || builtin?.wordmarkLightUrl || undefined,
     tableOfContents: toc.length > 0 ? toc : undefined,
