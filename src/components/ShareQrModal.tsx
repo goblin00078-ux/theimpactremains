@@ -50,10 +50,33 @@ function isFinderCell(row: number, col: number, count: number): boolean {
 interface QrPosterMeta {
   title: string;
   author: string;
+  description: string;
   accent: string;
   brassTop: string;
   brassMid: string;
   brassBottom: string;
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxW: number
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i++) {
+    const next = `${current} ${words[i]}`;
+    if (ctx.measureText(next).width <= maxW) {
+      current = next;
+    } else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
 }
 
 /**
@@ -147,23 +170,6 @@ function renderLuxuryQrPoster(
   } else {
     const cleanTitle = meta.title.trim();
     const candidateSizes = [70, 62, 54, 48, 42, 38];
-    const wrapText = (text: string, maxW: number): string[] => {
-      const words = text.split(/\s+/).filter(Boolean);
-      if (words.length === 0) return [];
-      const lines: string[] = [];
-      let current = words[0];
-      for (let i = 1; i < words.length; i++) {
-        const next = `${current} ${words[i]}`;
-        if (ctx.measureText(next).width <= maxW) {
-          current = next;
-        } else {
-          lines.push(current);
-          current = words[i];
-        }
-      }
-      lines.push(current);
-      return lines;
-    };
 
     let chosenSize = candidateSizes[candidateSizes.length - 1];
     let titleLines: string[] = [];
@@ -181,7 +187,7 @@ function renderLuxuryQrPoster(
     if (titleLines.length === 0) {
       for (const size of [56, 50, 44, 40, 36]) {
         ctx.font = `700 ${size}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
-        const wrapped = wrapText(cleanTitle, maxTextWidth);
+        const wrapped = wrapCanvasText(ctx, cleanTitle, maxTextWidth);
         if (wrapped.length <= 2 && wrapped.every((line) => ctx.measureText(line).width <= maxTextWidth)) {
           chosenSize = size;
           titleLines = wrapped;
@@ -193,7 +199,7 @@ function renderLuxuryQrPoster(
     if (titleLines.length === 0) {
       chosenSize = 36;
       ctx.font = `700 ${chosenSize}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
-      const wrapped = wrapText(cleanTitle, maxTextWidth);
+      const wrapped = wrapCanvasText(ctx, cleanTitle, maxTextWidth);
       if (wrapped.length <= 3) {
         titleLines = wrapped;
       } else {
@@ -388,14 +394,65 @@ function renderLuxuryQrPoster(
   ctx.fill();
   ctx.restore();
 
-  // Footer scan invitation & requested description (zero raw URL text printed!)
+  // Footer scan invitation & dynamic per-book description (zero raw URL text printed!)
+  const cleanDesc = meta.description.replace(/\s+/g, ' ').trim();
+  const descMaxWidth = W - 180;
+  let descFontSize = 34;
+  let descLines: string[] = [];
+
+  if (cleanDesc) {
+    for (const size of [34, 30, 27, 25]) {
+      ctx.font = `600 ${size}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+      if (ctx.measureText(cleanDesc).width <= descMaxWidth) {
+        descFontSize = size;
+        descLines = [cleanDesc];
+        break;
+      }
+    }
+    if (descLines.length === 0) {
+      for (const size of [28, 25, 23]) {
+        ctx.font = `600 ${size}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+        const wrapped = wrapCanvasText(ctx, cleanDesc, descMaxWidth);
+        if (wrapped.length <= 2 && wrapped.every((line) => ctx.measureText(line).width <= descMaxWidth)) {
+          descFontSize = size;
+          descLines = wrapped;
+          break;
+        }
+      }
+    }
+    if (descLines.length === 0) {
+      descFontSize = 23;
+      ctx.font = `600 ${descFontSize}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+      const wrapped = wrapCanvasText(ctx, cleanDesc, descMaxWidth);
+      if (wrapped.length <= 2) {
+        descLines = wrapped;
+      } else {
+        let second = wrapped.slice(1).join(' ');
+        while (second.length > 1 && ctx.measureText(`${second}…`).width > descMaxWidth) {
+          second = second.slice(0, -1).trimEnd();
+        }
+        descLines = [wrapped[0], `${second}…`];
+      }
+    }
+  }
+
   ctx.fillStyle = '#171614';
   ctx.font = '600 32px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText('امسح الرمز لتصفح الكتاب كاملاً', W / 2, 1200);
-
-  ctx.fillStyle = meta.accent;
-  ctx.font = '600 35px "IBM Plex Sans Arabic", system-ui, sans-serif';
-  ctx.fillText('كتاب يعكس مسيرتنا في الصحافة والإعلام', W / 2, 1268);
+  if (descLines.length >= 2) {
+    ctx.fillText('امسح الرمز لتصفح الكتاب كاملاً', W / 2, 1182);
+    ctx.fillStyle = meta.accent;
+    ctx.font = `600 ${descFontSize}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+    const gap = Math.round(descFontSize * 1.42);
+    ctx.fillText(descLines[0], W / 2, 1236, descMaxWidth);
+    ctx.fillText(descLines[1], W / 2, 1236 + gap, descMaxWidth);
+  } else {
+    ctx.fillText('امسح الرمز لتصفح الكتاب كاملاً', W / 2, descLines.length === 1 ? 1200 : 1228);
+    if (descLines.length === 1) {
+      ctx.fillStyle = meta.accent;
+      ctx.font = `600 ${descFontSize}px "IBM Plex Sans Arabic", system-ui, sans-serif`;
+      ctx.fillText(descLines[0], W / 2, 1268, descMaxWidth);
+    }
+  }
   return true;
 }
 
@@ -413,6 +470,19 @@ export function ShareQrModal({
   const book = getBookById(bookId);
   const activeTitle = book?.title ?? BOOK_METADATA.title;
   const activeAuthor = book?.author ?? BOOK_METADATA.author;
+  const activeDescription = (() => {
+    const sub = book?.subtitle?.replace(/\s+/g, ' ').trim();
+    if (sub) return sub;
+    const sum = book?.summary?.replace(/\s+/g, ' ').trim();
+    if (sum) {
+      if (sum.length <= 95) return sum;
+      const clipped = sum.slice(0, 95);
+      const lastSpace = clipped.lastIndexOf(' ');
+      return `${(lastSpace > 40 ? clipped.slice(0, lastSpace) : clipped).trimEnd()}…`;
+    }
+    if (bookId === DEFAULT_BOOK_ID) return 'كتاب يعكس مسيرتنا في الصحافة والإعلام';
+    return '';
+  })();
 
   useFocusTrap(dialogRef, open);
 
@@ -428,6 +498,7 @@ export function ShareQrModal({
     const posterMeta: QrPosterMeta = {
       title: activeTitle,
       author: activeAuthor,
+      description: activeDescription,
       accent: book?.palette.light.accent ?? '#8a5f26',
       brassTop: book?.palette.light.brassTop ?? '#d4a96a',
       brassMid: book?.palette.light.brassMid ?? '#a77839',
@@ -461,7 +532,7 @@ export function ShareQrModal({
       cancelAnimationFrame(raf);
       if (titleImg) titleImg.onload = null;
     };
-  }, [open, bookId, activeTitle, activeAuthor, book]);
+  }, [open, bookId, activeTitle, activeAuthor, activeDescription, book]);
 
   const handleCopy = async () => {
     const liveUrl = shareUrl || getLiveSiteUrl(bookId);
@@ -501,7 +572,7 @@ export function ShareQrModal({
     try {
       await navigator.share({
         title: `${activeTitle} — ${activeAuthor}`,
-        text: book?.subtitle || 'كتاب يعكس مسيرتنا في الصحافة والإعلام',
+        text: activeDescription || activeTitle,
         url: liveUrl,
       });
     } catch {

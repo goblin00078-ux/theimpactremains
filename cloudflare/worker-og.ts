@@ -112,31 +112,52 @@ export default {
     const safeDesc = escapeHtmlAttr(og.description);
     const safeUrl = escapeHtmlAttr(url.toString());
 
+    const safeAbsImage = escapeHtmlAttr(absImage);
     const html = (await assetRes.text())
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
       .replace(
-        /<meta property="og:title" content="[^"]*"\s*\/>/i,
+        /<meta name="description" content="[^"]*"\s*\/?>/i,
+        `<meta name="description" content="${safeDesc}" />`
+      )
+      .replace(
+        /<link rel="canonical" href="[^"]*"\s*\/?>/i,
+        `<link rel="canonical" href="${safeUrl}" />`
+      )
+      .replace(
+        /<meta property="og:title" content="[^"]*"\s*\/?>/i,
         `<meta property="og:title" content="${safeTitle}" />`
       )
       .replace(
-        /<meta property="og:description" content="[^"]*"\s*\/>/i,
+        /<meta property="og:description" content="[^"]*"\s*\/?>/i,
         `<meta property="og:description" content="${safeDesc}" />`
       )
       .replace(
-        /<meta property="og:url" content="[^"]*"\s*\/>/i,
+        /<meta property="og:url" content="[^"]*"\s*\/?>/i,
         `<meta property="og:url" content="${safeUrl}" />`
       )
       .replace(
-        /<meta property="og:image" content="[^"]*"\s*\/>/i,
-        `<meta property="og:image" content="${escapeHtmlAttr(absImage)}" />`
+        /<meta property="og:image" content="[^"]*"\s*\/?>/i,
+        `<meta property="og:image" content="${safeAbsImage}" />`
       )
       .replace(
-        /<meta name="twitter:title" content="[^"]*"\s*\/>/i,
+        /<meta property="og:image:secure_url" content="[^"]*"\s*\/?>/i,
+        `<meta property="og:image:secure_url" content="${safeAbsImage}" />`
+      )
+      .replace(
+        /<meta name="twitter:url" content="[^"]*"\s*\/?>/i,
+        `<meta name="twitter:url" content="${safeUrl}" />`
+      )
+      .replace(
+        /<meta name="twitter:title" content="[^"]*"\s*\/?>/i,
         `<meta name="twitter:title" content="${safeTitle}" />`
       )
       .replace(
-        /<meta name="twitter:description" content="[^"]*"\s*\/>/i,
+        /<meta name="twitter:description" content="[^"]*"\s*\/?>/i,
         `<meta name="twitter:description" content="${safeDesc}" />`
+      )
+      .replace(
+        /<meta name="twitter:image" content="[^"]*"\s*\/?>/i,
+        `<meta name="twitter:image" content="${safeAbsImage}" />`
       );
 
     headers.set('Cache-Control', 'public, max-age=0, must-revalidate');

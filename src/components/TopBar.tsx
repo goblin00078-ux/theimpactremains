@@ -19,6 +19,7 @@ import { BookLogo } from './BookLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
 import { cn } from '../lib/cn';
+import { sanitizeSafeHttpUrl } from '../lib/sanitize';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface TopBarProps {
@@ -62,7 +63,7 @@ export function TopBar({
 }: TopBarProps) {
   const book = getBookById(bookId) ?? getBookById(DEFAULT_BOOK_ID);
   const totalPages = book?.totalPages ?? 90;
-  const pdfUrl = book?.pdfDownloadUrl;
+  const pdfUrl = book?.pdfDownloadUrl ? sanitizeSafeHttpUrl(book.pdfDownloadUrl) : null;
   const pdfFilename = book?.pdfFilename || `${book?.slug ?? 'book'}.pdf`;
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

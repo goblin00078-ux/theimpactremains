@@ -91,6 +91,7 @@ export function AdminUsersPanel({
   const [submitting, setSubmitting] = useState(false);
   const [sendingInviteId, setSendingInviteId] = useState<string | null>(null);
   const [lastCreatedInvite, setLastCreatedInvite] = useState<AdminInviteRecord | null>(null);
+  const [pendingRevokeUid, setPendingRevokeUid] = useState<string | null>(null);
 
   const buildInviteShareUrl = (invite: AdminInviteRecord): string => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -297,10 +298,7 @@ export function AdminUsersPanel({
   };
 
   const handleRevokeMember = async (member: AdminRoleRecord) => {
-    const confirmed = window.confirm(
-      `هل تريد سحب صلاحية (${member.email}) وإزالته من فريق الإدارة؟ لن يتم حذف أي كتب أو بيانات قراء.`
-    );
-    if (!confirmed) return;
+    setPendingRevokeUid(null);
     if (member.role === 'admin') {
       const ok = await ensureRecentReauth();
       if (!ok) return;
@@ -742,7 +740,7 @@ export function AdminUsersPanel({
                       <a
                         href={buildWhatsAppHref(lastCreatedInvite)}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="admin-btn h-8 flex-1 !border-emerald-600/35 !bg-emerald-500/10 !text-emerald-800 hover:!border-emerald-600 dark:!text-emerald-300 sm:flex-none"
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
@@ -842,7 +840,7 @@ export function AdminUsersPanel({
                                   <a
                                     href={buildWhatsAppHref(inv)}
                                     target="_blank"
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                     className="flex h-8 w-8 items-center justify-center border-r border-[var(--border-hairline)] text-emerald-700 transition hover:bg-emerald-500/10 dark:text-emerald-300"
                                     title="إرسال الدعوة عبر واتساب"
                                     aria-label="إرسال الدعوة عبر واتساب"
@@ -856,9 +854,16 @@ export function AdminUsersPanel({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await revokeAdminInvite(actor, inv);
-                                  await onRefresh();
-                                  onToast('تم إلغاء الدعوة.', 'success');
+                                  try {
+                                    await revokeAdminInvite(actor, inv);
+                                    await onRefresh();
+                                    onToast('تم إلغاء الدعوة.', 'success');
+                                  } catch (err) {
+                                    onToast(
+                                      err instanceof Error ? err.message : 'تعذر إلغاء الدعوة.',
+                                      'error'
+                                    );
+                                  }
                                 }}
                                 className="admin-btn h-8 !border-amber-500/35 !px-2.5 !text-amber-700 hover:!border-amber-500 dark:!text-amber-300"
                               >
@@ -869,9 +874,16 @@ export function AdminUsersPanel({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await deleteAdminInvite(actor, inv);
-                                  await onRefresh();
-                                  onToast('تم حذف سجل الدعوة.', 'success');
+                                  try {
+                                    await deleteAdminInvite(actor, inv);
+                                    await onRefresh();
+                                    onToast('تم حذف سجل الدعوة.', 'success');
+                                  } catch (err) {
+                                    onToast(
+                                      err instanceof Error ? err.message : 'تعذر حذف سجل الدعوة.',
+                                      'error'
+                                    );
+                                  }
                                 }}
                                 className="admin-btn-danger h-8 w-8 !p-0"
                                 title="حذف السجل"
@@ -1055,15 +1067,34 @@ export function AdminUsersPanel({
                                       </>
                                     )}
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleRevokeMember(member)}
-                                    className="flex h-8 w-8 items-center justify-center border-r border-[var(--border-hairline)] text-red-600 transition hover:bg-red-500/10 dark:text-red-400"
-                                    title="سحب الصلاحية وحذف الارتباط"
-                                    aria-label="سحب الصلاحية وحذف الارتباط"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
+                                  {pendingRevokeUid === member.uid ? (
+                                    <div className="flex items-center gap-1 border-r border-[var(--border-hairline)] px-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleRevokeMember(member)}
+                                        className="rounded-md bg-red-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-red-700"
+                                      >
+                                        تأكيد السحب
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setPendingRevokeUid(null)}
+                                        className="rounded-md border border-[var(--border-hairline)] px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                                      >
+                                        إلغاء
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingRevokeUid(member.uid)}
+                                      className="flex h-8 w-8 items-center justify-center border-r border-[var(--border-hairline)] text-red-600 transition hover:bg-red-500/10 dark:text-red-400"
+                                      title="سحب الصلاحية وحذف الارتباط"
+                                      aria-label="سحب الصلاحية وحذف الارتباط"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             ) : (

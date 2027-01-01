@@ -8,12 +8,14 @@ import { useOfflinePack } from '../hooks/useOfflinePack';
 import { PWAInstallButton } from './PWAInstallButton';
 import { IsbnBarcode } from './IsbnBarcode';
 import { formatBookPrice, getEffectiveBookPrice, isNewBadgeActive } from '../lib/bookPricing';
+import { sanitizeSafeHttpUrl } from '../lib/sanitize';
 
 interface BookInfoModalProps {
   open: boolean;
   bookId?: string;
   authorProfile?: CmsAuthorRecord | null;
   offlineBlocked?: boolean;
+  isPaidUnlocked?: boolean;
   canDownloadPdf?: boolean;
   downloadRestrictedByAdmin?: boolean;
   watermarkEnabled?: boolean;
@@ -29,6 +31,7 @@ export function BookInfoModal({
   bookId = DEFAULT_BOOK_ID,
   authorProfile = null,
   offlineBlocked = false,
+  isPaidUnlocked = false,
   canDownloadPdf = true,
   downloadRestrictedByAdmin = false,
   watermarkEnabled = false,
@@ -48,6 +51,9 @@ export function BookInfoModal({
   const book = getBookById(bookId);
   if (!book) return null;
   const coverUrl = book.coverThumbUrl ?? book.getPageThumbUrl?.(1) ?? '';
+  const safePdfDownloadUrl = book.pdfDownloadUrl
+    ? sanitizeSafeHttpUrl(book.pdfDownloadUrl)
+    : null;
 
   return (
     <AnimatePresence>
@@ -136,7 +142,8 @@ export function BookInfoModal({
                   {(() => {
                     const showNew = isNewBadgeActive(book);
                     const eff = getEffectiveBookPrice(book);
-                    if (!showNew && !eff.promoActive && !book.isPaid) return null;
+                    const showPromo = eff.promoActive && !isPaidUnlocked;
+                    if (!showNew && !showPromo && !book.isPaid) return null;
                     return (
                       <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 sm:justify-start">
                         {showNew && (
@@ -145,31 +152,38 @@ export function BookInfoModal({
                             <span>جديد</span>
                           </span>
                         )}
-                        {eff.promoActive && (
+                        {showPromo && (
                           <span className="inline-flex items-center gap-1 rounded-md border border-rose-600/35 bg-rose-500/12 px-2.5 py-0.5 text-xs font-bold text-rose-700 dark:border-rose-400/35 dark:text-rose-300">
                             <Tag className="h-3 w-3 shrink-0" />
                             <span>{eff.promoLabel}</span>
                           </span>
                         )}
                         {book.isPaid && (
-                          <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 rounded-md border border-amber-600/35 bg-amber-500/12 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
-                            <span>إصدار مدفوع</span>
-                            {eff.currentPrice > 0 && (
-                              <>
-                                <span aria-hidden="true">•</span>
-                                <span className="font-mono-num font-bold">
-                                  {formatBookPrice(eff.currentPrice, book.currency)}
-                                </span>
-                                {eff.hasDiscount && (
-                                  <span className="font-mono-num text-[11px] font-normal text-[var(--ink-muted)] line-through">
-                                    {formatBookPrice(eff.originalPrice, book.currency)}
+                          isPaidUnlocked ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-600/35 bg-emerald-500/12 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:border-emerald-400/35 dark:text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3 shrink-0" />
+                              <span>مُتاح لحسابك</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 rounded-md border border-amber-600/35 bg-amber-500/12 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
+                              <span>إصدار مدفوع</span>
+                              {eff.currentPrice > 0 && (
+                                <>
+                                  <span aria-hidden="true">•</span>
+                                  <span className="font-mono-num font-bold">
+                                    {formatBookPrice(eff.currentPrice, book.currency)}
                                   </span>
-                                )}
-                              </>
-                            )}
-                          </span>
+                                  {eff.hasDiscount && (
+                                    <span className="font-mono-num text-[11px] font-normal text-[var(--ink-muted)] line-through">
+                                      {formatBookPrice(eff.originalPrice, book.currency)}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                            </span>
+                          )
                         )}
-                        {eff.remainingLabelAr && (
+                        {showPromo && eff.remainingLabelAr && (
                           <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-muted)]">
                             <Clock className="h-3 w-3 shrink-0 text-rose-600 dark:text-rose-400" />
                             <span>{eff.remainingLabelAr}</span>
@@ -183,10 +197,10 @@ export function BookInfoModal({
                   </p>
 
                   <div className="mt-4 flex flex-col gap-2.5 sm:mt-5 sm:flex-row sm:flex-wrap sm:items-center">
-                    {book.showPdfDownload !== false && canDownloadPdf && book.pdfDownloadUrl && (
+                    {book.showPdfDownload !== false && canDownloadPdf && safePdfDownloadUrl && (
                       <motion.a
                         whileTap={{ scale: 0.96 }}
-                        href={book.pdfDownloadUrl}
+                        href={safePdfDownloadUrl}
                         download={book.pdfFilename || `${book.slug}.pdf`}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -213,7 +227,7 @@ export function BookInfoModal({
                   </div>
 
                   {book.showPdfDownload !== false &&
-                    book.pdfDownloadUrl &&
+                    safePdfDownloadUrl &&
                     downloadRestrictedByAdmin && (
                       <div className="mt-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
                         تم تقييد تحميل نسخة PDF لهذا الحساب من قِبل الإدارة. يمكنك متابعة القراءة داخل المنصة.

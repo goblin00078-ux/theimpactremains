@@ -715,8 +715,10 @@ async function resolveVerifiedCallerRole(user: VerifiedFirebaseUser): Promise<Ad
   if (!user.emailVerified) return null;
 
   const ownershipRes = await fetchFirestoreDoc('systemConfig/ownership', user.idToken);
-  // Only an explicit missing/denied ownership document may fall through to RBAC.
-  // Network, quota, authentication, and server errors must fail closed.
+  // Only an explicit 200 or 403 ownership response may proceed.
+  // HTTP 403 is legitimately returned to editor/viewer accounts because firestore.rules
+  // restricts /systemConfig/ownership reads to owner/admin; fallback below never grants super_admin.
+  // 404, 429, 5xx, network errors (503), and unexpected statuses fail closed.
   if (ownershipRes.status !== 200 && ownershipRes.status !== 403) {
     return null;
   }
@@ -725,11 +727,6 @@ async function resolveVerifiedCallerRole(user: VerifiedFirebaseUser): Promise<Ad
     if (ownerUid && ownerUid === user.uid) {
       return 'super_admin';
     }
-  } else if (ownershipRes.status !== 403 && ownershipRes.status !== 404) {
-    // Fail closed on 404, 429, 5xx, network errors (503), or unexpected statuses.
-    // HTTP 403 is legitimately returned to editor/viewer accounts because firestore.rules
-    // restricts /systemConfig/ownership reads to owner/admin; fallback below never grants super_admin.
-    return null;
   }
 
   const roleRes = await fetchFirestoreDoc(`adminRoles/${user.uid}`, user.idToken);

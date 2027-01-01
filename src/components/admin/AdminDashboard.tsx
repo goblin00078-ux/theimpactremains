@@ -171,7 +171,7 @@ function BookActionsBar({
 
   return (
     <div
-      className={`flex items-center gap-1.5 whitespace-nowrap ${
+      className={`flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:whitespace-nowrap ${
         fullWidth ? 'w-full justify-between' : 'justify-end'
       }`}
     >
@@ -1742,8 +1742,8 @@ export function AdminDashboard({
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto quiet-scroll">
-        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--surface)] px-4 backdrop-blur-md sm:px-6">
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden quiet-scroll">
+        <header className="sticky top-0 z-30 flex h-16 w-full min-w-0 shrink-0 items-center justify-between gap-2 overflow-x-hidden border-b border-[var(--border-hairline)] bg-[var(--surface)] px-3 backdrop-blur-md sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
@@ -1800,7 +1800,7 @@ export function AdminDashboard({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6">
+        <main className="mx-auto w-full min-w-0 max-w-6xl flex-1 overflow-x-hidden p-3 sm:p-6">
           {isEditing ? (
             <AdminBookEditor
               actor={actor}
@@ -2638,7 +2638,7 @@ export function AdminDashboard({
               </div>
             </div>
           ) : section === 'books' ? (
-            <div className="space-y-5">
+            <div className="w-full min-w-0 space-y-5">
               {sectionErrors.books && (
                 <div
                   role="alert"
@@ -2647,120 +2647,124 @@ export function AdminDashboard({
                   {sectionErrors.books}
                 </div>
               )}
-              <div className="luxury-panel flex flex-wrap items-center gap-3 rounded-2xl p-4">
-                <div className="relative min-w-[200px] flex-1">
+              <div className="luxury-panel flex w-full min-w-0 flex-col gap-2.5 rounded-2xl p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 sm:p-4">
+                <div className="relative w-full min-w-0 sm:min-w-[200px] sm:flex-1">
                   <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
                   <input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="ابحث بالعنوان أو المؤلف أو السنة..."
-                    className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] py-2 pl-3 pr-9 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] py-2 pl-3 pr-9 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
 
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as 'all' | CmsBookStatus)}
-                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                >
-                  <option value="all">جميع الحالات</option>
-                  <option value="published">منشور</option>
-                  <option value="draft">مسودة</option>
-                  <option value="coming-soon">قريباً</option>
-                  <option value="archived">مؤرشف</option>
-                </select>
-
-                <select
-                  value={pricingFilter}
-                  onChange={(e) => setPricingFilter(e.target.value as 'all' | 'free' | 'paid')}
-                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                >
-                  <option value="all">الكل (مجاني ومدفوع)</option>
-                  <option value="free">مجاني فقط</option>
-                  <option value="paid">مدفوع فقط</option>
-                </select>
-
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
-                >
-                  <option value="all">جميع التصنيفات</option>
-                  {Array.from(
-                    new Set([
-                      ...categories.map((c) => c.name.trim()),
-                      ...books.map((b) => b.category.trim()),
-                    ].filter(Boolean))
-                  )
-                    .sort((a, b) => a.localeCompare(b, 'ar'))
-                    .map((catName) => (
-                      <option key={catName} value={catName}>
-                        {catName}
-                      </option>
-                    ))}
-                </select>
-
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as 'order' | 'updated' | 'title')}
-                  className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)]"
-                >
-                  <option value="order">حسب ترتيب الرف</option>
-                  <option value="updated">آخر تعديل</option>
-                  <option value="title">أبجدياً</option>
-                </select>
-
-                <div className="flex items-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('table')}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                      viewMode === 'table'
-                        ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
-                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                    }`}
-                    aria-label="عرض قائمة"
-                    title="عرض قائمة"
+                <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as 'all' | CmsBookStatus)}
+                    className="w-full min-w-0 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] sm:w-auto sm:px-3 sm:py-1.5"
                   >
-                    <List className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">قائمة</span>
-                  </button>
+                    <option value="all">جميع الحالات</option>
+                    <option value="published">منشور</option>
+                    <option value="draft">مسودة</option>
+                    <option value="coming-soon">قريباً</option>
+                    <option value="archived">مؤرشف</option>
+                  </select>
 
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('grid')}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                      viewMode === 'grid'
-                        ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
-                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                    }`}
-                    aria-label="عرض شبكي"
-                    title="عرض شبكي"
+                  <select
+                    value={pricingFilter}
+                    onChange={(e) => setPricingFilter(e.target.value as 'all' | 'free' | 'paid')}
+                    className="w-full min-w-0 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] sm:w-auto sm:px-3 sm:py-1.5"
                   >
-                    <Grid className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">شبكة</span>
-                  </button>
+                    <option value="all">الكل (مجاني ومدفوع)</option>
+                    <option value="free">مجاني فقط</option>
+                    <option value="paid">مدفوع فقط</option>
+                  </select>
+
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2 text-xs text-[var(--ink)] sm:w-auto sm:px-3"
+                  >
+                    <option value="all">جميع التصنيفات</option>
+                    {Array.from(
+                      new Set([
+                        ...categories.map((c) => c.name.trim()),
+                        ...books.map((b) => b.category.trim()),
+                      ].filter(Boolean))
+                    )
+                      .sort((a, b) => a.localeCompare(b, 'ar'))
+                      .map((catName) => (
+                        <option key={catName} value={catName}>
+                          {catName}
+                        </option>
+                      ))}
+                  </select>
+
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as 'order' | 'updated' | 'title')}
+                    className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2 text-xs text-[var(--ink)] sm:w-auto sm:px-3"
+                  >
+                    <option value="order">حسب ترتيب الرف</option>
+                    <option value="updated">آخر تعديل</option>
+                    <option value="title">أبجدياً</option>
+                  </select>
                 </div>
 
-                {canEditContent(role) && (
-                  <button
-                    type="button"
-                    onClick={handleCreateUpcomingDraft}
-                    className="admin-btn"
-                  >
-                    <Clock className="h-3.5 w-3.5" />
-                    إضافة إصدار قريباً
-                  </button>
-                )}
+                <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-start">
+                  <div className="flex shrink-0 items-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('table')}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                        viewMode === 'table'
+                          ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      }`}
+                      aria-label="عرض قائمة"
+                      title="عرض قائمة"
+                    >
+                      <List className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">قائمة</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('grid')}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                        viewMode === 'grid'
+                          ? 'bg-[var(--accent)] text-white dark:text-[#111316]'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      }`}
+                      aria-label="عرض شبكي"
+                      title="عرض شبكي"
+                    >
+                      <Grid className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">شبكة</span>
+                    </button>
+                  </div>
+
+                  {canEditContent(role) && (
+                    <button
+                      type="button"
+                      onClick={handleCreateUpcomingDraft}
+                      className="admin-btn min-w-0 flex-1 sm:flex-none"
+                    >
+                      <Clock className="h-3.5 w-3.5 shrink-0" />
+                      <span>إضافة إصدار قريباً</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {canManageAdminActions(role) && (
-                <div className="luxury-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                <div className="luxury-panel flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl px-3.5 py-3 sm:px-4">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
                       <Sparkles className="h-4 w-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="text-xs font-bold text-[var(--ink)]">
                         واجهة الكتب المميزة أعلى المكتبة
                       </div>
@@ -2770,9 +2774,9 @@ export function AdminDashboard({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[11px] text-[var(--ink-muted)]">الحد الأقصى للعرض:</span>
-                    <div className="flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] p-0.5">
+                    <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-hairline)] p-0.5">
                       {[1, 2, 3, 4, 5].map((num) => (
                         <button
                           key={num}
@@ -2795,12 +2799,12 @@ export function AdminDashboard({
               )}
 
               {canManageAdminActions(role) && (
-                <div className="luxury-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                <div className="luxury-panel flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl px-3.5 py-3 sm:px-4">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
                       <Grid className="h-4 w-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="text-xs font-bold text-[var(--ink)]">
                         عدد الأرفف في الصفحة الواحدة
                       </div>
@@ -2810,9 +2814,9 @@ export function AdminDashboard({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                     <span className="text-[11px] text-[var(--ink-muted)]">عدد الأرفف:</span>
-                    <div className="flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] p-0.5">
+                    <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-hairline)] p-0.5">
                       {[1, 2, 3, 4, 5, 6, 7].map((num) => (
                         <button
                           key={num}
@@ -2836,12 +2840,12 @@ export function AdminDashboard({
 
 
               {canManageAdminActions(role) && (
-                <div className="luxury-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                <div className="luxury-panel flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl px-3.5 py-3 sm:px-4">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
                       <Grid className="h-4 w-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="text-xs font-bold text-[var(--ink)]">
                         إظهار أزرار ترقيم الأرفف
                       </div>
@@ -2856,7 +2860,7 @@ export function AdminDashboard({
                     disabled={savingShelfPagination}
                     onClick={() => void handleSaveShelfPaginationVisibility(!showShelfPagination)}
                     aria-pressed={showShelfPagination}
-                    className={`rounded-xl border px-4 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                    className={`shrink-0 rounded-xl border px-4 py-2 text-xs font-bold transition disabled:opacity-50 ${
                       showShelfPagination
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                         : 'border-[var(--border-hairline)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -2918,7 +2922,7 @@ export function AdminDashboard({
                       return (
                         <div
                           key={item.id}
-                          className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3"
+                          className="flex min-w-0 flex-col justify-between gap-3 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3"
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
@@ -3053,11 +3057,11 @@ export function AdminDashboard({
                   لا توجد كتب مطابقة.
                 </div>
               ) : viewMode === 'grid' ? (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {filteredBooks.map((book) => (
                     <div
                       key={book.id}
-                      className="luxury-panel flex flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)]"
+                      className="luxury-panel flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)]"
                     >
                       <div className="flex gap-3 p-4">
                         <div className="h-24 w-16 shrink-0 overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)]">
@@ -3143,8 +3147,96 @@ export function AdminDashboard({
                   ))}
                 </div>
               ) : (
-                <div className="luxury-panel overflow-x-auto rounded-2xl">
-                  <table className="w-full min-w-[780px] text-right text-xs">
+                <>
+                  {/* Mobile native card list (zero horizontal scroll) */}
+                  <div className="min-w-0 space-y-3 md:hidden">
+                    {filteredBooks.map((book) => (
+                      <div
+                        key={book.id}
+                        className={`luxury-panel flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] ${
+                          book.isPaid ? 'bg-amber-500/[0.03]' : ''
+                        }`}
+                      >
+                        <div className="flex min-w-0 gap-3 p-3.5">
+                          <div className="h-20 w-14 shrink-0 overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)]">
+                            {book.coverThumbUrl || book.coverUrl ? (
+                              <img
+                                src={book.coverThumbUrl || book.coverUrl}
+                                alt={book.title}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full items-center justify-center text-[var(--ink-muted)]">
+                                <BookOpen className="h-4 w-4" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-0.5 text-[10px] font-semibold">
+                                {STATUS_LABELS_AR[book.status]}
+                              </span>
+                              {isNewBadgeActive(book) && (
+                                <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-600/35 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
+                                  جديد
+                                </span>
+                              )}
+                              {(() => {
+                                const eff = getEffectiveBookPrice(book);
+                                return (
+                                  <>
+                                    {eff.promoActive && (
+                                      <span className="inline-flex items-center gap-0.5 rounded-md border border-rose-600/35 bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                                        {eff.promoLabel}
+                                      </span>
+                                    )}
+                                    {book.isPaid ? (
+                                      <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-amber-600/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-400/35 dark:text-amber-300">
+                                        {formatBookPrice(eff.currentPrice, book.currency)}
+                                        {eff.hasDiscount && (
+                                          <span className="font-normal text-[var(--ink-muted)] line-through">
+                                            {formatBookPrice(eff.originalPrice, book.currency)}
+                                          </span>
+                                        )}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] text-[var(--ink-muted)]">مجاني</span>
+                                    )}
+                                  </>
+                                );
+                              })()}
+                            </div>
+                            <h3 className="mt-1.5 truncate text-sm font-bold text-[var(--ink)]">
+                              {book.title}
+                            </h3>
+                            <p className="truncate text-xs text-[var(--ink-muted)]">
+                              {book.author}
+                            </p>
+                            <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+                              {book.category} • {book.totalPages} ص • {book.year}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="border-t border-[var(--border-hairline)] bg-[var(--surface-elevated)]/40 px-3 py-2">
+                          <BookActionsBar
+                            book={book}
+                            canEdit={canEditContent(role)}
+                            canDelete={canManageAdminActions(role)}
+                            onPreview={() => void handlePreviewExistingBook(book)}
+                            onEdit={() => setEditingBook(book)}
+                            onToggleFeatured={() => void handleToggleFeatured(book)}
+                            onToggleArchive={() => void handleQuickToggleArchive(book)}
+                            onDelete={() => void handleOpenDeleteBook(book)}
+                            fullWidth
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop table view */}
+                  <div className="luxury-panel hidden overflow-x-auto rounded-2xl md:block">
+                    <table className="w-full min-w-[780px] text-right text-xs">
                     <thead className="border-b border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink-muted)]">
                       <tr>
                         <th className="px-4 py-3 font-semibold">الكتاب</th>
@@ -3258,6 +3350,7 @@ export function AdminDashboard({
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </div>
           ) : section === 'categories' ? (

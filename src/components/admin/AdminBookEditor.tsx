@@ -253,6 +253,10 @@ export function AdminBookEditor({
   const [confirmRemovePdf, setConfirmRemovePdf] = useState(false);
   const [deletingAllPages, setDeletingAllPages] = useState(false);
   const [confirmDeleteAllPages, setConfirmDeleteAllPages] = useState(false);
+  const [confirmPublishWithoutPages, setConfirmPublishWithoutPages] = useState(false);
+  const [confirmConvertReplace, setConfirmConvertReplace] = useState(false);
+  const [pendingDeletePageId, setPendingDeletePageId] = useState<string | null>(null);
+  const [pendingDeleteChapterId, setPendingDeleteChapterId] = useState<string | null>(null);
   const [deletePagesProgress, setDeletePagesProgress] = useState<{ done: number; total: number } | null>(null);
   const [pdfUploadState, setPdfUploadState] = useState<
     'idle' | 'validating' | 'uploading' | 'paused' | 'saving' | 'success' | 'error' | 'canceled'
@@ -388,7 +392,10 @@ export function AdminBookEditor({
     [keywordsText]
   );
 
-  const handleSaveBook = async (overrideStatus?: CmsBookStatus): Promise<CmsBookRecord | null> => {
+  const handleSaveBook = async (
+    overrideStatus?: CmsBookStatus,
+    skipEmptyPagesConfirm = false
+  ): Promise<CmsBookRecord | null> => {
     const safeId = sanitizeBookIdDraft(form.id);
     if (!safeId) {
       onToast('أدخل معرّفاً إنجليزياً صالحاً للكتاب (مثال: my-new-book).', 'error');
@@ -428,12 +435,16 @@ export function AdminBookEditor({
       onToast('لا تملك صلاحية تغيير حالة كتاب منشور. يتطلب هذا الإجراء صلاحية النشر أو مدير.', 'error');
       return null;
     }
-    if (nextStatus === 'published' && pages.length === 0 && safeId !== 'the-impact-remains') {
-      const ok = window.confirm(
-        'هذا الكتاب لا يحتوي صفحات مرفوعة بعد. هل تريد نشره ككتاب متاح رغم ذلك؟'
-      );
-      if (!ok) return null;
+    if (
+      nextStatus === 'published' &&
+      pages.length === 0 &&
+      safeId !== 'the-impact-remains' &&
+      !skipEmptyPagesConfirm
+    ) {
+      setConfirmPublishWithoutPages(true);
+      return null;
     }
+    setConfirmPublishWithoutPages(false);
 
     const parsedPromoPrice = promoPriceInput.trim()
       ? Number(promoPriceInput.trim().replace(',', '.'))
@@ -1124,7 +1135,7 @@ export function AdminBookEditor({
     return results;
   };
 
-  const handleConvertPdfToPages = async () => {
+  const handleConvertPdfToPages = async (skipReplaceConfirm = false) => {
     if (isPaidLockedForActor) {
       onToast('تحويل صفحات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
       return;
@@ -1139,12 +1150,11 @@ export function AdminBookEditor({
     const saved = await ensureBookSavedBeforeUpload();
     if (!saved) return;
 
-    if (pages.length > 0) {
-      const ok = window.confirm(
-        `يحتوي هذا الكتاب حالياً على ${pages.length} صفحة مرفوعة. هل تريد استخراج صفحات PDF وحفظها/استبدالها بالترتيب نفسه؟`
-      );
-      if (!ok) return;
+    if (pages.length > 0 && !skipReplaceConfirm) {
+      setConfirmConvertReplace(true);
+      return;
     }
+    setConfirmConvertReplace(false);
 
     setConvertingPdf(true);
     cancelConvertRef.current = false;
@@ -1774,7 +1784,7 @@ export function AdminBookEditor({
       onToast('حذف صفحات الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
       return;
     }
-    if (!window.confirm(`هل تريد حذف الصفحة رقم ${page.pageNumber} نهائياً؟`)) return;
+    setPendingDeletePageId(null);
     try {
       await deleteBookPage(actor, form.id, page);
       const remaining = pages.filter((p) => p.id !== page.id);
@@ -1907,7 +1917,7 @@ export function AdminBookEditor({
       onToast('حذف فصول الكتب المدفوعة متاح للمالك الأساسي فقط.', 'error');
       return;
     }
-    if (!window.confirm(`حذف الفصل «${ch.title}» من الفهرس؟`)) return;
+    setPendingDeleteChapterId(null);
     try {
       await deleteBookChapter(actor, form.id, ch.id, ch.title);
       setChapters((prev) => prev.filter((c) => c.id !== ch.id));
@@ -1925,10 +1935,10 @@ export function AdminBookEditor({
   const shareUrl = form.id ? buildBookShareUrl(form.slug || form.id) : '';
 
   return (
-    <div className="space-y-6">
+    <div className="w-full max-w-full min-w-0 space-y-4 overflow-x-hidden sm:space-y-6">
       {/* Top sticky action bar */}
-      <div className="luxury-panel brass-hairline-top flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3.5 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="luxury-panel brass-hairline-top flex min-w-0 flex-col gap-3 rounded-2xl p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-3.5">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             onClick={onBack}
@@ -1937,29 +1947,30 @@ export function AdminBookEditor({
           >
             <ArrowRight className="h-4 w-4" />
           </button>
-          <div className="min-w-0">
-            <h2 className="truncate text-base font-bold text-[var(--ink)] sm:text-lg">
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-sm font-bold text-[var(--ink)] sm:text-lg">
               {isNew ? 'إضافة كتاب جديد' : `تعديل: ${form.title || form.id}`}
             </h2>
-            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
-              <span className="inline-flex items-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-0.5 font-medium text-[var(--ink)]">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--ink-muted)] sm:text-xs">
+              <span className="inline-flex shrink-0 items-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-0.5 font-medium text-[var(--ink)]">
                 {STATUS_LABELS_AR[form.status]}
               </span>
-              {form.id && <span dir="ltr">{form.id}</span>}
-              {pages.length > 0 && <span>• {pages.length} صفحة</span>}
+              {form.id && <span dir="ltr" className="truncate max-w-[160px] sm:max-w-none">{form.id}</span>}
+              {pages.length > 0 && <span className="shrink-0">• {pages.length} صفحة</span>}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {!isNew && (
             <button
               type="button"
               onClick={handleOpenPreview}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-xs font-medium text-[var(--ink)] transition hover:border-[var(--border-strong)]"
+              className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs font-medium text-[var(--ink)] transition hover:border-[var(--border-strong)] sm:flex-none sm:px-3.5"
             >
-              <Eye className="h-3.5 w-3.5" />
-              معاينة القارئ
+              <Eye className="h-3.5 w-3.5 shrink-0" />
+              <span className="sm:whitespace-nowrap">معاينة</span>
+              <span className="hidden sm:inline">القارئ</span>
             </button>
           )}
           {canEdit && (
@@ -1967,9 +1978,9 @@ export function AdminBookEditor({
               type="button"
               onClick={() => void handleSaveBook()}
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--accent)] transition hover:opacity-90 disabled:opacity-60"
+              className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent)] transition hover:opacity-90 disabled:opacity-60 sm:flex-none sm:whitespace-nowrap sm:px-3.5"
             >
-              <Save className="h-3.5 w-3.5" />
+              <Save className="h-3.5 w-3.5 shrink-0" />
               {saving ? 'جارٍ الحفظ...' : 'حفظ التغييرات'}
             </button>
           )}
@@ -1979,9 +1990,9 @@ export function AdminBookEditor({
                 type="button"
                 onClick={() => void handleSaveBook('published')}
                 disabled={saving}
-                className="admin-btn-primary"
+                className="admin-btn-primary w-full justify-center sm:w-auto sm:whitespace-nowrap"
               >
-                <BookOpen className="h-3.5 w-3.5" />
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
                 نشر في المكتبة
               </button>
             ) : (
@@ -1989,20 +2000,21 @@ export function AdminBookEditor({
                 type="button"
                 onClick={() => void handleSaveBook('draft')}
                 disabled={saving}
-                className="admin-btn"
+                className="admin-btn min-w-0 flex-1 justify-center sm:flex-none sm:whitespace-nowrap"
               >
                 إرجاع لمسودة
               </button>
             ))}
           {!isNew && canArchiveOrDelete && (
-            <>
+            <div className="flex shrink-0 items-center gap-1.5">
               {form.status !== 'archived' && (
                 <button
                   type="button"
                   onClick={() => void handleSaveBook('archived')}
                   disabled={saving}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] px-3 py-2 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-hairline)] text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
                   title="أرشفة الكتاب"
+                  aria-label="أرشفة الكتاب"
                 >
                   <Archive className="h-3.5 w-3.5" />
                 </button>
@@ -2010,18 +2022,48 @@ export function AdminBookEditor({
               <button
                 type="button"
                 onClick={() => onRequestDelete(form, pages.length, chapters.length)}
-                className="inline-flex items-center gap-1 rounded-xl border border-red-600/30 bg-red-500/8 px-3 py-2 text-xs text-red-700 hover:bg-red-500/15 dark:text-red-400"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-red-600/30 bg-red-500/8 text-xs text-red-700 hover:bg-red-500/15 dark:text-red-400"
                 title="حذف الكتاب"
+                aria-label="حذف الكتاب"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
-            </>
+            </div>
           )}
         </div>
       </div>
 
+      {confirmPublishWithoutPages && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-2xl border border-amber-600/35 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ink)] sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <span>هذا الكتاب لا يحتوي صفحات مرفوعة بعد. هل تريد نشره ككتاب متاح رغم ذلك؟</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSaveBook('published', true)}
+              className="rounded-xl bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-60"
+            >
+              تأكيد النشر
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmPublishWithoutPages(false)}
+              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-1.5 text-[11px] font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-[var(--border-hairline)] pb-2">
+      <div className="quiet-scroll flex w-full max-w-full min-w-0 gap-1.5 overflow-x-auto border-b border-[var(--border-hairline)] pb-2 sm:flex-wrap sm:gap-2">
         {(
           [
             { id: 'metadata', label: 'البيانات الأساسية', icon: FileText },
@@ -2037,13 +2079,13 @@ export function AdminBookEditor({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition sm:px-4 ${
                 active
                   ? 'bg-[var(--accent)] text-white shadow-sm'
                   : 'text-[var(--ink-muted)] hover:bg-[var(--surface-elevated)] hover:text-[var(--ink)]'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className="h-3.5 w-3.5 shrink-0" />
               {tab.label}
             </button>
           );
@@ -2052,10 +2094,10 @@ export function AdminBookEditor({
 
       {/* TAB 1: METADATA */}
       {activeTab === 'metadata' && (
-        <div className="grid gap-5 lg:grid-cols-3">
-          <div className="luxury-panel space-y-4 rounded-2xl p-5 lg:col-span-2">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
+        <div className="grid w-full min-w-0 gap-4 sm:gap-5 lg:grid-cols-3">
+          <div className="luxury-panel min-w-0 space-y-4 overflow-hidden rounded-2xl p-3.5 sm:p-5 lg:col-span-2">
+            <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   عنوان الكتاب *
                 </label>
@@ -2063,10 +2105,10 @@ export function AdminBookEditor({
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
                   placeholder="مثال: يبقى الأثر"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   العنوان الفرعي
                 </label>
@@ -2074,10 +2116,10 @@ export function AdminBookEditor({
                   value={form.subtitle}
                   onChange={(e) => setForm({ ...form, subtitle: e.target.value })}
                   placeholder="وصف مختصر يظهر أسفل العنوان"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   المعرّف البرمجي (Book ID / Slug) *
                 </label>
@@ -2096,7 +2138,7 @@ export function AdminBookEditor({
                   أحرف إنجليزية وأرقام وشرطة (-) فقط، ويُستخدم في الرابط المباشر للكتاب.
                 </p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   اسم المؤلف *
                 </label>
@@ -2143,7 +2185,7 @@ export function AdminBookEditor({
                   ) : null;
                 })()}
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   التصنيف
                 </label>
@@ -2151,7 +2193,7 @@ export function AdminBookEditor({
                   list="cms-categories-list"
                   value={form.category}
                   onChange={(e) => setForm({ ...form, category: e.target.value })}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
                 <datalist id="cms-categories-list">
                   {categories.map((c) => (
@@ -2172,7 +2214,7 @@ export function AdminBookEditor({
                   </p>
                 )}
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   دار النشر / الجهة
                 </label>
@@ -2197,38 +2239,38 @@ export function AdminBookEditor({
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div>
+            <div className="grid min-w-0 gap-4 sm:grid-cols-3">
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   سنة الإصدار
                 </label>
                 <input
                   value={form.year}
                   onChange={(e) => setForm({ ...form, year: e.target.value })}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   الطبعة
                 </label>
                 <input
                   value={form.edition}
                   onChange={(e) => setForm({ ...form, edition: e.target.value })}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   مدينة النشر
                 </label>
                 <input
                   value={form.city}
                   onChange={(e) => setForm({ ...form, city: e.target.value })}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div className="min-w-0 sm:col-span-2">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   الترقيم الدولي (ISBN) والباركود
                 </label>
@@ -2237,19 +2279,19 @@ export function AdminBookEditor({
                   value={form.isbn}
                   onChange={(e) => setForm({ ...form, isbn: e.target.value })}
                   placeholder="978-603-04-0000-0"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
                 {(() => {
                   const isbnInfo = normalizeIsbnToEan13(form.isbn);
                   return (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-3">
+                    <div className="mt-2.5 flex w-full min-w-0 flex-col items-start gap-3 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-3 sm:flex-row sm:flex-wrap sm:items-center">
                       {form.isbnBarcodeUrl ? (
-                        <div className="flex flex-col items-center gap-1.5">
+                        <div className="flex flex-col items-center gap-1.5 self-center sm:self-auto">
                           <div className="rounded-lg border border-black/10 bg-white p-1.5">
                             <img
                               src={form.isbnBarcodeUrl}
                               alt={`ISBN ${form.isbn}`}
-                              className="h-auto w-[148px] object-contain"
+                              className="h-auto w-[148px] max-w-full object-contain"
                             />
                           </div>
                           <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
@@ -2257,10 +2299,12 @@ export function AdminBookEditor({
                           </span>
                         </div>
                       ) : isbnInfo.ean13 ? (
-                        <IsbnBarcode isbn={form.isbn} compact showDownload />
+                        <div className="self-center sm:self-auto">
+                          <IsbnBarcode isbn={form.isbn} compact showDownload />
+                        </div>
                       ) : null}
 
-                      <div className="min-w-[180px] flex-1 space-y-2 text-[11px] text-[var(--ink-muted)]">
+                      <div className="w-full min-w-0 flex-1 space-y-2 text-[11px] text-[var(--ink-muted)] sm:w-auto">
                         {isbnInfo.ean13 && !form.isbnBarcodeUrl && (
                           <div className={isbnInfo.checkDigitOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'}>
                             {isbnInfo.wasConvertedFromIsbn10
@@ -2320,7 +2364,7 @@ export function AdminBookEditor({
                   );
                 })()}
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   رقم الإيداع
                 </label>
@@ -2328,17 +2372,17 @@ export function AdminBookEditor({
                   dir="ltr"
                   value={form.depositNumber}
                   onChange={(e) => setForm({ ...form, depositNumber: e.target.value })}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
                   اللغة
                 </label>
                 <select
                   value={form.language}
                   onChange={(e) => setForm({ ...form, language: e.target.value })}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 >
                   <option value="ar">العربية</option>
                   <option value="en">الإنجليزية</option>
@@ -2360,8 +2404,8 @@ export function AdminBookEditor({
             </div>
           </div>
 
-          <div className="space-y-5">
-            <div className="luxury-panel space-y-4 rounded-2xl p-5">
+          <div className="min-w-0 space-y-4 sm:space-y-5">
+            <div className="luxury-panel min-w-0 space-y-4 rounded-2xl p-3.5 sm:p-5">
               <h3 className="text-sm font-bold text-[var(--ink)]">النشر والعرض</h3>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--ink)]">
@@ -2384,8 +2428,8 @@ export function AdminBookEditor({
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid min-w-0 grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
                     الرقم التسلسلي
                   </label>
@@ -2394,10 +2438,10 @@ export function AdminBookEditor({
                     inputMode="numeric"
                     value={form.orderNumber}
                     onChange={(e) => setForm({ ...form, orderNumber: e.target.value })}
-                    className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
                     ترتيب الرف
                   </label>
@@ -2409,7 +2453,7 @@ export function AdminBookEditor({
                     onChange={(e) =>
                       setForm({ ...form, sortOrder: Math.max(0, Number(e.target.value) || 0) })
                     }
-                    className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                    className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
               </div>
@@ -2430,7 +2474,7 @@ export function AdminBookEditor({
 
               {/* Pricing: Free vs Paid */}
               <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]/70 p-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--ink)]">
                     تسعير الكتاب
                   </span>
@@ -2487,7 +2531,7 @@ export function AdminBookEditor({
 
                 {form.isPaid && (
                   <>
-                    <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
                         السعر
@@ -2546,61 +2590,61 @@ export function AdminBookEditor({
                   )}
               </div>
 
-              <label className="flex items-center gap-2.5 text-xs text-[var(--ink)]">
+              <label className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--ink)]">
                 <input
                   type="checkbox"
                   checked={form.featuredOnHome}
                   onChange={(e) => setForm({ ...form, featuredOnHome: e.target.checked })}
-                  className="h-4 w-4 accent-[var(--accent)]"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
                 />
-                إبراز الكتاب في الصفحة الرئيسية
+                <span className="min-w-0">إبراز الكتاب في الصفحة الرئيسية</span>
               </label>
 
-              <label className="flex items-center gap-2.5 text-xs text-[var(--ink)]">
+              <label className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--ink)]">
                 <input
                   type="checkbox"
                   checked={form.offlineEnabled}
                   disabled={!canEdit}
                   onChange={(e) => setForm({ ...form, offlineEnabled: e.target.checked })}
-                  className="h-4 w-4 accent-[var(--accent)]"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
                 />
-                إتاحة تحميل الكتاب للقراءة بدون إنترنت (Offline)
+                <span className="min-w-0">إتاحة تحميل الكتاب للقراءة بدون إنترنت (Offline)</span>
               </label>
 
-              <label className="flex items-center gap-2.5 text-xs text-[var(--ink)]">
+              <label className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--ink)]">
                 <input
                   type="checkbox"
                   checked={form.showPdfDownload !== false}
                   disabled={!canEdit}
                   onChange={(e) => setForm({ ...form, showPdfDownload: e.target.checked })}
-                  className="h-4 w-4 accent-[var(--accent)]"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
                 />
-                إظهار زر تحميل النسخة الكاملة (PDF) للزوار
+                <span className="min-w-0">إظهار زر تحميل النسخة الكاملة (PDF) للزوار</span>
               </label>
 
-              <label className="flex items-center gap-2.5 text-xs text-[var(--ink)]">
+              <label className="flex items-start gap-2.5 text-xs leading-relaxed text-[var(--ink)]">
                 <input
                   type="checkbox"
                   checked={form.showShareQr !== false}
                   disabled={!canEdit}
                   onChange={(e) => setForm({ ...form, showShareQr: e.target.checked })}
-                  className="h-4 w-4 accent-[var(--accent)]"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
                 />
-                إظهار أزرار المشاركة ورمز QR للزوار
+                <span className="min-w-0">إظهار أزرار المشاركة ورمز QR للزوار</span>
               </label>
             </div>
 
             {/* New Badge & Promotional Offer / Price Drop Duration Controls */}
-            <div className="luxury-panel space-y-4 rounded-2xl p-5">
+            <div className="luxury-panel min-w-0 space-y-4 rounded-2xl p-3.5 sm:p-5">
               <div className="flex items-center gap-2">
-                <Tag className="h-4 w-4 text-[var(--accent)]" />
+                <Tag className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                 <h3 className="text-sm font-bold text-[var(--ink)]">الشارات والعروض الترويجية</h3>
               </div>
 
               {/* "New" Badge */}
-              <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[var(--ink)]">
+              <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3 sm:p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-xs font-bold text-[var(--ink)]">
                     <input
                       type="checkbox"
                       disabled={!canEdit}
@@ -2650,9 +2694,9 @@ export function AdminBookEditor({
               </div>
 
               {/* Promotional Offer & Price Drop */}
-              <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[var(--ink)]">
+              <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3 sm:p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-xs font-bold text-[var(--ink)]">
                     <input
                       type="checkbox"
                       disabled={!canEdit || (Boolean(form.isPaid) && !canEditPricing)}
@@ -2741,8 +2785,8 @@ export function AdminBookEditor({
                       </div>
                     )}
 
-                    <div className="grid gap-2.5 sm:grid-cols-2">
-                      <div>
+                    <div className="grid min-w-0 gap-2.5 sm:grid-cols-2">
+                      <div className="min-w-0">
                         <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
                           بداية العرض (اختياري)
                         </label>
@@ -2757,7 +2801,7 @@ export function AdminBookEditor({
                           compact
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="mb-1 block text-[11px] text-[var(--ink-muted)]">
                           نهاية العرض (اختياري)
                         </label>
@@ -2778,8 +2822,8 @@ export function AdminBookEditor({
               </div>
             </div>
 
-            <div className="luxury-panel space-y-3.5 rounded-2xl p-5">
-              <div className="flex items-center justify-between gap-2">
+            <div className="luxury-panel min-w-0 space-y-3.5 rounded-2xl p-3.5 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-[var(--ink)]">الهوية اللونية للكتاب</h3>
                 {form.customColor && (
                   <button
@@ -2796,7 +2840,7 @@ export function AdminBookEditor({
               </div>
 
               {/* Expanded curated bookbinding palette */}
-              <div className="grid grid-cols-7 gap-2">
+              <div className="grid grid-cols-5 gap-2 sm:grid-cols-7">
                 {CURATED_BOOK_COLORS.map((swatch) => {
                   const activeHex = (form.customColor || THEME_PALETTES[form.themeKey].swatchHex).toLowerCase();
                   const selected = activeHex === swatch.hex.toLowerCase();
@@ -2947,11 +2991,11 @@ export function AdminBookEditor({
             </div>
 
             {shareUrl && (
-              <div className="luxury-panel rounded-2xl p-4 text-xs">
+              <div className="luxury-panel min-w-0 overflow-hidden rounded-2xl p-3.5 text-xs sm:p-4">
                 <div className="font-semibold text-[var(--ink)]">رابط المشاركة المباشر</div>
                 <div
                   dir="ltr"
-                  className="mt-1.5 truncate rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-[var(--ink-muted)]"
+                  className="mt-1.5 w-full min-w-0 truncate rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-[var(--ink-muted)]"
                 >
                   {shareUrl}
                 </div>
@@ -2963,10 +3007,10 @@ export function AdminBookEditor({
 
       {/* TAB 2: ASSETS */}
       {activeTab === 'assets' && (
-        <div className="grid gap-5 lg:grid-cols-2">
-          <div className="luxury-panel space-y-4 rounded-2xl p-5">
+        <div className="grid w-full min-w-0 gap-4 sm:gap-5 lg:grid-cols-2">
+          <div className="luxury-panel min-w-0 space-y-4 overflow-hidden rounded-2xl p-3.5 sm:p-5">
             <h3 className="text-sm font-bold text-[var(--ink)]">صورة الغلاف والمصغرة</h3>
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+            <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
               <div className="relative flex h-44 w-32 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)]">
                 {form.coverThumbUrl || form.coverUrl ? (
                   <>
@@ -3057,9 +3101,9 @@ export function AdminBookEditor({
                   })()
                 )}
               </div>
-              <div className="flex-1 space-y-3">
+              <div className="w-full min-w-0 flex-1 space-y-3">
                 <label
-                  className={`admin-btn-primary ${
+                  className={`admin-btn-primary w-full justify-center text-center sm:w-auto ${
                     coverUploadPct !== null ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
                   }`}
                 >
@@ -3131,7 +3175,7 @@ export function AdminBookEditor({
           </div>
 
           <div
-            className={`luxury-panel space-y-4 rounded-2xl p-5 transition ${
+            className={`luxury-panel min-w-0 space-y-4 overflow-hidden rounded-2xl p-3.5 transition sm:p-5 ${
               pdfDragActive ? 'ring-2 ring-[var(--accent)] bg-[var(--accent-soft)]/30' : ''
             }`}
             onDragOver={(e) => {
@@ -3167,14 +3211,14 @@ export function AdminBookEditor({
             {/* Drop zone & primary action */}
             <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-elevated)]/70 px-4 py-5 text-center">
               <FileText className="h-7 w-7 text-[var(--accent)] opacity-85" />
-              <div className="text-xs text-[var(--ink-muted)]">
+              <div className="max-w-full break-all text-xs text-[var(--ink-muted)]">
                 {lastPdfFileRef.current
                   ? `${lastPdfFileRef.current.name} (${formatBytesAr(lastPdfFileRef.current.size)})`
                   : 'يتم فحص نوع الملف وحجمه وبنيته (%PDF-) تلقائياً قبل الرفع'}
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="flex w-full flex-wrap items-center justify-center gap-2 sm:w-auto">
                 <label
-                  className={`admin-btn-primary cursor-pointer ${
+                  className={`admin-btn-primary w-full justify-center cursor-pointer sm:w-auto ${
                     pdfUploadState === 'uploading' ||
                     pdfUploadState === 'validating' ||
                     pdfUploadState === 'saving' ||
@@ -3248,7 +3292,7 @@ export function AdminBookEditor({
               pdfUploadState === 'paused' ||
               pdfUploadState === 'saving') && (
               <div className="space-y-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3">
-                <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ink)]">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-medium text-[var(--ink)]">
                   <span>
                     {pdfUploadState === 'validating' && 'جارٍ فحص ملف PDF وضغطه تلقائياً مع الحفاظ على الجودة...'}
                     {pdfUploadState === 'uploading' &&
@@ -3303,9 +3347,9 @@ export function AdminBookEditor({
             {/* Attached PDF summary & optional conversion to fast WebP FlipBook pages */}
             {(form.pdfUrl || form.pdfStoragePath || lastPdfFileRef.current) && (
               <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-[var(--ink)]">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="break-all font-semibold text-[var(--ink)] sm:truncate">
                       {form.pdfFilename || lastPdfFileRef.current?.name || 'ملف PDF مرفق'}
                     </div>
                     <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
@@ -3332,7 +3376,7 @@ export function AdminBookEditor({
                     )}
                     {canArchiveOrDelete && !isPaidLockedForActor && (form.pdfUrl || form.pdfStoragePath) && (
                       confirmRemovePdf ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             disabled={removingPdf}
@@ -3367,8 +3411,8 @@ export function AdminBookEditor({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5">
-                  <span className="text-[11px] text-[var(--ink-muted)]">
+                <div className="flex flex-col items-stretch gap-2.5 border-t border-[var(--border-hairline)] pt-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                  <span className="text-[11px] leading-relaxed text-[var(--ink-muted)] sm:flex-1">
                     يعرض القارئ ملف PDF تلقائياً، أو يمكنك تحويل صفحاته لصور WebP لأسرع تصفح وقراءة أوفلاين.
                   </span>
                   {convertingPdf ? (
@@ -3377,18 +3421,39 @@ export function AdminBookEditor({
                       onClick={() => {
                         cancelConvertRef.current = true;
                       }}
-                      className="rounded-lg border border-red-600/30 px-3 py-1.5 text-[11px] font-semibold text-red-700 dark:text-red-400"
+                      className="w-full rounded-lg border border-red-600/30 px-3 py-2 text-[11px] font-semibold text-red-700 sm:w-auto sm:py-1.5 dark:text-red-400"
                     >
                       إيقاف التحويل
                     </button>
+                  ) : confirmConvertReplace ? (
+                    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                      <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                        استبدال {pages.length} صفحة حالية؟
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isPaidLockedForActor}
+                        onClick={() => void handleConvertPdfToPages(true)}
+                        className="rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        تأكيد التحويل
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmConvertReplace(false)}
+                        className="rounded-lg border border-[var(--border-hairline)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
                       disabled={isPaidLockedForActor}
                       onClick={() => void handleConvertPdfToPages()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:py-1.5"
                     >
-                      <Layers className="h-3.5 w-3.5" />
+                      <Layers className="h-3.5 w-3.5 shrink-0" />
                       تحويل صفحات PDF إلى صور للقارئ
                     </button>
                   )}
@@ -3461,25 +3526,25 @@ export function AdminBookEditor({
 
       {/* TAB 3: PAGES */}
       {activeTab === 'pages' && (
-        <div className="space-y-5">
+        <div className="w-full min-w-0 space-y-5">
           {isPaidLockedForActor && (
             <div className="flex items-start gap-2.5 rounded-xl border border-amber-600/35 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ink)]">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-              <span>
+              <span className="min-w-0">
                 محتوى الكتاب المدفوع وملفاته (الصفحات والفهرس وPDF) متاحة للمالك الأساسي فقط. تم تعطيل الرفع والاستبدال والترتيب والحذف لحسابك، مع استمرار إمكانية تعديل البيانات الوصفية المسموحة.
               </span>
             </div>
           )}
-          <div className="luxury-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
-            <div className="space-y-1">
+          <div className="luxury-panel flex min-w-0 flex-col gap-3.5 rounded-2xl p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4 sm:p-5">
+            <div className="min-w-0 space-y-1">
               <h3 className="text-sm font-bold text-[var(--ink)]">
                 مدير صفحات الكتاب (يدعم أي عدد صفحات)
               </h3>
-              <p className="text-xs text-[var(--ink-muted)]">
+              <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
                 ارفع دفعة صور (JPG / PNG / WebP) وسيتم ترتيبها تلقائياً حسب الرقم وتوليد مصغرات WebP خفيفة.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-2.5">
               <label className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
                 العدد المتوقع:
                 <input
@@ -3488,15 +3553,15 @@ export function AdminBookEditor({
                   max={2000}
                   value={expectedPageCount}
                   onChange={(e) => setExpectedPageCount(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-1 text-center text-xs text-[var(--ink)]"
+                  className="w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2 py-1.5 text-center text-xs text-[var(--ink)] sm:py-1"
                 />
               </label>
               <label
-                className={`admin-btn-primary cursor-pointer ${
+                className={`admin-btn-primary w-full justify-center cursor-pointer sm:w-auto ${
                   batchUploading || isPaidLockedForActor ? 'pointer-events-none opacity-60' : ''
                 }`}
               >
-                <Upload className="h-3.5 w-3.5" />
+                <Upload className="h-3.5 w-3.5 shrink-0" />
                 رفع صفحات (متعدد)
                 <input
                   type="file"
@@ -3523,38 +3588,40 @@ export function AdminBookEditor({
               )}
               {pages.length > 0 && canArchiveOrDelete && !isPaidLockedForActor && (
                 confirmDeleteAllPages ? (
-                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-red-600/35 bg-red-500/10 px-3 py-1.5 text-xs">
+                  <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-red-600/35 bg-red-500/10 px-3 py-2 text-xs sm:w-auto sm:justify-start sm:py-1.5">
                     <span className="font-semibold text-red-800 dark:text-red-300">
                       حذف جميع الصفحات ({pages.length}) نهائياً؟
                     </span>
-                    <button
-                      type="button"
-                      disabled={deletingAllPages}
-                      onClick={() => void handleDeleteAllPages()}
-                      className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
-                    >
-                      {deletingAllPages
-                        ? `جارٍ الحذف (${deletePagesProgress?.done ?? 0}/${deletePagesProgress?.total ?? pages.length})`
-                        : 'نعم، احذف الكل'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingAllPages}
-                      onClick={() => setConfirmDeleteAllPages(false)}
-                      className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-60"
-                    >
-                      إلغاء
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={deletingAllPages}
+                        onClick={() => void handleDeleteAllPages()}
+                        className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
+                      >
+                        {deletingAllPages
+                          ? `جارٍ الحذف (${deletePagesProgress?.done ?? 0}/${deletePagesProgress?.total ?? pages.length})`
+                          : 'نعم، احذف الكل'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingAllPages}
+                        onClick={() => setConfirmDeleteAllPages(false)}
+                        className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-60"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <button
                     type="button"
                     disabled={batchUploading || convertingPdf || deletingAllPages}
                     onClick={() => setConfirmDeleteAllPages(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-red-600/35 bg-red-500/8 px-3 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-red-600/35 bg-red-500/8 px-3 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto dark:text-red-400"
                     title="حذف جميع صفحات الكتاب"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
                     {deletingAllPages
                       ? `جارٍ حذف الصفحات (${deletePagesProgress?.done ?? 0}/${deletePagesProgress?.total ?? pages.length})`
                       : `حذف جميع الصفحات (${pages.length})`}
@@ -3595,7 +3662,7 @@ export function AdminBookEditor({
                     key={q.id}
                     className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs"
                   >
-                    <span className="truncate text-[var(--ink)]">
+                    <span className="min-w-0 flex-1 truncate text-[var(--ink)]">
                       ص {q.pageNumber} — {q.fileName}
                     </span>
                     <div className="flex shrink-0 items-center gap-2">
@@ -3632,11 +3699,11 @@ export function AdminBookEditor({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+            <div className="grid w-full min-w-0 grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
               {pages.map((page, idx) => (
                 <div
                   key={page.id}
-                  className="luxury-panel group overflow-hidden rounded-xl border border-[var(--border-hairline)]"
+                  className="luxury-panel group min-w-0 overflow-hidden rounded-xl border border-[var(--border-hairline)]"
                 >
                   <button
                     type="button"
@@ -3654,59 +3721,85 @@ export function AdminBookEditor({
                       {page.pageNumber}
                     </span>
                   </button>
-                  <div className="flex items-center justify-between border-t border-[var(--border-hairline)] px-1.5 py-1">
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        disabled={idx === 0 || isPaidLockedForActor}
-                        onClick={() => void handleMovePage(idx, -1)}
-                        className="rounded p-1 text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30"
-                        title="تقديم"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === pages.length - 1 || isPaidLockedForActor}
-                        onClick={() => void handleMovePage(idx, 1)}
-                        className="rounded p-1 text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30"
-                        title="تأخير"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-0.5">
-                      <label
-                        className={`rounded p-1 text-[var(--ink-muted)] ${
-                          isPaidLockedForActor
-                            ? 'pointer-events-none opacity-30'
-                            : 'cursor-pointer hover:text-[var(--accent)]'
-                        }`}
-                        title="استبدال الصورة"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        <input
-                          type="file"
-                          disabled={isPaidLockedForActor}
-                          accept="image/jpeg,image/png,image/webp"
-                          className="hidden"
-                          onChange={(e) => {
-                            void handleReplaceSinglePage(page, e.target.files?.[0]);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                      {canArchiveOrDelete && !isPaidLockedForActor && (
+                  <div className="border-t border-[var(--border-hairline)] px-1.5 py-1.5 sm:py-1">
+                    {pendingDeletePageId === page.id ? (
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 py-0.5">
                         <button
                           type="button"
                           onClick={() => void handleDeleteSinglePage(page)}
-                          className="rounded p-1 text-[var(--ink-muted)] hover:text-red-600"
-                          title="حذف الصفحة"
+                          className="rounded bg-red-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-red-700"
+                          aria-label={`تأكيد حذف الصفحة ${page.pageNumber}`}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          تأكيد
                         </button>
-                      )}
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeletePageId(null)}
+                          className="rounded border border-[var(--border-hairline)] px-2 py-1 text-[10px] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-0.5">
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0 || isPaidLockedForActor}
+                            onClick={() => void handleMovePage(idx, -1)}
+                            className="rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30 sm:p-1"
+                            title="تقديم"
+                            aria-label={`تقديم الصفحة ${page.pageNumber}`}
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === pages.length - 1 || isPaidLockedForActor}
+                            onClick={() => void handleMovePage(idx, 1)}
+                            className="rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-30 sm:p-1"
+                            title="تأخير"
+                            aria-label={`تأخير الصفحة ${page.pageNumber}`}
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-0.5">
+                          <label
+                            className={`rounded p-1.5 text-[var(--ink-muted)] sm:p-1 ${
+                              isPaidLockedForActor
+                                ? 'pointer-events-none opacity-30'
+                                : 'cursor-pointer hover:text-[var(--accent)]'
+                            }`}
+                            title="استبدال الصورة"
+                            aria-label={`استبدال الصفحة ${page.pageNumber}`}
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            <input
+                              type="file"
+                              disabled={isPaidLockedForActor}
+                              accept="image/jpeg,image/png,image/webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                void handleReplaceSinglePage(page, e.target.files?.[0]);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {canArchiveOrDelete && !isPaidLockedForActor && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeletePageId(page.id)}
+                              className="rounded p-1.5 text-[var(--ink-muted)] hover:text-red-600 sm:p-1"
+                              title="حذف الصفحة"
+                              aria-label={`حذف الصفحة ${page.pageNumber}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -3717,21 +3810,21 @@ export function AdminBookEditor({
 
       {/* TAB 4: CHAPTERS */}
       {activeTab === 'chapters' && (
-        <div className="space-y-4">
+        <div className="w-full min-w-0 space-y-4">
           {isPaidLockedForActor && (
             <div className="flex items-start gap-2.5 rounded-xl border border-amber-600/35 bg-amber-500/10 px-4 py-3 text-xs text-[var(--ink)]">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-              <span>
+              <span className="min-w-0">
                 إدارة فصول وفهرس الكتب المدفوعة متاحة للمالك الأساسي فقط. تم تعطيل الإضافة والتعديل والحذف لحسابك.
               </span>
             </div>
           )}
-          <div className="grid gap-5 lg:grid-cols-3">
-            <div className="luxury-panel space-y-4 rounded-2xl p-5">
+          <div className="grid w-full min-w-0 gap-4 sm:gap-5 lg:grid-cols-3">
+            <div className="luxury-panel min-w-0 space-y-4 overflow-hidden rounded-2xl p-3.5 sm:p-5">
               <h3 className="text-sm font-bold text-[var(--ink)]">
                 {editingChapterId ? 'تعديل فصل' : 'إضافة فصل جديد للفهرس'}
               </h3>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
                   عنوان الفصل *
                 </label>
@@ -3740,11 +3833,11 @@ export function AdminBookEditor({
                   value={chapterTitle}
                   onChange={(e) => setChapterTitle(e.target.value)}
                   placeholder="مثال: البدايات الأولى"
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid min-w-0 grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
                   رقم صفحة الملف
                 </label>
@@ -3755,10 +3848,10 @@ export function AdminBookEditor({
                   disabled={isPaidLockedForActor}
                   value={chapterPdfPage}
                   onChange={(e) => setChapterPdfPage(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink)]">
                   الصفحة المطبوعة
                 </label>
@@ -3769,7 +3862,7 @@ export function AdminBookEditor({
                   disabled={isPaidLockedForActor}
                   value={chapterPrintedPage}
                   onChange={(e) => setChapterPrintedPage(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
             </div>
@@ -3817,7 +3910,7 @@ export function AdminBookEditor({
             </div>
           </div>
 
-          <div className="luxury-panel rounded-2xl p-5 lg:col-span-2">
+          <div className="luxury-panel min-w-0 rounded-2xl p-3.5 sm:p-5 lg:col-span-2">
             <h3 className="mb-4 text-sm font-bold text-[var(--ink)]">
               عناصر الفهرس ({chapters.length})
             </h3>
@@ -3830,18 +3923,18 @@ export function AdminBookEditor({
                 {chapters.map((ch, idx) => (
                   <div
                     key={ch.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3.5 py-2.5"
+                    className="flex flex-col gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-3.5"
                   >
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-[var(--ink)]">
+                    <div className="min-w-0 flex-1">
+                      <div className="break-words text-sm font-medium text-[var(--ink)] sm:truncate">
                         {ch.title}
                       </div>
-                      <div className="text-[11px] text-[var(--ink-muted)]">
+                      <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
                         صفحة الملف: {ch.pdfPage}
                         {ch.printedPage > 0 ? ` • المطبوعة: ${ch.printedPage}` : ''}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex flex-wrap shrink-0 items-center justify-end gap-1 border-t border-[var(--border-hairline)] pt-1.5 sm:flex-nowrap sm:border-t-0 sm:pt-0">
                       <button
                         type="button"
                         disabled={idx === 0 || isPaidLockedForActor}
@@ -3872,15 +3965,36 @@ export function AdminBookEditor({
                       >
                         تعديل
                       </button>
-                      {canArchiveOrDelete && !isPaidLockedForActor && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteChapter(ch)}
-                          className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
+                      {canArchiveOrDelete && !isPaidLockedForActor &&
+                        (pendingDeleteChapterId === ch.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteChapter(ch)}
+                              className="rounded-lg bg-red-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-red-700"
+                              aria-label={`تأكيد حذف الفصل ${ch.title}`}
+                            >
+                              تأكيد
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteChapterId(null)}
+                              className="rounded-lg border border-[var(--border-hairline)] px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteChapterId(ch.id)}
+                            className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:text-red-600"
+                            title="حذف الفصل"
+                            aria-label={`حذف الفصل ${ch.title}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ))}
                     </div>
                   </div>
                 ))}
@@ -3897,10 +4011,11 @@ export function AdminBookEditor({
           className="fixed inset-0 z-[95] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
           onClick={() => setPreviewPage(null)}
         >
-          <div className="relative max-h-[90vh] max-w-3xl" onClick={(e) => e.stopPropagation()}>
+          <div className="relative max-h-[90dvh] w-full max-w-3xl" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={() => setPreviewPage(null)}
+              aria-label="إغلاق المعاينة"
               className="icon-btn absolute left-3 top-3 h-9 w-9 rounded-full bg-black/60 text-white"
             >
               <X className="h-4 w-4" />
@@ -3908,9 +4023,9 @@ export function AdminBookEditor({
             <img
               src={previewPage.imageUrl}
               alt={`صفحة ${previewPage.pageNumber}`}
-              className="max-h-[85vh] rounded-xl object-contain shadow-2xl"
+              className="mx-auto max-h-[82dvh] max-w-full rounded-xl object-contain shadow-2xl"
             />
-            <div className="mt-2 text-center text-xs text-white/80">
+            <div className="mt-2 truncate px-2 text-center text-xs text-white/80">
               صفحة {previewPage.pageNumber} — {previewPage.fileName}
             </div>
           </div>

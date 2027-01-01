@@ -656,8 +656,7 @@ async function isAuthorizedAdmin(
     return false;
   }
 
-  const status =
-    getStringField(roleRes.data, 'status') || 'active';
+  const status = getStringField(roleRes.data, 'status');
 
   const role = getStringField(roleRes.data, 'role');
 
@@ -710,15 +709,9 @@ async function signOAuthState(
   return bytesToBase64Url(new Uint8Array(signature));
 }
 
-async function verifyOAuthStateSignature(
-  payload: string,
-  signature: string,
-  secret: string
-): Promise<boolean> {
-  const expected = await signOAuthState(payload, secret);
-
-  const a = new TextEncoder().encode(expected);
-  const b = new TextEncoder().encode(signature);
+function constantTimeEqual(left: string, right: string): boolean {
+  const a = new TextEncoder().encode(left);
+  const b = new TextEncoder().encode(right);
 
   if (a.length !== b.length) return false;
 
@@ -730,6 +723,15 @@ async function verifyOAuthStateSignature(
   }
 
   return difference === 0;
+}
+
+async function verifyOAuthStateSignature(
+  payload: string,
+  signature: string,
+  secret: string
+): Promise<boolean> {
+  const expected = await signOAuthState(payload, secret);
+  return constantTimeEqual(expected, signature);
 }
 
 function createGoogleAuthorizationUrl(
@@ -1080,6 +1082,10 @@ async function handleGoogleOAuthCallback(
   req: Request,
   env: WorkerEnv
 ): Promise<Response> {
+  if (req.method !== 'GET') {
+    return htmlResponse(405, '<h2>طريقة الطلب غير مسموح بها.</h2>');
+  }
+
   const url = new URL(req.url);
 
   const code = url.searchParams.get('code') || '';
@@ -1155,7 +1161,8 @@ async function handleGoogleOAuthCallback(
 
   if (
     !cookieNonce ||
-    cookieNonce !== stateData.nonce ||
+    typeof stateData.nonce !== 'string' ||
+    !constantTimeEqual(cookieNonce, stateData.nonce) ||
     !stateData.uid ||
     !stateData.issuedAt ||
     Date.now() - stateData.issuedAt > OAUTH_STATE_TTL_MS ||
@@ -1418,13 +1425,19 @@ function createMimeMessage(
 ): string {
   const boundary = `boundary_${crypto.randomUUID().replace(/-/g, '')}`;
 
-  const encodedSubject = `=?UTF-8?B?${utf8ToBase64(subject)}?=`;
+  const safeTo = to.replace(/[\r\n]+/g, '').trim();
+  const safeSubject = subject.replace(/[\r\n]+/g, ' ').trim();
+  if (!EMAIL_RE.test(safeTo)) {
+    throw new Error('Invalid recipient email address.');
+  }
+
+  const encodedSubject = `=?UTF-8?B?${utf8ToBase64(safeSubject)}?=`;
 
   const textBase64 = wrapBase64(utf8ToBase64(text));
   const htmlBase64 = wrapBase64(utf8ToBase64(html));
 
   return [
-    `To: ${to}`,
+    `To: ${safeTo}`,
     `Subject: ${encodedSubject}`,
     'MIME-Version: 1.0',
     `Content-Type: multipart/alternative; boundary="${boundary}"`,

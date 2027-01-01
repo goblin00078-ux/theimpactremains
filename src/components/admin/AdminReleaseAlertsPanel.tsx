@@ -346,7 +346,7 @@ export function AdminReleaseAlertsPanel({
     a.href = url;
     a.download = `athar-release-subscribers-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (

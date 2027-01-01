@@ -58,21 +58,24 @@ export function useOfflinePack(
   const [supported, setSupported] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
 
-  const checkCachedCount = useCallback(async () => {
+  const checkCachedCount = useCallback(async (isCancelled?: () => boolean) => {
     if (typeof window === 'undefined' || !('caches' in window)) {
-      setSupported(false);
+      if (!isCancelled?.()) setSupported(false);
       return 0;
     }
     if (!totalPages || !pageUrlFn) {
-      setDownloaded(0);
-      setThumbsReady(false);
-      setStatus('idle');
+      if (!isCancelled?.()) {
+        setDownloaded(0);
+        setThumbsReady(false);
+        setStatus('idle');
+      }
       return 0;
     }
     try {
       const cache = await caches.open(cacheName);
       let count = 0;
       for (let p = 1; p <= totalPages; p++) {
+        if (isCancelled?.()) return count;
         const hit = await cache.match(pageUrlFn(p));
         if (hit) count++;
       }
@@ -80,6 +83,7 @@ export function useOfflinePack(
       if (thumbUrlFn) {
         const thumbsCache = await caches.open(thumbsCacheName);
         for (let p = 1; p <= totalPages; p++) {
+          if (isCancelled?.()) return count;
           const hit = await thumbsCache.match(thumbUrlFn(p));
           if (!hit) {
             allThumbs = false;
@@ -87,9 +91,11 @@ export function useOfflinePack(
           }
         }
       }
-      setDownloaded(count);
-      setThumbsReady(allThumbs);
-      setStatus(count >= totalPages && allThumbs ? 'ready' : 'idle');
+      if (!isCancelled?.()) {
+        setDownloaded(count);
+        setThumbsReady(allThumbs);
+        setStatus(count >= totalPages && allThumbs ? 'ready' : 'idle');
+      }
       return count;
     } catch {
       return 0;
@@ -97,8 +103,10 @@ export function useOfflinePack(
   }, [cacheName, thumbsCacheName, totalPages, pageUrlFn, thumbUrlFn]);
 
   useEffect(() => {
-    void checkCachedCount();
+    let cancelled = false;
+    void checkCachedCount(() => cancelled);
     return () => {
+      cancelled = true;
       abortRef.current?.abort();
     };
   }, [checkCachedCount]);

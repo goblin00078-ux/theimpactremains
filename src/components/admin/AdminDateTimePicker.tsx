@@ -265,7 +265,7 @@ export function AdminDateTimePicker({
     placeholder || (mode === 'date' ? 'اختر التاريخ' : 'اختر التاريخ والوقت');
 
   return (
-    <div ref={containerRef} className="relative w-full">
+    <div ref={containerRef} className="relative w-full min-w-0">
       <button
         id={id}
         type="button"

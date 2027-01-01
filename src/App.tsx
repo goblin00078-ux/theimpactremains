@@ -2831,6 +2831,7 @@ function ReaderApp() {
             authorProfile={activeAuthorProfile}
             watermarkEnabled={Boolean(prefs.watermarkEnabled)}
             offlineBlocked={Boolean(activeBook?.isPaid && isBookLockedForCurrentUser(activeBook))}
+            isPaidUnlocked={Boolean(activeBook?.isPaid && !isBookLockedForCurrentUser(activeBook))}
             canDownloadPdf={!user || (purchaseAccessReady && customerAllowDownload && !customerSuspended)}
             downloadRestrictedByAdmin={Boolean(user && purchaseAccessReady && (!customerAllowDownload || customerSuspended))}
             onToggleWatermark={handleToggleWatermark}

@@ -123,7 +123,7 @@ export function AdminAuditLogsPanel({
     a.href = url;
     a.download = `athar-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleExecuteDelete = async () => {

@@ -53,18 +53,18 @@ export function IsbnBarcode({
     a.href = url;
     a.download = `isbn-${barData.ean13}.svg`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
-    <div className={`inline-flex flex-col items-center gap-1.5 ${className}`}>
+    <div className={`inline-flex max-w-full flex-col items-center gap-1.5 ${className}`}>
       <div
         dir="ltr"
-        className="inline-flex items-center rounded-lg border border-black/10 bg-white p-1.5 shadow-2xs"
+        className="inline-flex max-w-full items-center rounded-lg border border-black/10 bg-white p-1.5 shadow-2xs"
       >
         <svg
           viewBox="0 0 116 64"
-          className={compact ? 'h-auto w-[138px] select-none' : 'h-auto w-[184px] select-none'}
+          className={compact ? 'h-auto w-[138px] max-w-full select-none' : 'h-auto w-[184px] max-w-full select-none'}
           role="img"
           aria-label={`باركود ISBN ${barData.ean13}`}
         >

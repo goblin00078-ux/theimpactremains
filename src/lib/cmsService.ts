@@ -1725,6 +1725,7 @@ export async function generateWebpThumbnail(
   quality: number = 0.82
 ): Promise<Blob> {
   const objectUrl = URL.createObjectURL(file);
+  let canvas: HTMLCanvasElement | null = null;
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
@@ -1737,25 +1738,30 @@ export async function generateWebpThumbnail(
     const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
     const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
 
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('تعذر تجهيز Canvas.');
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
+    const targetCanvas = canvas;
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/webp', quality)
+      targetCanvas.toBlob(resolve, 'image/webp', quality)
     );
     if (blob) return blob;
 
     // Fallback to JPEG if WebP encoding unsupported
     const jpegBlob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/jpeg', 0.84)
+      targetCanvas.toBlob(resolve, 'image/jpeg', 0.84)
     );
     if (!jpegBlob) throw new Error('تعذر ضغط الصورة المصغرة.');
     return jpegBlob;
   } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     URL.revokeObjectURL(objectUrl);
   }
 }

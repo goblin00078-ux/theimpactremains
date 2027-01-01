@@ -817,11 +817,13 @@ export function LibraryView({
                   className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-black/22 to-transparent"
                 />
                 {(() => {
+                  const isUnlocked = isBookPaidUnlocked(primaryBook);
                   const showNew = isNewBadgeActive(primaryBook);
                   const priceInfo = getEffectiveBookPrice(primaryBook);
+                  const showPromo = priceInfo.promoActive && !isUnlocked;
                   return (
                     <>
-                      {(showNew || priceInfo.promoActive) && (
+                      {(showNew || showPromo) && (
                         <div className="pointer-events-none absolute right-2 top-2 z-20 flex flex-col items-end gap-1">
                           {showNew && (
                             <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300/70 bg-emerald-700/95 px-2 py-0.5 text-[10px] font-bold text-white shadow-md backdrop-blur-xs">
@@ -829,7 +831,7 @@ export function LibraryView({
                               جديد
                             </span>
                           )}
-                          {priceInfo.promoActive && (
+                          {showPromo && (
                             <span className="inline-flex items-center gap-1 rounded-md border border-rose-300/70 bg-rose-700/95 px-2 py-0.5 text-[10px] font-bold text-white shadow-md backdrop-blur-xs">
                               <Tag className="h-2.5 w-2.5 shrink-0" />
                               {priceInfo.promoLabel}
@@ -849,13 +851,13 @@ export function LibraryView({
                             </span>
                           )}
                         </span>
-                      ) : isBookPaidUnlocked(primaryBook) ? (
+                      ) : isUnlocked ? (
                         <span className="absolute left-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-emerald-400/70 bg-emerald-950/90 px-2 py-0.5 text-[10px] font-bold text-emerald-200 shadow-md backdrop-blur-xs">
                           <Unlock className="h-2.5 w-2.5 shrink-0" />
                           مُتاح لك
                         </span>
                       ) : null}
-                      {priceInfo.promoActive && priceInfo.remainingLabelAr && (
+                      {showPromo && priceInfo.remainingLabelAr && (
                         <span className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-center justify-center gap-1 bg-rose-950/88 py-1 text-[9px] font-semibold text-rose-100 backdrop-blur-xs">
                           <Clock className="h-2.5 w-2.5 shrink-0" />
                           {priceInfo.remainingLabelAr}
@@ -968,18 +970,20 @@ export function LibraryView({
                         className="pointer-events-none absolute inset-y-0 right-0 w-2.5 bg-gradient-to-l from-black/26 to-transparent"
                       />
                       {(() => {
+                        const isUnlocked = isBookPaidUnlocked(book);
                         const showNew = isNewBadgeActive(book);
                         const priceInfo = getEffectiveBookPrice(book);
+                        const showPromo = priceInfo.promoActive && !isUnlocked;
                         return (
                           <>
-                            {(showNew || priceInfo.promoActive) && (isCenter || dist === 1) && (
+                            {(showNew || showPromo) && (isCenter || dist === 1) && (
                               <div className="pointer-events-none absolute right-1 top-1 z-20 flex max-w-[48%] flex-col items-end gap-0.5 sm:right-1.5 sm:top-1.5">
                                 {showNew && (
                                   <span className="inline-flex max-w-full items-center truncate rounded border border-emerald-300/70 bg-emerald-700/95 px-1 py-0.5 text-[7.5px] font-bold leading-none text-white shadow backdrop-blur-xs sm:px-1.5 sm:text-[8.5px]">
                                     جديد
                                   </span>
                                 )}
-                                {priceInfo.promoActive && (
+                                {showPromo && (
                                   <span className="inline-flex max-w-full items-center truncate rounded border border-rose-300/70 bg-rose-700/95 px-1 py-0.5 text-[7.5px] font-bold leading-none text-white shadow backdrop-blur-xs sm:px-1.5 sm:text-[8.5px]">
                                     {priceInfo.promoLabel}
                                   </span>
@@ -998,13 +1002,13 @@ export function LibraryView({
                                   </span>
                                 )}
                               </span>
-                            ) : isBookPaidUnlocked(book) ? (
+                            ) : isUnlocked ? (
                               <span className="absolute left-1 top-1 z-20 inline-flex max-w-[48%] items-center gap-0.5 truncate rounded border border-emerald-400/70 bg-emerald-950/90 px-1 py-0.5 text-[7.5px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs sm:left-1.5 sm:top-1.5 sm:px-1.5 sm:text-[9px]">
                                 <Unlock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
                                 مُتاح
                               </span>
                             ) : null}
-                            {isCenter && priceInfo.promoActive && priceInfo.remainingLabelAr && (
+                            {isCenter && showPromo && priceInfo.remainingLabelAr && (
                               <span className="pointer-events-none absolute inset-x-0 bottom-0 z-20 truncate bg-rose-950/88 px-1 py-0.5 text-center text-[7px] font-semibold text-rose-100 backdrop-blur-xs sm:text-[8px]">
                                 {priceInfo.remainingLabelAr}
                               </span>
@@ -1419,18 +1423,20 @@ export function LibraryView({
                                           )}
                                         />
                                         {(() => {
+                                          const isUnlocked = isBookPaidUnlocked(book);
                                           const showNew = isNewBadgeActive(book);
                                           const priceInfo = getEffectiveBookPrice(book);
+                                          const showPromo = priceInfo.promoActive && !isUnlocked;
                                           return (
                                             <>
-                                              {(showNew || priceInfo.promoActive) && (
+                                              {(showNew || showPromo) && (
                                                 <div className="pointer-events-none absolute right-0.5 top-0.5 z-20 flex max-w-[48%] flex-col items-end gap-0.5 sm:right-1 sm:top-1">
                                                   {showNew && (
                                                     <span className="inline-flex max-w-full items-center truncate rounded border border-emerald-300/70 bg-emerald-700/95 px-1 py-0.5 text-[7px] font-bold leading-none text-white shadow sm:px-1.5 sm:text-[8.5px]">
                                                       جديد
                                                     </span>
                                                   )}
-                                                  {priceInfo.promoActive && (
+                                                  {showPromo && (
                                                     <span className="inline-flex max-w-full items-center truncate rounded border border-rose-300/70 bg-rose-700/95 px-1 py-0.5 text-[7px] font-bold leading-none text-white shadow sm:px-1.5 sm:text-[8.5px]">
                                                       {priceInfo.promoLabel}
                                                     </span>
@@ -1449,13 +1455,13 @@ export function LibraryView({
                                                     </span>
                                                   )}
                                                 </span>
-                                              ) : isBookPaidUnlocked(book) ? (
+                                              ) : isUnlocked ? (
                                                 <span className="absolute left-0.5 top-0.5 z-20 inline-flex max-w-[48%] items-center gap-0.5 truncate rounded border border-emerald-400/70 bg-emerald-950/90 px-1 py-0.5 text-[7px] font-bold leading-none text-emerald-200 shadow backdrop-blur-xs sm:left-1 sm:top-1 sm:px-1.5 sm:text-[9px]">
                                                   <Unlock className="h-2 w-2 shrink-0 sm:h-2.5 sm:w-2.5" />
                                                   مُتاح
                                                 </span>
                                               ) : null}
-                                              {priceInfo.promoActive && priceInfo.remainingLabelAr && (
+                                              {showPromo && priceInfo.remainingLabelAr && (
                                                 <span className="pointer-events-none absolute inset-x-0 bottom-0 z-20 truncate bg-rose-950/88 px-1 py-0.5 text-center text-[6.5px] font-semibold text-rose-100 sm:text-[8px]">
                                                   {priceInfo.remainingLabelAr}
                                                 </span>
