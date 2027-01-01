@@ -60,6 +60,7 @@ export function AdminAuthorsPanel({
   const [name, setName] = useState('');
   const [bio, setBio] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
+  const [photoStoragePath, setPhotoStoragePath] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [syncBooks, setSyncBooks] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -105,6 +106,7 @@ export function AdminAuthorsPanel({
     setName('');
     setBio('');
     setPhotoUrl('');
+    setPhotoStoragePath('');
     setWhatsappNumber('');
     setSyncBooks(true);
     setFormError(null);
@@ -116,6 +118,7 @@ export function AdminAuthorsPanel({
     setName(author.name);
     setBio(author.bio);
     setPhotoUrl(author.photoUrl);
+    setPhotoStoragePath(author.photoStoragePath || '');
     setWhatsappNumber(author.whatsappNumber || '');
     setSyncBooks(true);
     setFormError(null);
@@ -153,6 +156,7 @@ export function AdminAuthorsPanel({
       );
       const result = await handle.promise;
       setPhotoUrl(result.downloadUrl);
+      setPhotoStoragePath(result.storagePath);
       onToast(
         `تم رفع صورة المؤلف ${formatCompressionStatsAr(compressed)}.`,
         'success'
@@ -187,7 +191,7 @@ export function AdminAuthorsPanel({
     setFormError(null);
     try {
       const targetId = editing?.id || `author-${Date.now()}`;
-      const previousPhotoUrl = editing?.photoUrl || '';
+      const previousPhotoUrl = editing?.photoStoragePath || editing?.photoUrl || '';
       const res = await saveAuthor(
         actor,
         {
@@ -195,6 +199,7 @@ export function AdminAuthorsPanel({
           name: cleanName,
           bio: bio.trim(),
           photoUrl: cleanUrl,
+          photoStoragePath,
           whatsappNumber: cleanWhatsApp,
         },
         !editing,
@@ -202,8 +207,9 @@ export function AdminAuthorsPanel({
           ? { previousName: editing.name, syncBooks, books }
           : undefined
       );
-      if (previousPhotoUrl && previousPhotoUrl !== cleanUrl) {
-        const cleanup = await cleanupReplacedAuthorPhotoUrl(actor, previousPhotoUrl, cleanUrl);
+      const nextPhotoReference = photoStoragePath || cleanUrl;
+      if (previousPhotoUrl && previousPhotoUrl !== nextPhotoReference) {
+        const cleanup = await cleanupReplacedAuthorPhotoUrl(actor, previousPhotoUrl, nextPhotoReference);
         if (!cleanup.deleted && !cleanup.skipped) {
           onToast('تم حفظ بيانات المؤلف، لكن تعذر حذف الصورة القديمة من التخزين.', 'info');
         }
@@ -242,7 +248,7 @@ export function AdminAuthorsPanel({
     setPendingDeleteId(null);
     setDeletingId(author.id);
     try {
-      const photoCleanup = await deleteAuthor(actor, author.id, author.name, author.photoUrl);
+      const photoCleanup = await deleteAuthor(actor, author.id, author.name, author.photoStoragePath || author.photoUrl);
       if (editing?.id === author.id) resetForm();
       await onRefresh();
       if (photoCleanup && !photoCleanup.deleted && !photoCleanup.skipped) {
@@ -330,7 +336,7 @@ export function AdminAuthorsPanel({
                 {photoUrl && canEdit && (
                   <button
                     type="button"
-                    onClick={() => setPhotoUrl('')}
+                    onClick={() => { setPhotoUrl(''); setPhotoStoragePath(''); }}
                     className="rounded-lg px-2 py-1.5 text-[11px] font-medium text-red-600 hover:bg-red-500/10"
                   >
                     إزالة
@@ -346,7 +352,7 @@ export function AdminAuthorsPanel({
             <input
               dir="ltr"
               value={photoUrl}
-              onChange={(e) => setPhotoUrl(e.target.value)}
+              onChange={(e) => { setPhotoUrl(e.target.value); setPhotoStoragePath(''); }}
               disabled={!canEdit}
               placeholder="https://..."
               className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
