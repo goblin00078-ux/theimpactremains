@@ -109,6 +109,9 @@ export interface LibraryBookEntry {
   totalPages?: number;
   printedPagesCount?: number;
   coverThumbUrl?: string;
+  /** Canonical private Supabase path used to renew the catalog cover URL. */
+  coverStoragePath?: string;
+  coverThumbStoragePath?: string;
   wordmarkDarkUrl?: string;
   wordmarkLightUrl?: string;
   tableOfContents?: ChapterEntry[];
@@ -234,6 +237,8 @@ export interface CmsAuthorRecord {
   name: string;
   bio: string;
   photoUrl: string;
+  /** Canonical private Supabase path; photoUrl remains for legacy/external images and hydrated display URLs. */
+  photoStoragePath?: string;
   whatsappNumber?: string;
   createdAtMs: number;
   updatedAtMs: number;
