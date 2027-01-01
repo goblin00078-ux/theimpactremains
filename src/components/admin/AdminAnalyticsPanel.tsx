@@ -58,7 +58,7 @@ export function AdminAnalyticsPanel({
   const labelStride = period === 7 ? 1 : period === 30 ? 5 : 15;
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       {errorMessage && (
         <div
           role="alert"
@@ -69,8 +69,8 @@ export function AdminAnalyticsPanel({
       )}
 
       {/* Controls */}
-      <div className="luxury-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="luxury-panel flex flex-col gap-3 rounded-2xl p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-4">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {([7, 30, 90] as const).map((days) => (
             <button
               key={days}
@@ -87,11 +87,11 @@ export function AdminAnalyticsPanel({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <select
             value={bookIdFilter}
             onChange={(e) => setBookIdFilter(e.target.value)}
-            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--ink)]"
+            className="min-w-0 flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] sm:w-auto sm:flex-none sm:py-1.5"
           >
             <option value="all">جميع الكتب</option>
             {availableBookIds.map((id) => (
@@ -105,7 +105,7 @@ export function AdminAnalyticsPanel({
             type="button"
             onClick={() => void onRefresh()}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] px-3 py-2 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-50 sm:py-1.5"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             تحديث
@@ -114,7 +114,7 @@ export function AdminAnalyticsPanel({
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
         {[
           { label: 'مشاهدات اليوم', value: analytics.todayViews, icon: Eye },
           { label: 'آخر 7 أيام', value: analytics.weekViews, icon: BarChart3 },
@@ -125,12 +125,12 @@ export function AdminAnalyticsPanel({
         ].map((kpi) => {
           const Icon = kpi.icon;
           return (
-            <div key={kpi.label} className="luxury-panel rounded-2xl p-4">
-              <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
-                <span>{kpi.label}</span>
-                <Icon className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <div key={kpi.label} className="luxury-panel min-w-0 rounded-2xl p-3 sm:p-4">
+              <div className="flex items-start justify-between gap-1.5 text-[11px] leading-snug text-[var(--ink-muted)]">
+                <span className="min-w-0">{kpi.label}</span>
+                <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
               </div>
-              <div className="mt-1.5 font-mono-num text-xl font-bold text-[var(--ink)]">
+              <div className="mt-1.5 font-mono-num text-lg font-bold text-[var(--ink)] sm:text-xl">
                 {kpi.value}
               </div>
             </div>
@@ -150,18 +150,18 @@ export function AdminAnalyticsPanel({
       </div>
 
       {/* SVG Bar Chart */}
-      <div className="luxury-panel rounded-2xl p-5">
+      <div className="luxury-panel min-w-0 rounded-2xl p-3.5 sm:p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-[var(--ink)]">
             المشاهدات وبدء القراءة اليومي (آخر {period} يومًا)
           </h3>
-          <div className="flex items-center gap-4 text-[11px] text-[var(--ink-muted)]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[var(--ink-muted)]">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]" />
+              <span className="h-2.5 w-2.5 shrink-0 rounded-sm bg-[var(--accent)]" />
               مشاهدات الكتب ({analytics.totalBookViews})
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500/80" />
+              <span className="h-2.5 w-2.5 shrink-0 rounded-sm bg-emerald-500/80" />
               بدء القراءة ({analytics.totalReadStarts})
             </span>
           </div>
@@ -261,8 +261,8 @@ export function AdminAnalyticsPanel({
         )}
       </div>
 
-      {/* Top Books Table */}
-      <div className="luxury-panel rounded-2xl p-5">
+      {/* Top Books Table / Mobile Cards */}
+      <div className="luxury-panel min-w-0 rounded-2xl p-3.5 sm:p-5">
         <h3 className="mb-3 text-sm font-bold text-[var(--ink)]">
           الكتب الأكثر مشاهدة (آخر {period} يومًا)
         </h3>
@@ -271,34 +271,67 @@ export function AdminAnalyticsPanel({
             لا توجد بيانات كتب لهذه الفترة بعد.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] text-right text-xs">
-              <thead className="border-b border-[var(--border-hairline)] text-[var(--ink-muted)]">
-                <tr>
-                  <th className="px-3 py-2.5 font-semibold">الكتاب</th>
-                  <th className="px-3 py-2.5 font-semibold">مشاهدات الكتاب</th>
-                  <th className="px-3 py-2.5 font-semibold">بدء القراءة</th>
-                  <th className="px-3 py-2.5 font-semibold">مشاهدات الصفحات</th>
-                  <th className="px-3 py-2.5 font-semibold">زوار فريدون</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-hairline)]">
-                {analytics.topBooks.map((row) => (
-                  <tr key={row.bookId} className="hover:bg-[var(--surface-elevated)]/60">
-                    <td className="px-3 py-2.5 font-semibold text-[var(--ink)]">
-                      {bookTitleMap.get(row.bookId) || row.bookId}
-                    </td>
-                    <td className="px-3 py-2.5 font-mono-num">{row.bookViews}</td>
-                    <td className="px-3 py-2.5 font-mono-num">{row.readStarts}</td>
-                    <td className="px-3 py-2.5 font-mono-num">{row.pageViews}</td>
-                    <td className="px-3 py-2.5 font-mono-num text-[var(--accent)]">
-                      {row.uniqueVisitors}
-                    </td>
+          <>
+            <div className="space-y-2.5 md:hidden">
+              {analytics.topBooks.map((row) => (
+                <div
+                  key={row.bookId}
+                  className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3 text-xs"
+                >
+                  <div className="mb-2 break-words font-bold text-[var(--ink)]">
+                    {bookTitleMap.get(row.bookId) || row.bookId}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-lg bg-[var(--surface-solid)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--ink-muted)]">مشاهدات الكتاب</div>
+                      <div className="font-mono-num mt-0.5 font-bold text-[var(--ink)]">{row.bookViews}</div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--surface-solid)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--ink-muted)]">بدء القراءة</div>
+                      <div className="font-mono-num mt-0.5 font-bold text-[var(--ink)]">{row.readStarts}</div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--surface-solid)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--ink-muted)]">مشاهدات الصفحات</div>
+                      <div className="font-mono-num mt-0.5 font-bold text-[var(--ink)]">{row.pageViews}</div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--surface-solid)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--ink-muted)]">زوار فريدون</div>
+                      <div className="font-mono-num mt-0.5 font-bold text-[var(--accent)]">{row.uniqueVisitors}</div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[560px] text-right text-xs">
+                <thead className="border-b border-[var(--border-hairline)] text-[var(--ink-muted)]">
+                  <tr>
+                    <th className="px-3 py-2.5 font-semibold">الكتاب</th>
+                    <th className="px-3 py-2.5 font-semibold">مشاهدات الكتاب</th>
+                    <th className="px-3 py-2.5 font-semibold">بدء القراءة</th>
+                    <th className="px-3 py-2.5 font-semibold">مشاهدات الصفحات</th>
+                    <th className="px-3 py-2.5 font-semibold">زوار فريدون</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-hairline)]">
+                  {analytics.topBooks.map((row) => (
+                    <tr key={row.bookId} className="hover:bg-[var(--surface-elevated)]/60">
+                      <td className="px-3 py-2.5 font-semibold text-[var(--ink)]">
+                        {bookTitleMap.get(row.bookId) || row.bookId}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono-num">{row.bookViews}</td>
+                      <td className="px-3 py-2.5 font-mono-num">{row.readStarts}</td>
+                      <td className="px-3 py-2.5 font-mono-num">{row.pageViews}</td>
+                      <td className="px-3 py-2.5 font-mono-num text-[var(--accent)]">
+                        {row.uniqueVisitors}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

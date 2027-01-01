@@ -76,6 +76,9 @@ import {
   listAuthors,
   listPublicCatalogBooks,
   loadPublicBookContent,
+  readCachedPublicCatalogSnapshot,
+  readCachedPublicDisplayConfig,
+  readCachedPublicReleaseAlerts,
 } from './lib/publicCatalogService';
 import type { loadMyPurchaseAccess } from './lib/cmsService';
 import { formatBookPrice, getEffectiveBookPrice } from './lib/bookPricing';
@@ -190,14 +193,32 @@ function useViewportLayout(): {
 function ReaderApp() {
   const initialBookIdRef = useRef<string | null>(getInitialBookIdFromUrl());
   const [adminView, setAdminView] = useState<boolean>(() => isAdminRoute());
-  const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => LIBRARY_BOOKS);
+  const initialDisplayConfigRef = useRef(readCachedPublicDisplayConfig());
+  const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => {
+    const cached = readCachedPublicCatalogSnapshot();
+    if (!cached) return LIBRARY_BOOKS;
+    const merged = mergeCatalogBooks(cached);
+    setRuntimeCatalogBooks(merged);
+    return merged;
+  });
   const catalogBooksRef = useRef<LibraryBookEntry[]>(catalogBooks);
   catalogBooksRef.current = catalogBooks;
-  const [featuredLimit, setFeaturedLimit] = useState<number>(DEFAULT_FEATURED_LIMIT);
-  const [shelvesPerPage, setShelvesPerPage] = useState<number>(DEFAULT_SHELVES_PER_PAGE);
-  const [showShelfPagination, setShowShelfPagination] = useState(true);
-  const [featuredConfigLoaded, setFeaturedConfigLoaded] = useState(true);
-  const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>([]);
+  const [featuredLimit, setFeaturedLimit] = useState<number>(
+    () => initialDisplayConfigRef.current?.featuredLimit ?? DEFAULT_FEATURED_LIMIT
+  );
+  const [shelvesPerPage, setShelvesPerPage] = useState<number>(
+    () => initialDisplayConfigRef.current?.shelvesPerPage ?? DEFAULT_SHELVES_PER_PAGE
+  );
+  const [showShelfPagination, setShowShelfPagination] = useState<boolean>(
+    () => initialDisplayConfigRef.current?.showShelfPagination ?? true
+  );
+  // First-time visitors (no cached display config yet) wait on the hero skeleton instead of flashing defaults.
+  const [featuredConfigLoaded, setFeaturedConfigLoaded] = useState<boolean>(
+    () => initialDisplayConfigRef.current !== null
+  );
+  const [releaseAlerts, setReleaseAlerts] = useState<ReleaseAlertRecord[]>(
+    () => readCachedPublicReleaseAlerts() ?? []
+  );
   const [catalogAuthors, setCatalogAuthors] = useState<CmsAuthorRecord[]>([]);
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
   const [purchaseGateBook, setPurchaseGateBook] = useState<LibraryBookEntry | null>(null);

@@ -148,7 +148,7 @@ export function AdminAuditLogsPanel({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       {errorMessage && (
         <div
           role="alert"
@@ -158,7 +158,7 @@ export function AdminAuditLogsPanel({
         </div>
       )}
 
-      <div className="luxury-panel space-y-4 rounded-2xl p-5">
+      <div className="luxury-panel min-w-0 space-y-4 rounded-2xl p-3.5 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-[var(--ink)]">
@@ -255,29 +255,33 @@ export function AdminAuditLogsPanel({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-muted)]">
-          <div className="flex min-w-[168px] flex-1 items-center gap-1.5 sm:flex-none">
-            <span className="shrink-0">من:</span>
-            <AdminDateTimePicker
-              mode="date"
-              compact
-              value={dateFrom}
-              onChange={setDateFrom}
-              label="من تاريخ"
-              placeholder="من تاريخ"
-            />
+        <div className="flex flex-col gap-2 text-[11px] text-[var(--ink-muted)] sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:min-w-[168px]">
+            <span className="w-7 shrink-0 sm:w-auto">من:</span>
+            <div className="min-w-0 flex-1">
+              <AdminDateTimePicker
+                mode="date"
+                compact
+                value={dateFrom}
+                onChange={setDateFrom}
+                label="من تاريخ"
+                placeholder="من تاريخ"
+              />
+            </div>
           </div>
-          <div className="flex min-w-[168px] flex-1 items-center gap-1.5 sm:flex-none">
-            <span className="shrink-0">إلى:</span>
-            <AdminDateTimePicker
-              mode="date"
-              compact
-              align="left"
-              value={dateTo}
-              onChange={setDateTo}
-              label="إلى تاريخ"
-              placeholder="إلى تاريخ"
-            />
+          <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:min-w-[168px]">
+            <span className="w-7 shrink-0 sm:w-auto">إلى:</span>
+            <div className="min-w-0 flex-1">
+              <AdminDateTimePicker
+                mode="date"
+                compact
+                align="left"
+                value={dateTo}
+                onChange={setDateTo}
+                label="إلى تاريخ"
+                placeholder="إلى تاريخ"
+              />
+            </div>
           </div>
           {(search || actionFilter !== 'all' || actorFilter !== 'all' || resultFilter !== 'all' || dateFrom || dateTo) && (
             <button
@@ -312,13 +316,13 @@ export function AdminAuditLogsPanel({
               return (
                 <div
                   key={log.id}
-                  className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-4 py-3 text-xs"
+                  className="min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-3 text-xs sm:px-4"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
                       <span className="font-bold text-[var(--ink)]">{label}</span>
                       <span className="text-[var(--ink-muted)]">•</span>
-                      <span className="font-medium text-[var(--ink)]">
+                      <span className="break-words font-medium text-[var(--ink)]">
                         {log.targetTitle || log.targetId}
                       </span>
                       <span
@@ -331,7 +335,7 @@ export function AdminAuditLogsPanel({
                         {isFailed ? 'فشلت' : 'ناجحة'}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       <span className="text-[11px] text-[var(--ink-muted)]">
                         {new Date(log.createdAtMs).toLocaleString('ar-SA')}
                       </span>
@@ -341,23 +345,23 @@ export function AdminAuditLogsPanel({
                           onClick={() => setConfirmTarget({ mode: 'single', log })}
                           aria-label="حذف هذا السجل"
                           title="حذف هذا السجل (للمالك فقط)"
-                          className="rounded-lg p-1 text-red-600/80 transition hover:bg-red-500/12 hover:text-red-700 dark:text-red-400"
+                          className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg p-2 text-red-600/80 transition hover:bg-red-500/12 hover:text-red-700 dark:text-red-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       )}
                     </div>
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--ink-muted)]">
-                    <span>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 break-words text-[11px] text-[var(--ink-muted)]">
+                    <span className="break-all">
                       بواسطة: <span dir="ltr">{log.actorEmail}</span> ({ROLE_LABELS_AR[log.actorRole]})
                     </span>
-                    {log.details && <span>— {log.details}</span>}
+                    {log.details && <span className="break-words">— {log.details}</span>}
                   </div>
                   {(log.previousValue || log.nextValue) && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11px]">
+                    <div className="mt-2 flex flex-wrap items-center gap-2 break-words rounded-lg bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11px]">
                       {log.previousValue && (
-                        <span className="text-[var(--ink-muted)]">
+                        <span className="break-all text-[var(--ink-muted)]">
                           السابق: <strong className="text-[var(--ink)]">{log.previousValue}</strong>
                         </span>
                       )}
@@ -365,7 +369,7 @@ export function AdminAuditLogsPanel({
                         <span className="text-[var(--accent)]">←</span>
                       )}
                       {log.nextValue && (
-                        <span className="text-[var(--ink-muted)]">
+                        <span className="break-all text-[var(--ink-muted)]">
                           الجديد: <strong className="text-[var(--accent)]">{log.nextValue}</strong>
                         </span>
                       )}
@@ -383,9 +387,9 @@ export function AdminAuditLogsPanel({
           dir="rtl"
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-4"
         >
-          <div className="luxury-panel w-full max-w-sm space-y-4 rounded-2xl p-5 shadow-2xl">
+          <div className="luxury-panel quiet-scroll my-auto max-h-[90dvh] w-full max-w-sm space-y-4 overflow-y-auto rounded-2xl p-4 shadow-2xl sm:p-5">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2 text-red-700 dark:text-red-400">
                 <AlertTriangle className="h-5 w-5 shrink-0" />
@@ -395,7 +399,7 @@ export function AdminAuditLogsPanel({
                 type="button"
                 onClick={() => setConfirmTarget(null)}
                 disabled={deleting}
-                className="rounded-lg p-1 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -407,12 +411,12 @@ export function AdminAuditLogsPanel({
                   }» نهائياً؟ لا يمكن التراجع عن هذا الإجراء.`
                 : `هل تريد حذف ${confirmTarget.count} سجل من سجل العمليات الإدارية نهائياً؟ لا يمكن التراجع عن هذا الإجراء.`}
             </p>
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end">
               <button
                 type="button"
                 onClick={() => setConfirmTarget(null)}
                 disabled={deleting}
-                className="rounded-xl border border-[var(--border-hairline)] px-3.5 py-2 text-xs font-medium text-[var(--ink)]"
+                className="w-full rounded-xl border border-[var(--border-hairline)] px-3.5 py-2.5 text-xs font-medium text-[var(--ink)] sm:w-auto sm:py-2"
               >
                 إلغاء
               </button>
@@ -420,7 +424,7 @@ export function AdminAuditLogsPanel({
                 type="button"
                 onClick={() => void handleExecuteDelete()}
                 disabled={deleting}
-                className="rounded-xl bg-red-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-800 disabled:opacity-60"
+                className="w-full rounded-xl bg-red-700 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-red-800 disabled:opacity-60 sm:w-auto sm:py-2"
               >
                 {deleting ? 'جارٍ الحذف...' : 'تأكيد الحذف'}
               </button>

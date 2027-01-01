@@ -350,13 +350,13 @@ export function AdminReleaseAlertsPanel({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       {/* Sub-tabs */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={() => setTab('alerts')}
-          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+          className={`inline-flex max-w-full items-center gap-1.5 rounded-xl border px-3 py-2 text-[11px] font-semibold transition sm:gap-2 sm:px-3.5 sm:text-xs ${
             tab === 'alerts'
               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
               : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -368,16 +368,16 @@ export function AdminReleaseAlertsPanel({
         <button
           type="button"
           onClick={() => setTab('badges')}
-          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+          className={`inline-flex max-w-full items-center gap-1.5 rounded-xl border px-3 py-2 text-[11px] font-semibold transition sm:gap-2 sm:px-3.5 sm:text-xs ${
             tab === 'badges'
               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
               : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
           }`}
         >
-          <Tag className="h-3.5 w-3.5" />
+          <Tag className="h-3.5 w-3.5 shrink-0" />
           تنبيهات الشارات والعروض ({badgeAlerts.length})
           {activeBadgeCount > 0 && (
-            <span className="font-mono-num rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+            <span className="font-mono-num shrink-0 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
               {activeBadgeCount}
             </span>
           )}
@@ -386,7 +386,7 @@ export function AdminReleaseAlertsPanel({
           <button
             type="button"
             onClick={() => setTab('subscribers')}
-            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex max-w-full items-center gap-1.5 rounded-xl border px-3 py-2 text-[11px] font-semibold transition sm:gap-2 sm:px-3.5 sm:text-xs ${
               tab === 'subscribers'
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -539,9 +539,9 @@ export function AdminReleaseAlertsPanel({
             </div>
           )}
 
-          <div className="grid gap-5 lg:grid-cols-3">
+          <div className="grid gap-4 sm:gap-5 lg:grid-cols-3">
             {/* Create / Edit Form */}
-            <div className="luxury-panel h-fit space-y-3 rounded-2xl p-5">
+            <div className="luxury-panel h-fit min-w-0 space-y-3 rounded-2xl p-3.5 sm:p-5">
               <div className="flex items-center justify-between">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
                   {editing ? <Edit3 className="h-4 w-4 text-[var(--accent)]" /> : <Plus className="h-4 w-4 text-[var(--accent)]" />}
@@ -660,7 +660,7 @@ export function AdminReleaseAlertsPanel({
             </div>
 
             {/* Alerts List */}
-            <div className="luxury-panel space-y-3 rounded-2xl p-5 lg:col-span-2">
+            <div className="luxury-panel min-w-0 space-y-3 rounded-2xl p-3.5 sm:p-5 lg:col-span-2">
               <h3 className="text-sm font-bold text-[var(--ink)]">
                 قائمة التنبيهات ({alerts.length})
               </h3>
@@ -677,7 +677,7 @@ export function AdminReleaseAlertsPanel({
                     return (
                       <div
                         key={alert.id}
-                        className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-4 text-xs"
+                        className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3 text-xs sm:p-4"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0 flex-1 space-y-1">
@@ -712,7 +712,7 @@ export function AdminReleaseAlertsPanel({
                                   type="button"
                                   disabled={busyId === alert.id}
                                   onClick={() => void handleQuickStatus(alert, 'published')}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                  className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
                                 >
                                   <Send className="h-3 w-3" />
                                   نشر
@@ -723,8 +723,9 @@ export function AdminReleaseAlertsPanel({
                                   type="button"
                                   disabled={busyId === alert.id}
                                   onClick={() => void handleQuickStatus(alert, 'archived')}
-                                  className="rounded-lg border border-[var(--border-hairline)] p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                                  className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] p-2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
                                   title="أرشفة"
+                                  aria-label="أرشفة"
                                 >
                                   <Archive className="h-3.5 w-3.5" />
                                 </button>
@@ -732,18 +733,19 @@ export function AdminReleaseAlertsPanel({
                               <button
                                 type="button"
                                 onClick={() => startEdit(alert)}
-                                className="rounded-lg border border-[var(--border-hairline)] p-1.5 text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                                className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] p-2 text-[var(--accent)] hover:bg-[var(--accent-soft)]"
                                 title="تعديل"
+                                aria-label="تعديل"
                               >
                                 <Edit3 className="h-3.5 w-3.5" />
                               </button>
                               {pendingDeleteAlertId === alert.id ? (
-                                <div className="flex items-center gap-1">
+                                <div className="flex flex-wrap items-center gap-1">
                                   <button
                                     type="button"
                                     disabled={busyId === alert.id}
                                     onClick={() => void handleDeleteAlert(alert)}
-                                    className="rounded-lg bg-red-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                                    className="min-h-8 rounded-lg bg-red-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-red-700 disabled:opacity-50"
                                   >
                                     تأكيد الحذف
                                   </button>
@@ -751,7 +753,7 @@ export function AdminReleaseAlertsPanel({
                                     type="button"
                                     disabled={busyId === alert.id}
                                     onClick={() => setPendingDeleteAlertId(null)}
-                                    className="rounded-lg border border-[var(--border-hairline)] px-2 py-1 text-[10px] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                                    className="min-h-8 rounded-lg border border-[var(--border-hairline)] px-2.5 py-1 text-[10px] text-[var(--ink-muted)] hover:text-[var(--ink)]"
                                   >
                                     إلغاء
                                   </button>
@@ -761,8 +763,9 @@ export function AdminReleaseAlertsPanel({
                                   type="button"
                                   disabled={busyId === alert.id}
                                   onClick={() => setPendingDeleteAlertId(alert.id)}
-                                  className="rounded-lg border border-red-500/25 p-1.5 text-red-600 hover:bg-red-500/10"
+                                  className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg border border-red-500/25 p-2 text-red-600 hover:bg-red-500/10"
                                   title="حذف"
+                                  aria-label="حذف"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -779,7 +782,7 @@ export function AdminReleaseAlertsPanel({
           </div>
         </div>
       ) : (
-        <div className="luxury-panel space-y-4 rounded-2xl p-5">
+        <div className="luxury-panel min-w-0 space-y-4 rounded-2xl p-3.5 sm:p-5">
           {subscribersError && (
             <div
               role="alert"
@@ -808,72 +811,135 @@ export function AdminReleaseAlertsPanel({
               لا توجد اشتراكات حالياً.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[540px] text-right text-xs">
-                <thead className="border-b border-[var(--border-hairline)] text-[var(--ink-muted)]">
-                  <tr>
-                    <th className="py-2.5">البريد الإلكتروني</th>
-                    <th className="py-2.5">الكتاب</th>
-                    <th className="py-2.5">التاريخ</th>
-                    <th className="py-2.5">حذف</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-hairline)]">
-                  {subscribers.map((s) => (
-                    <tr key={s.id}>
-                      <td className="py-2.5 font-medium" dir="ltr">
-                        {s.email}
-                      </td>
-                      <td className="py-2.5 text-[var(--ink-muted)]">
-                        {bookTitleMap.get(s.bookId) || s.bookId}
-                      </td>
-                      <td className="py-2.5 text-[var(--ink-muted)]">
-                        {new Date(s.createdAtMs).toLocaleDateString('ar-SA')}
-                      </td>
-                      <td className="py-2.5">
-                        {pendingDeleteSubId === s.id ? (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await adminDeleteReleaseSubscription(actor, s);
-                                  onSubscribersChanged(subscribers.filter((x) => x.id !== s.id));
-                                  setPendingDeleteSubId(null);
-                                  onToast('تم حذف الاشتراك.', 'success');
-                                } catch (err) {
-                                  const msg = err instanceof Error ? err.message : 'تعذر حذف الاشتراك.';
-                                  onToast(msg, 'error');
-                                }
-                              }}
-                              className="rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-red-700"
-                            >
-                              تأكيد
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPendingDeleteSubId(null)}
-                              className="rounded-md border border-[var(--border-hairline)] px-2 py-0.5 text-[10px] text-[var(--ink-muted)]"
-                            >
-                              إلغاء
-                            </button>
-                          </div>
-                        ) : (
+            <>
+              <div className="space-y-2.5 md:hidden">
+                {subscribers.map((s) => (
+                  <div
+                    key={s.id}
+                    className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="break-all font-semibold text-[var(--ink)]" dir="ltr">
+                          {s.email}
+                        </div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">
+                          {bookTitleMap.get(s.bookId) || s.bookId}
+                        </div>
+                        <div className="text-[10px] text-[var(--ink-muted)]">
+                          {new Date(s.createdAtMs).toLocaleDateString('ar-SA')}
+                        </div>
+                      </div>
+                      {pendingDeleteSubId === s.id ? (
+                        <div className="flex shrink-0 items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setPendingDeleteSubId(s.id)}
-                            className="text-red-600 hover:opacity-80"
-                            title="حذف الاشتراك"
+                            onClick={async () => {
+                              try {
+                                await adminDeleteReleaseSubscription(actor, s);
+                                onSubscribersChanged(subscribers.filter((x) => x.id !== s.id));
+                                setPendingDeleteSubId(null);
+                                onToast('تم حذف الاشتراك.', 'success');
+                              } catch (err) {
+                                const msg = err instanceof Error ? err.message : 'تعذر حذف الاشتراك.';
+                                onToast(msg, 'error');
+                              }
+                            }}
+                            className="min-h-8 rounded-lg bg-red-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-red-700"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            تأكيد
                           </button>
-                        )}
-                      </td>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteSubId(null)}
+                            className="min-h-8 rounded-lg border border-[var(--border-hairline)] px-2.5 py-1 text-[10px] text-[var(--ink-muted)]"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteSubId(s.id)}
+                          className="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-lg border border-red-500/25 p-2 text-red-600 hover:bg-red-500/10"
+                          title="حذف الاشتراك"
+                          aria-label="حذف الاشتراك"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[540px] text-right text-xs">
+                  <thead className="border-b border-[var(--border-hairline)] text-[var(--ink-muted)]">
+                    <tr>
+                      <th className="py-2.5">البريد الإلكتروني</th>
+                      <th className="py-2.5">الكتاب</th>
+                      <th className="py-2.5">التاريخ</th>
+                      <th className="py-2.5">حذف</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]">
+                    {subscribers.map((s) => (
+                      <tr key={s.id}>
+                        <td className="py-2.5 font-medium" dir="ltr">
+                          {s.email}
+                        </td>
+                        <td className="py-2.5 text-[var(--ink-muted)]">
+                          {bookTitleMap.get(s.bookId) || s.bookId}
+                        </td>
+                        <td className="py-2.5 text-[var(--ink-muted)]">
+                          {new Date(s.createdAtMs).toLocaleDateString('ar-SA')}
+                        </td>
+                        <td className="py-2.5">
+                          {pendingDeleteSubId === s.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await adminDeleteReleaseSubscription(actor, s);
+                                    onSubscribersChanged(subscribers.filter((x) => x.id !== s.id));
+                                    setPendingDeleteSubId(null);
+                                    onToast('تم حذف الاشتراك.', 'success');
+                                  } catch (err) {
+                                    const msg = err instanceof Error ? err.message : 'تعذر حذف الاشتراك.';
+                                    onToast(msg, 'error');
+                                  }
+                                }}
+                                className="rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-red-700"
+                              >
+                                تأكيد
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteSubId(null)}
+                                className="rounded-md border border-[var(--border-hairline)] px-2 py-0.5 text-[10px] text-[var(--ink-muted)]"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteSubId(s.id)}
+                              className="text-red-600 hover:opacity-80"
+                              title="حذف الاشتراك"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       )}

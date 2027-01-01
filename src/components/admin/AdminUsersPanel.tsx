@@ -401,7 +401,7 @@ export function AdminUsersPanel({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
         {[
@@ -1116,11 +1116,11 @@ export function AdminUsersPanel({
       {/* Edit Member Modal */}
       {editingMember && (
         <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-4"
           onClick={() => setEditingMember(null)}
         >
           <div
-            className="luxury-panel brass-hairline-top w-full max-w-md space-y-4 rounded-2xl p-4 sm:p-6"
+            className="luxury-panel brass-hairline-top quiet-scroll my-auto max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl p-4 sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1189,11 +1189,11 @@ export function AdminUsersPanel({
       {/* Replace Admin Modal */}
       {replacingMember && (
         <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-4"
           onClick={() => setReplacingMember(null)}
         >
           <div
-            className="luxury-panel brass-hairline-top w-full max-w-md space-y-4 rounded-2xl p-4 sm:p-6"
+            className="luxury-panel brass-hairline-top quiet-scroll my-auto max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl p-4 sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">

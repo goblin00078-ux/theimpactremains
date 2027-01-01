@@ -536,7 +536,7 @@ export function AdminCustomersPanel({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       {errorMessage && (
         <div
           role="alert"
@@ -582,14 +582,14 @@ export function AdminCustomersPanel({
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
         <button
           type="button"
           onClick={() => {
             setSubTab('requests');
             setRequestStatusFilter('pending');
           }}
-          className={`luxury-panel rounded-2xl p-4 text-right transition hover:border-amber-500/50 ${
+          className={`luxury-panel min-w-0 rounded-2xl p-3 text-right transition hover:border-amber-500/50 sm:p-4 ${
             stats.pendingRequests > 0 ? 'border-amber-500/35' : ''
           }`}
         >
@@ -609,7 +609,7 @@ export function AdminCustomersPanel({
             setSubTab('users');
             setUserFilter('all');
           }}
-          className="luxury-panel rounded-2xl p-4 text-right transition hover:border-[var(--accent)]"
+          className="luxury-panel min-w-0 rounded-2xl p-3 text-right transition hover:border-[var(--accent)] sm:p-4"
         >
           <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
             <span>إجمالي المستخدمين</span>
@@ -629,7 +629,7 @@ export function AdminCustomersPanel({
             setSubTab('users');
             setUserFilter('unlocked');
           }}
-          className="luxury-panel rounded-2xl p-4 text-right transition hover:border-emerald-500/50"
+          className="luxury-panel min-w-0 rounded-2xl p-3 text-right transition hover:border-emerald-500/50 sm:p-4"
         >
           <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
             <span>صلاحيات كتب مفعّلة</span>
@@ -647,7 +647,7 @@ export function AdminCustomersPanel({
             setSubTab('requests');
             setRequestStatusFilter('approved');
           }}
-          className="luxury-panel rounded-2xl p-4 text-right transition hover:border-emerald-500/50"
+          className="luxury-panel min-w-0 rounded-2xl p-3 text-right transition hover:border-emerald-500/50 sm:p-4"
         >
           <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
             <span>طلبات مكتملة</span>
@@ -665,7 +665,7 @@ export function AdminCustomersPanel({
             setSubTab('users');
             setUserFilter('download-blocked');
           }}
-          className={`luxury-panel rounded-2xl p-4 text-right transition hover:border-amber-500/50 col-span-2 sm:col-span-1 ${
+          className={`luxury-panel col-span-2 min-w-0 rounded-2xl p-3 text-right transition hover:border-amber-500/50 sm:col-span-1 sm:p-4 ${
             stats.blockedDownloads > 0 ? 'border-amber-500/35' : ''
           }`}
         >
@@ -681,9 +681,9 @@ export function AdminCustomersPanel({
       </div>
 
       {/* Sub-tabs + Search/Filter */}
-      <div className="luxury-panel space-y-3 rounded-2xl p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex gap-1.5 overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1">
+      <div className="luxury-panel min-w-0 space-y-3 rounded-2xl p-3.5 sm:p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="quiet-scroll flex w-full gap-1.5 overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-1 sm:w-auto">
             <button
               type="button"
               onClick={() => setSubTab('requests')}
@@ -715,8 +715,8 @@ export function AdminCustomersPanel({
             </button>
           </div>
 
-          <div className="flex flex-1 flex-wrap items-center justify-end gap-2 min-w-[220px]">
-            <div className="relative min-w-[190px] flex-1 max-w-sm">
+          <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+            <div className="relative w-full min-w-0 sm:max-w-sm sm:flex-1">
               <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
               <input
                 value={searchQuery}
@@ -732,7 +732,7 @@ export function AdminCustomersPanel({
                 onChange={(e) =>
                   setRequestStatusFilter(e.target.value as 'all' | PurchaseRequestStatus)
                 }
-                className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] sm:w-auto"
               >
                 <option value="all">كل الحالات</option>
                 <option value="pending">بانتظار التأكيد</option>
@@ -752,7 +752,7 @@ export function AdminCustomersPanel({
                       | 'download-blocked'
                   )
                 }
-                className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
+                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)] sm:w-auto"
               >
                 <option value="all">كل المستخدمين</option>
                 <option value="unlocked">لديهم كتب مفعّلة</option>
@@ -1200,9 +1200,9 @@ export function AdminCustomersPanel({
       {approveTarget && (
         <div
           dir="rtl"
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-4"
         >
-          <div className="luxury-panel w-full max-w-md space-y-4 rounded-2xl p-5 shadow-2xl">
+          <div className="luxury-panel quiet-scroll my-auto max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl p-4 shadow-2xl sm:p-5">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-[var(--ink)]">
@@ -1277,11 +1277,11 @@ export function AdminCustomersPanel({
       {grantTarget && (
         <div
           dir="rtl"
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-4"
         >
           <form
             onSubmit={(e) => void handleGrantBook(e)}
-            className="luxury-panel w-full max-w-md space-y-4 rounded-2xl p-5 shadow-2xl"
+            className="luxury-panel quiet-scroll my-auto max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl p-4 shadow-2xl sm:p-5"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -1366,11 +1366,11 @@ export function AdminCustomersPanel({
       {showAddUser && (
         <div
           dir="rtl"
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[110] flex items-center justify-center overflow-y-auto bg-black/55 p-3 backdrop-blur-sm sm:p-4"
         >
           <form
             onSubmit={(e) => void handleAddUser(e)}
-            className="luxury-panel w-full max-w-md space-y-4 rounded-2xl p-5 shadow-2xl"
+            className="luxury-panel quiet-scroll my-auto max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl p-4 shadow-2xl sm:p-5"
           >
             <div className="flex items-start justify-between gap-2">
               <div>

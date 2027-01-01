@@ -58,6 +58,7 @@ export function AdminCategoriesPanel({
   const [moveToName, setMoveToName] = useState('');
   const [moving, setMoving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [syncingMissing, setSyncingMissing] = useState(false);
 
   const booksByCategory = useMemo(() => {
@@ -180,6 +181,7 @@ export function AdminCategoriesPanel({
       setMoveToName(categories.find((x) => x.id !== cat.id)?.name || '');
       return;
     }
+    setPendingDeleteId(null);
     setDeletingId(cat.id);
     try {
       await deleteCategory(actor, cat.id, cat.name);
@@ -297,7 +299,7 @@ export function AdminCategoriesPanel({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       {errorMessage && (
         <div
           role="alert"
@@ -307,9 +309,9 @@ export function AdminCategoriesPanel({
         </div>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-3">
+      <div className="grid gap-4 sm:gap-5 lg:grid-cols-3">
         {/* Form Card */}
-        <div className="luxury-panel h-fit space-y-3 rounded-2xl p-5">
+        <div className="luxury-panel h-fit min-w-0 space-y-3 rounded-2xl p-3.5 sm:p-5">
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
               {editing ? <Edit3 className="h-4 w-4 text-[var(--accent)]" /> : <Plus className="h-4 w-4 text-[var(--accent)]" />}
@@ -422,7 +424,7 @@ export function AdminCategoriesPanel({
         </div>
 
         {/* List Card */}
-        <div className="luxury-panel space-y-4 rounded-2xl p-5 lg:col-span-2">
+        <div className="luxury-panel min-w-0 space-y-4 rounded-2xl p-3.5 sm:p-5 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-[var(--ink)]">
@@ -466,9 +468,9 @@ export function AdminCategoriesPanel({
                 {unregisteredCategories.map((item) => (
                   <div
                     key={item.name}
-                    className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11px]"
+                    className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11px]"
                   >
-                    <span className="font-semibold text-[var(--ink)]">{item.name}</span>
+                    <span className="break-words font-semibold text-[var(--ink)]">{item.name}</span>
                     <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">
                       {item.cmsCount + item.builtinCount} كتاب
                     </span>
@@ -488,8 +490,8 @@ export function AdminCategoriesPanel({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[180px] flex-1">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="relative w-full min-w-0 sm:min-w-[180px] sm:flex-1">
               <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
               <input
                 value={search}
@@ -498,24 +500,26 @@ export function AdminCategoriesPanel({
                 className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] py-2 pl-3 pr-8 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent)]"
               />
             </div>
-            <select
-              value={usageFilter}
-              onChange={(e) => setUsageFilter(e.target.value as 'all' | 'used' | 'empty')}
-              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2 text-xs text-[var(--ink)]"
-            >
-              <option value="all">الكل</option>
-              <option value="used">مرتبطة بكتب</option>
-              <option value="empty">فارغة</option>
-            </select>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as 'order' | 'name' | 'books')}
-              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2 text-xs text-[var(--ink)]"
-            >
-              <option value="order">حسب الترتيب</option>
-              <option value="books">الأكثر كتبًا</option>
-              <option value="name">أبجديًا</option>
-            </select>
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+              <select
+                value={usageFilter}
+                onChange={(e) => setUsageFilter(e.target.value as 'all' | 'used' | 'empty')}
+                className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2 text-xs text-[var(--ink)] sm:w-auto"
+              >
+                <option value="all">الكل</option>
+                <option value="used">مرتبطة بكتب</option>
+                <option value="empty">فارغة</option>
+              </select>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'order' | 'name' | 'books')}
+                className="w-full min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2 text-xs text-[var(--ink)] sm:w-auto"
+              >
+                <option value="order">حسب الترتيب</option>
+                <option value="books">الأكثر كتبًا</option>
+                <option value="name">أبجديًا</option>
+              </select>
+            </div>
           </div>
 
           {filteredCategories.length === 0 ? (
@@ -556,7 +560,7 @@ export function AdminCategoriesPanel({
                         <div className="mt-1 text-[11px] text-[var(--ink-muted)]">{c.description}</div>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {canEdit && linkedBooks.length > 0 && categories.length > 1 && (
                         <button
                           type="button"
@@ -564,10 +568,10 @@ export function AdminCategoriesPanel({
                             setMoveTarget(c);
                             setMoveToName(categories.find((x) => x.id !== c.id)?.name || '');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                          className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] px-2.5 py-1.5 text-[11px] text-[var(--ink-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
                           title="نقل الكتب لتصنيف آخر"
                         >
-                          <ArrowLeftRight className="h-3 w-3" />
+                          <ArrowLeftRight className="h-3.5 w-3.5" />
                           نقل الكتب
                         </button>
                       )}
@@ -575,23 +579,50 @@ export function AdminCategoriesPanel({
                         <button
                           type="button"
                           onClick={() => startEdit(c)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] px-2 py-1 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                          className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
                         >
-                          <Edit3 className="h-3 w-3" />
+                          <Edit3 className="h-3.5 w-3.5" />
                           تعديل
                         </button>
                       )}
-                      {canDelete && (
-                        <button
-                          type="button"
-                          disabled={deletingId === c.id}
-                          onClick={() => void handleDelete(c)}
-                          className="rounded-lg border border-red-500/25 p-1.5 text-red-600 hover:bg-red-500/10 disabled:opacity-40"
-                          title={linkedBooks.length > 0 ? 'مرتبط بكتب — انقل الكتب أولاً' : 'حذف التصنيف'}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
+                      {canDelete &&
+                        (linkedBooks.length === 0 && pendingDeleteId === c.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deletingId === c.id}
+                              onClick={() => void handleDelete(c)}
+                              className="inline-flex min-h-8 items-center rounded-lg bg-red-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+                            >
+                              {deletingId === c.id ? 'جارٍ الحذف...' : 'تأكيد الحذف'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === c.id}
+                              onClick={() => setPendingDeleteId(null)}
+                              className="inline-flex min-h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-50"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={deletingId === c.id}
+                            onClick={() => {
+                              if (linkedBooks.length > 0) {
+                                void handleDelete(c);
+                              } else {
+                                setPendingDeleteId(c.id);
+                              }
+                            }}
+                            className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg border border-red-500/25 p-2 text-red-600 hover:bg-red-500/10 disabled:opacity-40"
+                            title={linkedBooks.length > 0 ? 'مرتبط بكتب — انقل الكتب أولاً' : 'حذف التصنيف'}
+                            aria-label="حذف التصنيف"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ))}
                     </div>
                   </div>
                 );
@@ -603,16 +634,17 @@ export function AdminCategoriesPanel({
 
       {/* Bulk Reassign Modal */}
       {moveTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="luxury-panel brass-hairline-top w-full max-w-md space-y-4 rounded-2xl p-6">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[var(--ink)]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-3 backdrop-blur-sm sm:p-4">
+          <div className="luxury-panel brass-hairline-top quiet-scroll my-auto max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl p-4 sm:p-6">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="min-w-0 break-words text-sm font-bold text-[var(--ink)]">
                 نقل كتب «{moveTarget.name}»
               </h3>
               <button
                 type="button"
                 onClick={() => setMoveTarget(null)}
-                className="icon-btn h-8 w-8 rounded-lg"
+                className="icon-btn h-8 w-8 shrink-0 rounded-lg"
+                aria-label="إغلاق"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -638,11 +670,11 @@ export function AdminCategoriesPanel({
                   </option>
                 ))}
             </select>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={() => setMoveTarget(null)}
-                className="admin-btn"
+                className="admin-btn w-full sm:w-auto"
               >
                 إلغاء
               </button>
@@ -650,7 +682,7 @@ export function AdminCategoriesPanel({
                 type="button"
                 disabled={moving || !moveToName.trim()}
                 onClick={() => void handleConfirmMove()}
-                className="admin-btn-primary"
+                className="admin-btn-primary w-full sm:w-auto"
               >
                 {moving ? 'جارٍ النقل...' : 'تأكيد النقل'}
               </button>

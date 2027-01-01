@@ -37,8 +37,9 @@ import { sanitizeBookId } from './sanitize';
 /*  download admin CRUD, diagnostics, audit logging, or upload code.          */
 /*  Lazy-loads `supabaseStorage.ts` only when private paths need signing.     */
 /*                                                                            */
-/*  SECURITY: Public-only in-memory cache (15 min TTL). NEVER caches          */
-/*  permissions, roles, purchases, entitlements, or customer records.         */
+/*  SECURITY: Public-only cache. NEVER caches pdfUrl, pdfStoragePath,         */
+/*  pages, tableOfContents, permissions, roles, purchases, entitlements,      */
+/*  or customer records in localStorage.                                      */
 /* -------------------------------------------------------------------------- */
 
 export const DEFAULT_FEATURED_LIMIT = 3;
@@ -55,9 +56,240 @@ const DEFAULT_DISPLAY_CONFIG: LibraryDisplayConfig = {
 const PUBLIC_CACHE_TTL_MS = 15 * 60 * 1000;
 const PUBLIC_QUOTA_COOLDOWN_MS = 60 * 1000;
 
+const DISPLAY_CONFIG_STORAGE_KEY = 'athar_library_display_config_v1';
+const PUBLIC_CATALOG_STORAGE_KEY = 'athar_library_public_catalog_v1';
+const PUBLIC_RELEASE_ALERTS_STORAGE_KEY = 'athar_library_release_alerts_v1';
+// Supabase signed read URLs expire at 5 min; only reuse cached signed cover URLs within 4 min.
+const PUBLIC_CATALOG_SIGNED_URL_TTL_MS = 4 * 60 * 1000;
+const PUBLIC_CATALOG_META_TTL_MS = 24 * 60 * 60 * 1000;
+const PUBLIC_ALERTS_SNAPSHOT_TTL_MS = 15 * 60 * 1000;
+
 interface PublicCacheEntry<T> {
   value: T;
   expiresAt: number;
+}
+
+interface StoredCatalogSnapshot {
+  savedAt: number;
+  metaExpiresAt: number;
+  signedUrlsExpiresAt: number;
+  entries: LibraryBookEntry[];
+}
+
+interface StoredAlertsSnapshot {
+  expiresAt: number;
+  alerts: ReleaseAlertRecord[];
+}
+
+function safeLocalStorageGet(key: string): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeLocalStorageSet(key: string, value: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or private-mode failures.
+  }
+}
+
+function safeLocalStorageRemove(key: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage access failures.
+  }
+}
+
+function isLikelyEphemeralSignedUrl(url: string): boolean {
+  const lower = (url || '').trim().toLowerCase();
+  if (!lower) return false;
+  return (
+    lower.includes('/storage/v1/object/sign/') ||
+    lower.includes('token=') ||
+    lower.includes('x-amz-signature=')
+  );
+}
+
+function normalizeDisplayConfig(raw: Partial<LibraryDisplayConfig>): LibraryDisplayConfig {
+  const rawLimit =
+    typeof raw.featuredLimit === 'number' && Number.isFinite(raw.featuredLimit)
+      ? Math.round(raw.featuredLimit)
+      : DEFAULT_FEATURED_LIMIT;
+  const rawShelves =
+    typeof raw.shelvesPerPage === 'number' && Number.isFinite(raw.shelvesPerPage)
+      ? Math.round(raw.shelvesPerPage)
+      : DEFAULT_SHELVES_PER_PAGE;
+  return {
+    featuredLimit: Math.max(1, Math.min(5, rawLimit)),
+    shelvesPerPage: Math.max(1, Math.min(7, rawShelves)),
+    showShelfPagination: raw.showShelfPagination !== false,
+    updatedBy: '',
+    updatedAtMs: typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+      ? raw.updatedAtMs
+      : 0,
+  };
+}
+
+export function readCachedPublicDisplayConfig(): LibraryDisplayConfig | null {
+  const raw = safeLocalStorageGet(DISPLAY_CONFIG_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<LibraryDisplayConfig>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (
+      typeof parsed.featuredLimit !== 'number' &&
+      typeof parsed.shelvesPerPage !== 'number' &&
+      typeof parsed.showShelfPagination !== 'boolean'
+    ) {
+      return null;
+    }
+    return normalizeDisplayConfig(parsed);
+  } catch {
+    safeLocalStorageRemove(DISPLAY_CONFIG_STORAGE_KEY);
+    return null;
+  }
+}
+
+export function persistPublicDisplayConfig(cfg: Partial<LibraryDisplayConfig>): void {
+  const normalized = normalizeDisplayConfig(cfg);
+  safeLocalStorageSet(DISPLAY_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+}
+
+export function clearCachedPublicDisplayConfig(): void {
+  safeLocalStorageRemove(DISPLAY_CONFIG_STORAGE_KEY);
+}
+
+function sanitizeBookEntryForPublicSnapshot(entry: LibraryBookEntry): LibraryBookEntry {
+  return {
+    ...entry,
+    pdfDownloadUrl: '',
+    pdfStoragePath: '',
+    isbnBarcodeUrl: '',
+    tableOfContents: [],
+    getPageImageUrl: undefined,
+    getPageThumbUrl: undefined,
+    getPrintedPageLabel: undefined,
+    getChapterForPage: undefined,
+    estimateRemainingReadingMinutes: undefined,
+  };
+}
+
+export function readCachedPublicCatalogSnapshot(): LibraryBookEntry[] | null {
+  const raw = safeLocalStorageGet(PUBLIC_CATALOG_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredCatalogSnapshot>;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.entries)) {
+      return null;
+    }
+    const now = Date.now();
+    if (typeof parsed.metaExpiresAt !== 'number' || now >= parsed.metaExpiresAt) {
+      safeLocalStorageRemove(PUBLIC_CATALOG_STORAGE_KEY);
+      return null;
+    }
+    const canKeepSignedUrls =
+      typeof parsed.signedUrlsExpiresAt === 'number' && now < parsed.signedUrlsExpiresAt;
+
+    const validEntries: LibraryBookEntry[] = [];
+    for (const item of parsed.entries) {
+      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) {
+        continue;
+      }
+      const clean = sanitizeBookEntryForPublicSnapshot(item);
+      if (!canKeepSignedUrls) {
+        if (clean.coverThumbUrl && isLikelyEphemeralSignedUrl(clean.coverThumbUrl)) {
+          clean.coverThumbUrl = '';
+        }
+        if (clean.wordmarkDarkUrl && isLikelyEphemeralSignedUrl(clean.wordmarkDarkUrl)) {
+          clean.wordmarkDarkUrl = '';
+        }
+        if (clean.wordmarkLightUrl && isLikelyEphemeralSignedUrl(clean.wordmarkLightUrl)) {
+          clean.wordmarkLightUrl = '';
+        }
+      }
+      validEntries.push(clean);
+    }
+    return validEntries;
+  } catch {
+    safeLocalStorageRemove(PUBLIC_CATALOG_STORAGE_KEY);
+    return null;
+  }
+}
+
+export function persistPublicCatalogSnapshot(entries: LibraryBookEntry[]): void {
+  const now = Date.now();
+  const payload: StoredCatalogSnapshot = {
+    savedAt: now,
+    metaExpiresAt: now + PUBLIC_CATALOG_META_TTL_MS,
+    signedUrlsExpiresAt: now + PUBLIC_CATALOG_SIGNED_URL_TTL_MS,
+    entries: entries.map(sanitizeBookEntryForPublicSnapshot),
+  };
+  safeLocalStorageSet(PUBLIC_CATALOG_STORAGE_KEY, JSON.stringify(payload));
+}
+
+export function clearCachedPublicCatalogSnapshot(): void {
+  safeLocalStorageRemove(PUBLIC_CATALOG_STORAGE_KEY);
+}
+
+export function readCachedPublicReleaseAlerts(): ReleaseAlertRecord[] | null {
+  const raw = safeLocalStorageGet(PUBLIC_RELEASE_ALERTS_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredAlertsSnapshot>;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.alerts)) {
+      return null;
+    }
+    const now = Date.now();
+    if (typeof parsed.expiresAt !== 'number' || now >= parsed.expiresAt) {
+      safeLocalStorageRemove(PUBLIC_RELEASE_ALERTS_STORAGE_KEY);
+      return null;
+    }
+    return parsed.alerts.filter(
+      (a) =>
+        a &&
+        typeof a === 'object' &&
+        typeof a.id === 'string' &&
+        a.status === 'published' &&
+        typeof a.publishAtMs === 'number' &&
+        typeof a.expiresAtMs === 'number' &&
+        a.publishAtMs <= now &&
+        now < a.expiresAtMs
+    );
+  } catch {
+    safeLocalStorageRemove(PUBLIC_RELEASE_ALERTS_STORAGE_KEY);
+    return null;
+  }
+}
+
+export function persistPublicReleaseAlerts(alerts: ReleaseAlertRecord[]): void {
+  const payload: StoredAlertsSnapshot = {
+    expiresAt: Date.now() + PUBLIC_ALERTS_SNAPSHOT_TTL_MS,
+    alerts: alerts.map((a) => ({
+      id: a.id,
+      title: a.title,
+      message: a.message,
+      bookId: a.bookId,
+      status: a.status,
+      publishAtMs: a.publishAtMs,
+      expiresAtMs: a.expiresAtMs,
+      createdBy: '',
+      createdAtMs: a.createdAtMs,
+      updatedAtMs: a.updatedAtMs,
+    })),
+  };
+  safeLocalStorageSet(PUBLIC_RELEASE_ALERTS_STORAGE_KEY, JSON.stringify(payload));
+}
+
+export function clearCachedPublicReleaseAlerts(): void {
+  safeLocalStorageRemove(PUBLIC_RELEASE_ALERTS_STORAGE_KEY);
 }
 
 let publicQuotaCooldownUntil = 0;
@@ -95,6 +327,7 @@ const inFlightBookChapters = new Map<string, Promise<CmsChapterRecord[]>>();
 
 export function invalidatePublicDisplayConfigCache(): void {
   publicDisplayConfigCache = null;
+  clearCachedPublicDisplayConfig();
 }
 
 export function invalidatePublicAuthorsCache(): void {
@@ -103,10 +336,12 @@ export function invalidatePublicAuthorsCache(): void {
 
 export function invalidatePublicReleaseAlertsCache(): void {
   publicReleaseAlertsCache = null;
+  clearCachedPublicReleaseAlerts();
 }
 
 export function invalidatePublicCatalogCache(bookId?: string): void {
   publicCatalogCache = null;
+  clearCachedPublicCatalogSnapshot();
   if (bookId) {
     publicBookRecordsCache.delete(bookId);
     publicBookContentCache.delete(bookId);
@@ -395,6 +630,7 @@ export async function getLibraryDisplayConfig(options?: {
       if (!snap.exists()) {
         const value = { ...DEFAULT_DISPLAY_CONFIG };
         publicDisplayConfigCache = { value, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+        persistPublicDisplayConfig(value);
         return value;
       }
       const data = snap.data();
@@ -415,6 +651,7 @@ export async function getLibraryDisplayConfig(options?: {
         updatedAtMs: toMillis(data.updatedAt),
       };
       publicDisplayConfigCache = { value, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+      persistPublicDisplayConfig(value);
       return value;
     } catch (error) {
       if (isFirestoreQuotaError(error)) {
@@ -460,6 +697,7 @@ export async function listPublicCatalogBooks(options?: {
       const snap = await getDocs(q);
       if (snap.empty) {
         publicCatalogCache = { value: [], expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+        persistPublicCatalogSnapshot([]);
         return [];
       }
 
@@ -476,6 +714,7 @@ export async function listPublicCatalogBooks(options?: {
 
       const entries = records.map((rec) => convertCmsBookToLibraryEntry(rec, [], []));
       publicCatalogCache = { value: entries, expiresAt };
+      persistPublicCatalogSnapshot(entries);
       return entries;
     } catch (error) {
       if (isFirestoreQuotaError(error)) {
@@ -850,6 +1089,7 @@ export async function listActivePublicReleaseAlerts(options?: {
             .filter((a) => a.publishAtMs <= now && now < a.expiresAtMs)
             .sort((a, b) => b.publishAtMs - a.publishAtMs);
       publicReleaseAlertsCache = { value: list, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+      persistPublicReleaseAlerts(list);
       return list;
     } catch (error) {
       if (isFirestoreQuotaError(error)) {

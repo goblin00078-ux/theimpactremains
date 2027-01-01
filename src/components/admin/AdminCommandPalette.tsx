@@ -278,7 +278,7 @@ export function AdminCommandPalette({
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-[90] flex items-start justify-center bg-black/60 px-4 pt-[12vh] backdrop-blur-sm"
+      className="fixed inset-0 z-[90] flex items-start justify-center bg-black/60 px-3 pt-[6dvh] backdrop-blur-sm sm:px-4 sm:pt-[12vh]"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -286,7 +286,7 @@ export function AdminCommandPalette({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="luxury-panel brass-hairline-top flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+        className="luxury-panel brass-hairline-top flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl shadow-2xl sm:max-h-[70vh]"
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-4 py-3">
           <Search className="h-4 w-4 shrink-0 text-[var(--accent)]" />

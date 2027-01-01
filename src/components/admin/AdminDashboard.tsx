@@ -2400,8 +2400,8 @@ export function AdminDashboard({
                 </div>
               )}
 
-              <div className="grid gap-5 lg:grid-cols-2">
-                <div className="luxury-panel rounded-2xl p-5">
+              <div className="grid gap-4 sm:gap-5 lg:grid-cols-2">
+                <div className="luxury-panel min-w-0 rounded-2xl p-3.5 sm:p-5">
                   <div className="mb-3 flex items-center justify-between">
                     <h3 className="text-sm font-bold text-[var(--ink)]">أحدث الكتب</h3>
                     <button
@@ -2448,7 +2448,7 @@ export function AdminDashboard({
                   )}
                 </div>
 
-                <div className="luxury-panel rounded-2xl p-5">
+                <div className="luxury-panel min-w-0 rounded-2xl p-3.5 sm:p-5">
                   <div className="mb-3 flex items-center justify-between gap-2">
                     <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--ink)]">
                       <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
@@ -3461,7 +3461,7 @@ export function AdminDashboard({
       {toast && (
         <div
           dir="rtl"
-          className={`fixed bottom-5 left-5 z-[100] rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xl ${
+          className={`fixed bottom-4 inset-x-3 z-[100] break-words rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xl sm:bottom-5 sm:left-5 sm:right-auto sm:max-w-sm ${
             toast.kind === 'success'
               ? 'bg-emerald-700'
               : toast.kind === 'error'

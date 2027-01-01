@@ -91,6 +91,13 @@ import {
   resolveEffectiveRole,
   ROLE_LABELS_AR,
 } from './roleLogic';
+import {
+  clearCachedPublicCatalogSnapshot,
+  clearCachedPublicDisplayConfig,
+  clearCachedPublicReleaseAlerts,
+  persistPublicDisplayConfig,
+  readCachedPublicDisplayConfig,
+} from './publicCatalogService';
 
 /* -------------------------------------------------------------------------- */
 /*          Public-Only In-Memory Cache & Single-Flight Deduplication         */
@@ -148,6 +155,7 @@ const inFlightLightAdminAccessByUid = new Map<string, Promise<ResolvedAdminAcces
 
 export function invalidatePublicDisplayConfigCache(): void {
   publicDisplayConfigCache = null;
+  clearCachedPublicDisplayConfig();
 }
 
 export function invalidatePublicAuthorsCache(): void {
@@ -156,10 +164,12 @@ export function invalidatePublicAuthorsCache(): void {
 
 export function invalidatePublicReleaseAlertsCache(): void {
   publicReleaseAlertsCache = null;
+  clearCachedPublicReleaseAlerts();
 }
 
 export function invalidatePublicCatalogCache(bookId?: string): void {
   publicCatalogCache = null;
+  clearCachedPublicCatalogSnapshot();
   if (bookId) {
     publicBookRecordsCache.delete(bookId);
     publicBookContentCache.delete(bookId);
@@ -809,7 +819,16 @@ export async function saveLibraryDisplayConfig(
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     }, { merge: true });
-    invalidatePublicDisplayConfigCache();
+    const prev = publicDisplayConfigCache?.value ?? readCachedPublicDisplayConfig() ?? DEFAULT_DISPLAY_CONFIG;
+    const nextConfig: LibraryDisplayConfig = {
+      featuredLimit: clamped,
+      shelvesPerPage: prev.shelvesPerPage,
+      showShelfPagination: prev.showShelfPagination,
+      updatedBy: actor.uid,
+      updatedAtMs: Date.now(),
+    };
+    publicDisplayConfigCache = { value: nextConfig, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+    persistPublicDisplayConfig(nextConfig);
     await writeAuditLog(
       actor,
       'display_config_updated',
@@ -819,13 +838,7 @@ export async function saveLibraryDisplayConfig(
       `Featured showcase limit: ${clamped}`,
       { result: 'success', nextValue: String(clamped) }
     );
-    return {
-      featuredLimit: clamped,
-      shelvesPerPage: publicDisplayConfigCache?.value.shelvesPerPage ?? DEFAULT_SHELVES_PER_PAGE,
-      showShelfPagination: publicDisplayConfigCache?.value.showShelfPagination ?? true,
-      updatedBy: actor.uid,
-      updatedAtMs: Date.now(),
-    };
+    return nextConfig;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -848,7 +861,15 @@ export async function saveLibraryShelvesPerPage(
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     }, { merge: true });
-    invalidatePublicDisplayConfigCache();
+    const prev = publicDisplayConfigCache?.value ?? readCachedPublicDisplayConfig() ?? DEFAULT_DISPLAY_CONFIG;
+    const nextConfig: LibraryDisplayConfig = {
+      ...prev,
+      shelvesPerPage: clamped,
+      updatedBy: actor.uid,
+      updatedAtMs: Date.now(),
+    };
+    publicDisplayConfigCache = { value: nextConfig, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+    persistPublicDisplayConfig(nextConfig);
 
     await writeAuditLog(
       actor,
@@ -882,7 +903,15 @@ export async function saveLibraryShelfPaginationVisibility(
       updatedBy: actor.uid,
       updatedAt: serverTimestamp(),
     }, { merge: true });
-    invalidatePublicDisplayConfigCache();
+    const prev = publicDisplayConfigCache?.value ?? readCachedPublicDisplayConfig() ?? DEFAULT_DISPLAY_CONFIG;
+    const nextConfig: LibraryDisplayConfig = {
+      ...prev,
+      showShelfPagination,
+      updatedBy: actor.uid,
+      updatedAtMs: Date.now(),
+    };
+    publicDisplayConfigCache = { value: nextConfig, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+    persistPublicDisplayConfig(nextConfig);
 
     await writeAuditLog(
       actor,

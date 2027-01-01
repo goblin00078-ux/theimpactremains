@@ -160,17 +160,17 @@ export function AdminAboutPanel({ userEmail = '', onToast }: AdminAboutPanelProp
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       {/* Developer Card */}
-      <section className="luxury-panel brass-hairline-top rounded-2xl p-5 sm:p-6">
+      <section className="luxury-panel brass-hairline-top min-w-0 rounded-2xl p-4 sm:p-6">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
-              <Code2 className="h-6 w-6" />
+          <div className="flex min-w-0 items-start gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] sm:h-12 sm:w-12">
+              <Code2 className="h-5 w-5 sm:h-6 sm:w-6" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-base font-bold text-[var(--ink)]">معلومات المطور والتواصل</h2>
-              <p dir="ltr" className="mt-1 font-display text-lg font-bold text-[var(--accent)] text-right">
+              <p dir="ltr" className="mt-1 text-right font-display text-lg font-bold text-[var(--accent)]">
                 {DEVELOPER_INFO.name}
               </p>
               <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
@@ -179,17 +179,17 @@ export function AdminAboutPanel({ userEmail = '', onToast }: AdminAboutPanelProp
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 lg:w-auto lg:min-w-[460px]">
+          <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3 lg:w-auto lg:min-w-[440px]">
             {/* Phone */}
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5">
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5">
               <a
                 href={DEVELOPER_INFO.phoneHref}
-                className="flex min-w-0 items-center gap-2 text-xs transition hover:text-[var(--accent)]"
+                className="flex min-w-0 flex-1 items-center gap-2 text-xs transition hover:text-[var(--accent)]"
               >
                 <Phone className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                 <div className="min-w-0">
                   <div className="text-[10px] text-[var(--ink-muted)]">جوال</div>
-                  <div dir="ltr" className="font-mono-num font-semibold text-[var(--ink)]">
+                  <div dir="ltr" className="font-mono-num truncate font-semibold text-[var(--ink)]">
                     {DEVELOPER_INFO.phoneDisplay}
                   </div>
                 </div>
@@ -198,7 +198,7 @@ export function AdminAboutPanel({ userEmail = '', onToast }: AdminAboutPanelProp
                 type="button"
                 onClick={() => void handleCopy('phone', DEVELOPER_INFO.phoneDisplay, 'رقم الجوال')}
                 aria-label="نسخ رقم الجوال"
-                className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg p-2 text-[var(--ink-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
               >
                 {copiedKey === 'phone' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
               </button>
@@ -209,22 +209,22 @@ export function AdminAboutPanel({ userEmail = '', onToast }: AdminAboutPanelProp
               href={DEVELOPER_INFO.whatsappHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs transition hover:border-emerald-500/60"
+              className="flex min-w-0 items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs transition hover:border-emerald-500/60"
             >
               <MessageCircle className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
               <div className="min-w-0">
                 <div className="text-[10px] text-emerald-800/80 dark:text-emerald-300/80">واتساب</div>
-                <div dir="ltr" className="font-mono-num font-semibold text-emerald-800 dark:text-emerald-300">
+                <div dir="ltr" className="font-mono-num truncate font-semibold text-emerald-800 dark:text-emerald-300">
                   {DEVELOPER_INFO.phoneDisplay}
                 </div>
               </div>
             </a>
 
             {/* Email */}
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5">
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-3 py-2.5">
               <a
                 href={DEVELOPER_INFO.emailHref}
-                className="flex min-w-0 items-center gap-2 text-xs transition hover:text-[var(--accent)]"
+                className="flex min-w-0 flex-1 items-center gap-2 text-xs transition hover:text-[var(--accent)]"
               >
                 <Mail className="h-4 w-4 shrink-0 text-[var(--accent)]" />
                 <div className="min-w-0">
@@ -238,7 +238,7 @@ export function AdminAboutPanel({ userEmail = '', onToast }: AdminAboutPanelProp
                 type="button"
                 onClick={() => void handleCopy('email', DEVELOPER_INFO.email, 'البريد الإلكتروني')}
                 aria-label="نسخ البريد الإلكتروني"
-                className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg p-2 text-[var(--ink-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
               >
                 {copiedKey === 'email' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
               </button>
@@ -311,29 +311,29 @@ export function AdminAboutPanel({ userEmail = '', onToast }: AdminAboutPanelProp
             className={`${openSections.feedback ? 'mt-4 block' : 'hidden'} md:mt-4 md:block`}
           >
             <div className="mb-3 flex justify-start">
-              <div className="inline-flex rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-0.5 text-xs">
+              <div className="grid w-full grid-cols-2 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-0.5 text-xs sm:inline-flex sm:w-auto sm:flex-wrap sm:gap-0">
                 <button
                   type="button"
                   onClick={() => setFeedbackKind('issue')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 font-semibold transition sm:px-3 sm:py-1.5 ${
                     feedbackKind === 'issue'
                       ? 'bg-red-500/15 text-red-700 dark:text-red-300'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   }`}
                 >
-                  <Bug className="h-3.5 w-3.5" />
+                  <Bug className="h-3.5 w-3.5 shrink-0" />
                   إبلاغ عن مشكلة
                 </button>
                 <button
                   type="button"
                   onClick={() => setFeedbackKind('suggestion')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 font-semibold transition sm:px-3 sm:py-1.5 ${
                     feedbackKind === 'suggestion'
                       ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   }`}
                 >
-                  <Lightbulb className="h-3.5 w-3.5" />
+                  <Lightbulb className="h-3.5 w-3.5 shrink-0" />
                   اقتراح تطوير
                 </button>
               </div>
@@ -402,30 +402,30 @@ export function AdminAboutPanel({ userEmail = '', onToast }: AdminAboutPanelProp
                 <button
                   type="button"
                   onClick={handleSendWhatsapp}
-                  className="admin-btn-primary"
+                  className="admin-btn-primary flex-1 sm:flex-none"
                 >
-                  <MessageCircle className="h-3.5 w-3.5" />
+                  <MessageCircle className="h-3.5 w-3.5 shrink-0" />
                   إرسال عبر واتساب
                 </button>
 
                 <button
                   type="button"
                   onClick={handleSendEmail}
-                  className="admin-btn"
+                  className="admin-btn flex-1 sm:flex-none"
                 >
-                  <Mail className="h-3.5 w-3.5" />
+                  <Mail className="h-3.5 w-3.5 shrink-0" />
                   إرسال بالبريد الإلكتروني
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void handleCopyReport()}
-                  className="admin-btn"
+                  className="admin-btn w-full sm:w-auto"
                 >
                   {copiedKey === 'report' ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                   ) : (
-                    <Copy className="h-3.5 w-3.5" />
+                    <Copy className="h-3.5 w-3.5 shrink-0" />
                   )}
                   نسخ النص
                 </button>
