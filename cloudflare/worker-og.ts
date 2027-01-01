@@ -256,14 +256,17 @@ async function fetchPublicCatalog(env: Env): Promise<PublicCatalogSnapshot> {
       throw new Error(`books query failed: ${queryRes.status}`);
     }
 
-    const rows = (await queryRes.json()) as Array<{
+    const parsedPayload = (await queryRes.json()) as unknown;
+    if (!Array.isArray(parsedPayload)) {
+      throw new Error('books query returned non-array payload');
+    }
+    const rows = parsedPayload as Array<{
       document?: { name?: string; fields?: Record<string, Record<string, unknown>> };
     }>;
 
+    // Firestore is strictly authoritative on success: never pre-seed FALLBACK_BOOKS
+    // so deleted, missing, or draft books can never be resurrected.
     const booksMap = new Map<string, PublicSeoBook>();
-    for (const b of FALLBACK_BOOKS) {
-      booksMap.set(b.id, b);
-    }
 
     for (const row of rows) {
       const doc = row.document;
@@ -365,13 +368,26 @@ async function fetchPublicCatalog(env: Env): Promise<PublicCatalogSnapshot> {
     cachedCatalog = snapshot;
     return snapshot;
   } catch {
-    return {
+    // If a previous Firestore snapshot succeeded, retain it with a short retry TTL
+    // so transient outages never resurrect deleted or draft books via FALLBACK_BOOKS.
+    if (cachedCatalog?.fetchedFromFirestore) {
+      const retained: PublicCatalogSnapshot = {
+        ...cachedCatalog,
+        expiresAtMs: now + 30 * 1000,
+      };
+      cachedCatalog = retained;
+      return retained;
+    }
+
+    // Cold-start outage only (no prior confirmed Firestore state in this isolate).
+    const coldFallback: PublicCatalogSnapshot = {
       books: FALLBACK_BOOKS,
       authors: FALLBACK_AUTHORS,
       categories: ['سيرة ومذكرات صحفية'],
       fetchedFromFirestore: false,
       expiresAtMs: now + 30 * 1000,
     };
+    return coldFallback;
   } finally {
     clearTimeout(timer);
   }

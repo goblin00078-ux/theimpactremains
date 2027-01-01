@@ -1,0 +1,35 @@
+name = "theimpactremains"
+main = "./cloudflare/worker.ts"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/", "/books/*", "/authors/*", "/categories/*", "/robots.txt", "/sitemap.xml", "/feed.xml", "/llms.txt", "/api/*", "/oauth/*", "/admin", "/admin/*"]
+not_found_handling = "single-page-application"
+
+[vars]
+FIREBASE_PROJECT_ID = "uplifted-climber-r3zd3"
+FIRESTORE_DATABASE_ID = "ai-studio-586a6bd3-c4c1-42f4-8fc3-97de37086931"
+# Gmail API secrets (set securely using: npx wrangler secret put SECRET_NAME)
+# Required:
+# GOOGLE_CLIENT_ID
+# GOOGLE_CLIENT_SECRET
+# GOOGLE_REFRESH_TOKEN
+# GOOGLE_OAUTH_STATE_SECRET
+# Optional:
+# FIREBASE_API_KEY
+#   wrangler secret put FIREBASE_API_KEY    (optional extra Identity Toolkit revocation check)
+
+[[kv_namespaces]]
+binding = "GMAIL_TOKENS"
+id = "736639cd15004a5bae47683794950fcf"
+
+[[durable_objects.bindings]]
+name = "OAUTH_TICKETS"
+class_name = "OAuthTicketStore"
+
+[[migrations]]
+tag = "oauth-ticket-v1"
+new_sqlite_classes = ["OAuthTicketStore"]

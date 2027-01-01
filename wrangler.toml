@@ -7,7 +7,7 @@ workers_dev = true
 directory = "./dist"
 binding = "ASSETS"
 run_worker_first = ["/", "/books/*", "/authors/*", "/categories/*", "/robots.txt", "/sitemap.xml", "/feed.xml", "/llms.txt", "/api/*", "/oauth/*", "/admin", "/admin/*"]
-not_found_handling = "single-page-application"
+not_found_handling = "none"
 
 [vars]
 FIREBASE_PROJECT_ID = "uplifted-climber-r3zd3"
