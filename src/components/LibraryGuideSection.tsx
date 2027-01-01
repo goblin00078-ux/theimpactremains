@@ -1,4 +1,5 @@
-import { BookOpen, Compass, MessageCircle, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { BookOpen, ChevronDown, Compass, MessageCircle, ShieldCheck } from 'lucide-react';
 import { LIBRARY_BRAND } from '../data/library';
 
 interface LibraryGuideSectionProps {
@@ -30,6 +31,85 @@ const ACQUISITION_STEPS = [
   },
 ];
 
+function AcquisitionStepsList({ idPrefix }: { idPrefix: string }) {
+  const [openStep, setOpenStep] = useState<string | null>(null);
+
+  return (
+    <>
+      {/* Compact, collapsible presentation on phones. */}
+      <div className="mt-4 grid gap-2 sm:hidden">
+        {ACQUISITION_STEPS.map(({ num, Icon, title, desc }) => {
+          const isOpen = openStep === num;
+          const panelId = `${idPrefix}-step-${num}`;
+
+          return (
+            <div
+              key={num}
+              className="overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] transition-colors"
+            >
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                aria-controls={panelId}
+                onClick={() => setOpenStep(isOpen ? null : num)}
+                className="flex min-h-14 w-full items-center gap-3 p-3 text-start transition-colors hover:bg-[var(--accent-soft)]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+              >
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <Icon className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <span className="font-mono-num text-xs font-semibold text-[var(--ink-muted)]/70">
+                  {num}
+                </span>
+                <span className="min-w-0 flex-1 text-sm font-bold leading-snug text-[var(--ink)]">
+                  {title}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform duration-300 ${isOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+              <div
+                id={panelId}
+                aria-hidden={!isOpen}
+                className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+              >
+                <div className="overflow-hidden">
+                  <p className="border-t border-[var(--border-hairline)] px-4 py-3 text-xs leading-relaxed text-[var(--ink-muted)]">
+                    {desc}
+                  </p>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Keep the existing three-card layout on tablets and desktop. */}
+      <div className="mt-4 hidden gap-3 sm:grid sm:grid-cols-3">
+        {ACQUISITION_STEPS.map(({ num, Icon, title, desc }) => (
+          <div
+            key={num}
+            className="flex flex-col rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-4 transition-colors hover:border-[var(--border-strong)]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                <Icon className="h-4 w-4" />
+              </span>
+              <span className="font-mono-num text-xs font-semibold text-[var(--ink-muted)]/70">
+                {num}
+              </span>
+            </div>
+            <h4 className="font-display mt-3 text-sm font-bold leading-snug text-[var(--ink)]">
+              {title}
+            </h4>
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">{desc}</p>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 export function AcquisitionStepsSection() {
   return (
     <section
@@ -48,27 +128,7 @@ export function AcquisitionStepsSection() {
           </h2>
         </div>
       </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-3">
-        {ACQUISITION_STEPS.map(({ num, Icon, title, desc }) => (
-          <div
-            key={num}
-            className="flex flex-col rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-4 transition-colors hover:border-[var(--border-strong)]"
-          >
-            <div className="flex items-center justify-between">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                <Icon className="h-4 w-4" />
-              </span>
-              <span className="font-mono-num text-xs font-semibold text-[var(--ink-muted)]/70">
-                {num}
-              </span>
-            </div>
-            <h3 className="font-display mt-3 text-sm font-bold leading-snug text-[var(--ink)]">
-              {title}
-            </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">{desc}</p>
-          </div>
-        ))}
-      </div>
+      <AcquisitionStepsList idPrefix="library-steps" />
     </section>
   );
 }
@@ -143,27 +203,7 @@ export function LibraryGuideSection({
           <h3 className="font-display mt-2 text-lg font-bold text-[var(--ink)] sm:text-xl">
             طريقة الاقتناء والقراءة في 3 خطوات
           </h3>
-          <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            {ACQUISITION_STEPS.map(({ num, Icon, title, desc }) => (
-              <div
-                key={num}
-                className="flex flex-col rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-4 transition-colors hover:border-[var(--border-strong)]"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <span className="font-mono-num text-xs font-semibold text-[var(--ink-muted)]/70">
-                    {num}
-                  </span>
-                </div>
-                <h4 className="font-display mt-3 text-sm font-bold leading-snug text-[var(--ink)]">
-                  {title}
-                </h4>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">{desc}</p>
-              </div>
-            ))}
-          </div>
+          <AcquisitionStepsList idPrefix="library-guide" />
         </div>
       </div>
     </section>
