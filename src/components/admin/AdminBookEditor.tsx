@@ -279,6 +279,92 @@ export function AdminBookEditor({
   const pdfUploadStateRef = useRef(pdfUploadState);
   pdfUploadStateRef.current = pdfUploadState;
 
+  // Dynamic mobile save bar visibility (IntersectionObserver + unsaved-changes tracking)
+  const topBarRef = useRef<HTMLDivElement | null>(null);
+  const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
+  const [topBarVisible, setTopBarVisible] = useState(true);
+  const [nearBottom, setNearBottom] = useState(false);
+
+  const buildDirtySnapshot = useCallback(
+    (
+      book: CmsBookRecord,
+      priceDraft: string,
+      promoDraft: string,
+      keywordsDraft: string
+    ): string => {
+      const { updatedAtMs: _u, createdAtMs: _c, ...rest } = book;
+      return JSON.stringify({
+        book: rest,
+        priceDraft: priceDraft.trim(),
+        promoDraft: promoDraft.trim(),
+        keywordsDraft: keywordsDraft.trim(),
+      });
+    },
+    []
+  );
+
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(() => {
+    const base = initialBook ?? createEmptyBook(existingCount + 1);
+    const { updatedAtMs: _u, createdAtMs: _c, ...rest } = base;
+    return JSON.stringify({
+      book: rest,
+      priceDraft: String(initialBook?.price ?? 0).trim(),
+      promoDraft: (
+        initialBook?.promoPrice && initialBook.promoPrice > 0
+          ? String(initialBook.promoPrice)
+          : ''
+      ).trim(),
+      keywordsDraft: (initialBook?.keywords ?? []).join('، ').trim(),
+    });
+  });
+  const lastObservedUpdatedAtRef = useRef<number>(form.updatedAtMs);
+
+  const currentSnapshot = useMemo(
+    () => buildDirtySnapshot(form, priceInput, promoPriceInput, keywordsText),
+    [buildDirtySnapshot, form, priceInput, promoPriceInput, keywordsText]
+  );
+
+  // When a server-persisted media action updates `form.updatedAtMs`, refresh the clean baseline.
+  useEffect(() => {
+    if (form.updatedAtMs && form.updatedAtMs !== lastObservedUpdatedAtRef.current) {
+      lastObservedUpdatedAtRef.current = form.updatedAtMs;
+      setSavedSnapshot(buildDirtySnapshot(form, priceInput, promoPriceInput, keywordsText));
+    }
+  }, [buildDirtySnapshot, form, priceInput, promoPriceInput, keywordsText]);
+
+  const isDirty = currentSnapshot !== savedSnapshot;
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const topEl = topBarRef.current;
+    const bottomEl = bottomSentinelRef.current;
+
+    const topObserver = topEl
+      ? new IntersectionObserver(
+          ([entry]) => {
+            setTopBarVisible(entry.isIntersecting);
+          },
+          { threshold: 0.1 }
+        )
+      : null;
+    if (topEl && topObserver) topObserver.observe(topEl);
+
+    const bottomObserver = bottomEl
+      ? new IntersectionObserver(
+          ([entry]) => {
+            setNearBottom(entry.isIntersecting);
+          },
+          { rootMargin: '0px 0px 140px 0px', threshold: 0 }
+        )
+      : null;
+    if (bottomEl && bottomObserver) bottomObserver.observe(bottomEl);
+
+    return () => {
+      topObserver?.disconnect();
+      bottomObserver?.disconnect();
+    };
+  }, [activeTab]);
+
   const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
   const [batchUploading, setBatchUploading] = useState(false);
   const [autoGenerateThumbs, setAutoGenerateThumbs] = useState(true);
@@ -502,6 +588,10 @@ export function AdminBookEditor({
       );
       setForm(saved);
       setPriceInput(String(saved.price ?? 0));
+      lastObservedUpdatedAtRef.current = saved.updatedAtMs;
+      setSavedSnapshot(
+        buildDirtySnapshot(saved, String(saved.price ?? 0), promoPriceInput, keywordsText)
+      );
       setIsNew(false);
       const savedCategoryName = (saved.category || '').trim();
       if (
@@ -1937,7 +2027,10 @@ export function AdminBookEditor({
   return (
     <div className="w-full max-w-full min-w-0 space-y-4 overflow-x-hidden pb-24 sm:space-y-6 md:pb-0">
       {/* Top sticky action bar */}
-      <div className="luxury-panel brass-hairline-top flex min-w-0 flex-col gap-3 rounded-2xl p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-3.5">
+      <div
+        ref={topBarRef}
+        className="luxury-panel brass-hairline-top flex min-w-0 flex-col gap-3 rounded-2xl p-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-3.5"
+      >
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           <button
             type="button"
@@ -4031,48 +4124,74 @@ export function AdminBookEditor({
           </div>
         </div>
       )}
-      {/* Sticky mobile save bar */}
-      {(canEdit || canPublish) && (
-        <div
-          dir="rtl"
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-hairline)] bg-[var(--surface-solid)]/95 px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(0,0,0,0.12)] backdrop-blur-md md:hidden"
-        >
-          <div className="mx-auto flex max-w-lg items-center gap-2">
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => void handleSaveBook()}
-                disabled={saving}
-                className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-2 text-xs font-semibold text-[var(--accent)] transition active:scale-[0.99] disabled:opacity-60"
-              >
-                <Save className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{saving ? 'جارٍ الحفظ...' : 'حفظ التغييرات'}</span>
-              </button>
-            )}
-            {canPublish &&
-              (form.status !== 'published' ? (
-                <button
-                  type="button"
-                  onClick={() => void handleSaveBook('published')}
-                  disabled={saving}
-                  className="admin-btn-primary min-h-10 flex-1 justify-center px-3 py-2 text-xs active:scale-[0.99]"
-                >
-                  <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">نشر</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleSaveBook('draft')}
-                  disabled={saving}
-                  className="admin-btn min-h-10 flex-1 justify-center px-3 py-2 text-xs active:scale-[0.99]"
-                >
-                  <span className="truncate">إرجاع لمسودة</span>
-                </button>
-              ))}
+      {/* Bottom scroll sentinel for dynamic mobile save bar */}
+      <div ref={bottomSentinelRef} className="h-1 w-full" aria-hidden="true" />
+
+      {/* Dynamic & reactive sticky mobile save bar */}
+      {(canEdit || canPublish) && (() => {
+        const showFloatingBar = !topBarVisible && (isDirty || nearBottom || saving);
+        return (
+          <div
+            dir="rtl"
+            aria-hidden={!showFloatingBar}
+            className={`fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-hairline)] bg-[var(--surface-solid)]/95 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_28px_rgba(0,0,0,0.14)] backdrop-blur-md transition-all duration-300 ease-out md:hidden ${
+              showFloatingBar
+                ? 'translate-y-0 opacity-100 pointer-events-auto'
+                : 'translate-y-full opacity-0 pointer-events-none'
+            }`}
+          >
+            <div className="mx-auto max-w-lg space-y-1.5">
+              {isDirty && !saving && (
+                <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+                  <span>تغييرات غير محفوظة</span>
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                {canEdit && (
+                  <button
+                    type="button"
+                    tabIndex={showFloatingBar ? 0 : -1}
+                    onClick={() => void handleSaveBook()}
+                    disabled={saving}
+                    className={`inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition active:scale-[0.99] disabled:opacity-60 ${
+                      isDirty
+                        ? 'border border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm hover:opacity-95'
+                        : 'border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                    }`}
+                  >
+                    <Save className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{saving ? 'جارٍ الحفظ...' : 'حفظ التغييرات'}</span>
+                  </button>
+                )}
+                {canPublish &&
+                  (form.status !== 'published' ? (
+                    <button
+                      type="button"
+                      tabIndex={showFloatingBar ? 0 : -1}
+                      onClick={() => void handleSaveBook('published')}
+                      disabled={saving}
+                      className="admin-btn-primary min-h-10 flex-1 justify-center px-3 py-2 text-xs active:scale-[0.99]"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">نشر</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      tabIndex={showFloatingBar ? 0 : -1}
+                      onClick={() => void handleSaveBook('draft')}
+                      disabled={saving}
+                      className="admin-btn min-h-10 flex-1 justify-center px-3 py-2 text-xs active:scale-[0.99]"
+                    >
+                      <span className="truncate">إرجاع لمسودة</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
