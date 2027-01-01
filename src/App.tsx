@@ -62,10 +62,31 @@ import {
   getInitialBookIdFromUrl,
   getRawBookIdFromUrl,
   isAdminRoute,
+  parseCurrentRoute,
   syncUrlToAdmin,
+  syncUrlToAuthor,
   syncUrlToBook,
+  syncUrlToCategory,
   syncUrlToLibrary,
 } from './lib/routing';
+import {
+  DEFAULT_AUTHOR_NAME,
+  DEFAULT_AUTHOR_SLUG,
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_TITLE,
+  applyPageSeo,
+  buildAuthorJsonLd,
+  buildBookJsonLd,
+  buildCategoryJsonLd,
+  buildHomeJsonLd,
+  getBookCanonicalSlug,
+  parseBookCategoryNames,
+  resolveSafeOgImageUrl,
+  resolveClientSiteOrigin,
+  slugifyAuthor,
+  slugifyCategory,
+} from './lib/seo';
 import {
   DEFAULT_FEATURED_LIMIT,
   DEFAULT_SHELVES_PER_PAGE,
@@ -108,6 +129,7 @@ import {
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ResumeReadingBanner } from './components/ResumeReadingBanner';
 import { LibraryView, UpcomingBookCover } from './components/LibraryView';
+import { PublicDirectoryView } from './components/PublicDirectoryView';
 import { useContentProtection } from './hooks/useContentProtection';
 import { clearPaidOfflineCaches } from './hooks/useOfflinePack';
 
@@ -193,6 +215,16 @@ function useViewportLayout(): {
 function ReaderApp() {
   const initialBookIdRef = useRef<string | null>(getInitialBookIdFromUrl());
   const [adminView, setAdminView] = useState<boolean>(() => isAdminRoute());
+  const [directoryRoute, setDirectoryRoute] = useState<
+    | { kind: 'author'; slug: string }
+    | { kind: 'category'; slug: string }
+    | { kind: 'not-found'; path: string }
+    | null
+  >(() => {
+    const m = parseCurrentRoute();
+    if (m.kind === 'author' || m.kind === 'category' || m.kind === 'not-found') return m;
+    return null;
+  });
   const initialDisplayConfigRef = useRef(readCachedPublicDisplayConfig());
   const [catalogBooks, setCatalogBooks] = useState<LibraryBookEntry[]>(() => {
     const cached = readCachedPublicCatalogSnapshot();
@@ -881,16 +913,23 @@ function ReaderApp() {
     }
   }, [prefs.theme, nightDim, activeBook, adminView]);
 
-  // Keep browser back/forward navigation synced between Library, Book, and /admin
+  // Keep browser back/forward navigation synced between Library, Book, Author, Category, 404, and /admin
   useEffect(() => {
     const onPopState = () => {
-      if (isAdminRoute()) {
+      const route = parseCurrentRoute();
+      if (route.kind === 'admin') {
         setAdminView(true);
+        setDirectoryRoute(null);
         setActiveBookId(null);
-      } else {
+      } else if (route.kind === 'author' || route.kind === 'category' || route.kind === 'not-found') {
         setAdminView(false);
-        const raw = getRawBookIdFromUrl();
-        const matched = raw ? getBookById(raw, catalogBooks) : null;
+        setPurchaseGateBook(null);
+        setActiveBookId(null);
+        setDirectoryRoute(route);
+      } else if (route.kind === 'book') {
+        setAdminView(false);
+        setDirectoryRoute(null);
+        const matched = getBookById(route.bookKey, catalogBooks);
         if (matched && matched.status === 'available' && isBookLockedForCurrentUser(matched)) {
           setPurchaseGateBook(matched);
           setActiveBookId(null);
@@ -899,6 +938,11 @@ function ReaderApp() {
           setPurchaseGateBook(null);
           setActiveBookId(matched && matched.status === 'available' ? matched.id : null);
         }
+      } else {
+        setAdminView(false);
+        setDirectoryRoute(null);
+        setPurchaseGateBook(null);
+        setActiveBookId(null);
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -913,15 +957,40 @@ function ReaderApp() {
     setPurchaseGateBook(null);
     registerPreviewBook(null);
     setPreviewBook(null);
+    setDirectoryRoute(null);
     setActiveBookId(null);
     setAdminView(true);
     syncUrlToAdmin();
   }, []);
 
+  const handleOpenAuthor = useCallback((slug: string) => {
+    setPurchaseGateBook(null);
+    setActiveBookId(null);
+    setAdminView(false);
+    setDirectoryRoute({ kind: 'author', slug });
+    syncUrlToAuthor(slug);
+  }, []);
+
+  const handleOpenCategory = useCallback((slug: string) => {
+    setPurchaseGateBook(null);
+    setActiveBookId(null);
+    setAdminView(false);
+    setDirectoryRoute({ kind: 'category', slug });
+    syncUrlToCategory(slug);
+  }, []);
+
+  const firstCategorySlug = useMemo(() => {
+    const firstAvailableCategory = catalogBooks
+      .filter((b) => b.status === 'available')
+      .flatMap((b) => parseBookCategoryNames(b.category))[0];
+    return firstAvailableCategory ? slugifyCategory(firstAvailableCategory) : null;
+  }, [catalogBooks]);
+
   const handleExitAdmin = useCallback(() => {
     setPurchaseGateBook(null);
     registerPreviewBook(null);
     setPreviewBook(null);
+    setDirectoryRoute(null);
     setAdminView(false);
     setActiveBookId(null);
     syncUrlToLibrary();
@@ -951,6 +1020,7 @@ function ReaderApp() {
       }
 
       setPurchaseGateBook(null);
+      setDirectoryRoute(null);
       const openSeq = ++openBookSeqRef.current;
       registerPreviewBook(null);
       setPreviewBook(null);
@@ -963,7 +1033,7 @@ function ReaderApp() {
       setCurrentPage(bookLocalPage);
       setBookmarks(bookLocalBookmarks);
       saveLastOpenedBookId(target.id);
-      syncUrlToBook(target.id);
+      syncUrlToBook(target.id, target.slug);
       setZoom(1);
       setTocOpen(false);
       setBookmarksOpen(false);
@@ -1022,6 +1092,7 @@ function ReaderApp() {
     setCertificateOpen(false);
     setResumeBannerOpen(false);
     setPurchaseGateBook(null);
+    setDirectoryRoute(null);
     setActiveBookId(null);
     if (previewBook) {
       registerPreviewBook(null);
@@ -1032,6 +1103,115 @@ function ReaderApp() {
       syncUrlToLibrary();
     }
   }, [previewBook]);
+
+  // Dynamic client-side SEO, canonical URLs, OG/Twitter tags, and JSON-LD synced per route
+  useEffect(() => {
+    const origin = resolveClientSiteOrigin();
+    if (adminView) {
+      applyPageSeo({
+        title: `لوحة الإدارة — ${SITE_NAME}`,
+        description: 'منطقة إدارة خاصة غير مخصصة للفهرسة.',
+        canonicalPath: '/admin',
+        robots: 'noindex, nofollow',
+      });
+      return;
+    }
+
+    if (activeBookId && activeBook) {
+      const slug = getBookCanonicalSlug(activeBook);
+      const title = `${activeBook.title}${activeBook.subtitle ? ` — ${activeBook.subtitle}` : ''} | ${activeBook.author} — ${SITE_NAME}`;
+      applyPageSeo({
+        title,
+        description: activeBook.summary || SITE_DESCRIPTION,
+        canonicalPath: `/books/${encodeURIComponent(slug)}`,
+        robots:
+          activeBook.status === 'available'
+            ? 'index, follow, max-image-preview:large, max-snippet:-1'
+            : 'noindex, follow',
+        ogType: 'book',
+        imageUrl: resolveSafeOgImageUrl(activeBook, origin),
+        imageAlt: `غلاف كتاب ${activeBook.title} — ${activeBook.author}`,
+        jsonLd: buildBookJsonLd(activeBook),
+      });
+      return;
+    }
+
+    if (directoryRoute?.kind === 'author') {
+      const authorRecord =
+        catalogAuthors.find((a) => slugifyAuthor(a.name, a.id) === directoryRoute.slug) ?? null;
+      const authorName =
+        authorRecord?.name ??
+        catalogBooks.find((b) => slugifyAuthor(b.author) === directoryRoute.slug)?.author ??
+        (directoryRoute.slug === DEFAULT_AUTHOR_SLUG ? DEFAULT_AUTHOR_NAME : '');
+      if (!authorName) {
+        applyPageSeo({
+          title: `المؤلف غير موجود (404) — ${SITE_NAME}`,
+          description: 'صفحة المؤلف المطلوبة غير متوفرة.',
+          canonicalPath: `/authors/${encodeURIComponent(directoryRoute.slug)}`,
+          robots: 'noindex, nofollow',
+        });
+        return;
+      }
+      const authorBooks = catalogBooks.filter((b) => slugifyAuthor(b.author) === directoryRoute.slug);
+      applyPageSeo({
+        title: `${authorName} — المؤلفات والإصدارات | ${SITE_NAME}`,
+        description: authorRecord?.bio || `جميع مؤلفات وإصدارات ${authorName} في ${SITE_NAME}.`,
+        canonicalPath: `/authors/${encodeURIComponent(directoryRoute.slug)}`,
+        ogType: 'profile',
+        jsonLd: buildAuthorJsonLd(authorName, directoryRoute.slug, authorBooks, authorRecord),
+      });
+      return;
+    }
+
+    if (directoryRoute?.kind === 'category') {
+      const allCats = Array.from(
+        new Set(
+          catalogBooks
+            .filter((b) => b.status === 'available')
+            .flatMap((b) => parseBookCategoryNames(b.category))
+        )
+      );
+      const matched = allCats.find(
+        (c) => slugifyCategory(c) === directoryRoute.slug || c === directoryRoute.slug
+      );
+      if (!matched) {
+        applyPageSeo({
+          title: `التصنيف غير موجود (404) — ${SITE_NAME}`,
+          description: 'صفحة التصنيف المطلوبة غير متوفرة.',
+          canonicalPath: `/categories/${encodeURIComponent(directoryRoute.slug)}`,
+          robots: 'noindex, nofollow',
+        });
+        return;
+      }
+      const catBooks = catalogBooks.filter(
+        (b) => b.status === 'available' && parseBookCategoryNames(b.category).includes(matched)
+      );
+      applyPageSeo({
+        title: `${matched} — تصنيفات ${SITE_NAME}`,
+        description: `تصفّح إصدارات تصنيف «${matched}» (${catBooks.length} إصدار) في ${SITE_NAME}.`,
+        canonicalPath: `/categories/${encodeURIComponent(slugifyCategory(matched))}`,
+        jsonLd: buildCategoryJsonLd(matched, slugifyCategory(matched), catBooks),
+      });
+      return;
+    }
+
+    if (directoryRoute?.kind === 'not-found') {
+      applyPageSeo({
+        title: `الصفحة غير موجودة (404) — ${SITE_NAME}`,
+        description: 'الصفحة المطلوبة غير موجودة في مكتبة الأثر.',
+        canonicalPath: directoryRoute.path,
+        robots: 'noindex, nofollow',
+      });
+      return;
+    }
+
+    applyPageSeo({
+      title: SITE_TITLE,
+      description: SITE_DESCRIPTION,
+      canonicalPath: '/',
+      jsonLd: buildHomeJsonLd(catalogBooks),
+    });
+  }, [adminView, activeBookId, activeBook, directoryRoute, catalogAuthors, catalogBooks]);
 
   const handleNightDimChange = useCallback((value: number) => {
     const clamped = Math.max(0.55, Math.min(1, Math.round(value * 100) / 100));
@@ -1914,6 +2094,32 @@ function ReaderApp() {
     );
   }
 
+  if (!activeBookId && directoryRoute) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <PublicDirectoryView
+          mode={directoryRoute.kind}
+          slug={directoryRoute.kind === 'not-found' ? '' : directoryRoute.slug}
+          books={catalogBooks}
+          authors={catalogAuthors}
+          theme={prefs.theme}
+          unlockedBookIds={customerSuspended ? [] : unlockedBookIds}
+          onGoHome={handleBackToLibrary}
+          onOpenBook={handleOpenBook}
+          onShareBook={(bookId) => setLibraryShareBookId(bookId)}
+          onOpenAuthor={handleOpenAuthor}
+          onOpenCategory={handleOpenCategory}
+        />
+        <Toaster
+          position="bottom-center"
+          dir="rtl"
+          offset="24px"
+          toastOptions={{ className: 'luxury-toast' }}
+        />
+      </MotionConfig>
+    );
+  }
+
   if (!activeBookId) {
     return (
       <MotionConfig reducedMotion="user">
@@ -1946,6 +2152,8 @@ function ReaderApp() {
           onSignIn={handleSignIn}
           onSignOut={handleSignOut}
           onOpenAdmin={handleOpenAdmin}
+          onOpenAuthor={handleOpenAuthor}
+          onOpenCategory={handleOpenCategory}
         />
         {purchaseGateDisplayBook && (
           <div
@@ -2472,6 +2680,9 @@ function ReaderApp() {
               open
               isSignedIn={Boolean(user && cloudReady)}
               userEmail={user?.email}
+              firstCategorySlug={firstCategorySlug}
+              onOpenAuthor={handleOpenAuthor}
+              onOpenCategory={handleOpenCategory}
               onClose={() => setPrivacyOpen(false)}
               onDeleteAllData={handleDeleteAllData}
             />
@@ -2883,6 +3094,9 @@ function ReaderApp() {
             open
             isSignedIn={Boolean(user && cloudReady)}
             userEmail={user?.email}
+            firstCategorySlug={firstCategorySlug}
+            onOpenAuthor={handleOpenAuthor}
+            onOpenCategory={handleOpenCategory}
             onClose={() => setPrivacyOpen(false)}
             onDeleteAllData={handleDeleteAllData}
           />

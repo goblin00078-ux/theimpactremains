@@ -38,9 +38,9 @@ export default defineConfig(() => {
         includeManifestIcons: false,
         manifest: {
           id: '/',
-          name: 'يبقى الأثر — خالد بن محمد البلاهدي',
-          short_name: 'يبقى الأثر',
-          description: 'تجربة قراءة رقمية تفاعلية لكتاب يبقى الأثر: حياتي في عالم الصحافة.',
+          name: 'مكتبة الأثر — خالد بن محمد البلاهدي',
+          short_name: 'مكتبة الأثر',
+          description: 'مكتبة رقمية عربية تجمع إصدارات خالد بن محمد البلاهدي في تجربة قراءة تفاعلية هادئة.',
           lang: 'ar',
           dir: 'rtl',
           theme_color: '#111316',
@@ -77,16 +77,26 @@ export default defineConfig(() => {
             '**/assets/AdminDashboard-*.js',
             '**/assets/pdf-*.js',
             '**/assets/pdf.worker*.mjs',
+            '**/assets/vendor-pdf-lib-*.js',
             '**/assets/FlipBook-*.js',
             '**/assets/vendor-qrcode-*.js',
             '**/assets/ShareQrModal-*.js',
+            '**/404.html',
           ],
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/oauth\/google\/(?:start|authorize|callback)(?:[/?]|$)/],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/oauth\/google\/(?:start|authorize|callback)(?:[/?]|$)/,
+            /^\/robots\.txt$/,
+            /^\/sitemap\.xml$/,
+            /^\/feed\.xml$/,
+            /^\/llms\.txt$/,
+            /^\/og\//,
+          ],
           runtimeCaching: [
             {
               urlPattern: /\/book-pages\/.*\.(webp|jpg)$/i,
@@ -182,9 +192,14 @@ export default defineConfig(() => {
       },
     },
     build: {
+      target: 'es2020',
+      chunkSizeWarningLimit: 900,
       rollupOptions: {
         output: {
           manualChunks(id: string) {
+            if (id.includes('/node_modules/pdf-lib/') || id.includes('/node_modules/@pdf-lib/')) {
+              return 'vendor-pdf-lib';
+            }
             if (id.includes('/node_modules/firebase/')) {
               if (id.includes('/firebase/auth')) return 'vendor-firebase-auth';
               if (id.includes('/firebase/firestore')) return 'vendor-firebase-firestore';

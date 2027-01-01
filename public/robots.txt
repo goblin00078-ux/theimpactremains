@@ -1,0 +1,33 @@
+User-agent: *
+Allow: /
+Allow: /books/
+Allow: /authors/
+Allow: /categories/
+Allow: /sitemap.xml
+Allow: /feed.xml
+Allow: /llms.txt
+Disallow: /admin
+Disallow: /admin/
+Disallow: /api/
+Disallow: /oauth/
+
+# AI search & answer engine crawlers (public catalog only; private routes stay disallowed)
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /oauth/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /oauth/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /oauth/
+
+Sitemap: https://theimpactremains.goblin00078.workers.dev/sitemap.xml

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  ArrowUp,
   ArrowUpDown,
   Bell,
   BookOpen,
@@ -10,15 +11,19 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Eye,
   Heart,
   LayoutGrid,
+  Library,
   Lock,
   LogOut,
   Moon,
   QrCode,
+  RotateCcw,
   Search,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Tag,
@@ -49,6 +54,8 @@ import { PublisherCrest } from './PublisherCrest';
 import { ReleaseAlertBanner } from './ReleaseAlertBanner';
 import { DeveloperContactModal } from './DeveloperContactModal';
 import { CoverPatternArtwork, resolveCoverMotifId } from './CoverPatternArtwork';
+import { BookCoverFallback, BookQuickPreviewModal } from './BookQuickPreviewModal';
+import { AcquisitionStepsSection } from './LibraryGuideSection';
 import { cn } from '../lib/cn';
 import { sanitizeSearchQuery } from '../lib/sanitize';
 import {
@@ -58,6 +65,13 @@ import {
   computeBooksPerShelf,
   paginateShelves,
 } from '../lib/shelfLayout';
+
+function parseBookCategories(raw: string): string[] {
+  return raw
+    .split(/[،,]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
 
 interface LibraryViewProps {
   books?: LibraryBookEntry[];
@@ -83,6 +97,8 @@ interface LibraryViewProps {
   onSignIn: () => void;
   onSignOut: () => void;
   onOpenAdmin?: () => void;
+  onOpenAuthor?: (slug: string) => void;
+  onOpenCategory?: (slug: string) => void;
 }
 
 export function UpcomingBookCover({
@@ -200,12 +216,24 @@ export function LibraryView({
     Boolean(book.isPaid && !unlockedBookSet.has(book.id));
   const isBookPaidUnlocked = (book: LibraryBookEntry) =>
     Boolean(book.isPaid && unlockedBookSet.has(book.id));
-  const [filter, setFilter] = useState<'all' | 'available' | 'coming-soon' | 'wishlist'>('all');
+  const [filter, setFilter] = useState<
+    'all' | 'available' | 'free' | 'paid' | 'offers' | 'my-library' | 'coming-soon' | 'wishlist'
+  >('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'default' | 'newest' | 'oldest' | 'progress' | 'continue'>('default');
+  const [viewMode, setViewMode] = useState<'shelf' | 'grid'>(() => {
+    try {
+      return window.localStorage.getItem('athar_library_view_mode_v1') === 'grid' ? 'grid' : 'shelf';
+    } catch {
+      return 'shelf';
+    }
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [previewBook, setPreviewBook] = useState<LibraryBookEntry | null>(null);
+  const [quickPreviewBook, setQuickPreviewBook] = useState<LibraryBookEntry | null>(null);
+  const [hoveredHeroBook, setHoveredHeroBook] = useState<LibraryBookEntry | null>(null);
+  const [failedCoverIds, setFailedCoverIds] = useState<Set<string>>(() => new Set());
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [sortMenuAlign, setSortMenuAlign] = useState<'left' | 'right'>('right');
@@ -213,6 +241,30 @@ export function LibraryView({
   const [shelfPage, setShelfPage] = useState(0);
   const [shelfPageDirection, setShelfPageDirection] = useState<'next' | 'prev'>('next');
   const [shelfContainerWidth, setShelfContainerWidth] = useState(960);
+
+  const markCoverFailed = (bookId: string) => {
+    setFailedCoverIds((prev) => {
+      if (prev.has(bookId)) return prev;
+      const next = new Set(prev);
+      next.add(bookId);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('athar_library_view_mode_v1', viewMode);
+    } catch {
+      // Ignore storage failures.
+    }
+  }, [viewMode]);
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [filterMenuAlign, setFilterMenuAlign] = useState<'left' | 'right'>('left');
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const filterMenuRef = useRef<HTMLDivElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
   const shelfWallRef = useRef<HTMLDivElement>(null);
@@ -221,30 +273,56 @@ export function LibraryView({
   const currentYear = new Date().getFullYear();
   const wishlistSet = useMemo(() => new Set(wishlistIds), [wishlistIds]);
 
-  // Dismiss account and sort dropdowns on outside click or Escape key
+  // Track scroll position inside the homepage container for the interactive Scroll-to-Top button
   useEffect(() => {
-    if (!accountMenuOpen && !sortMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const top = el.scrollTop;
+      const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+      setShowScrollTop(top > 360);
+      setScrollProgress(Math.min(1, Math.max(0, top / maxScroll)));
+    };
+    onScroll();
+    el.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
+
+  // Dismiss account, sort, and filter dropdowns on outside pointer interaction or Escape key
+  useEffect(() => {
+    if (!accountMenuOpen && !sortMenuOpen && !filterMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
       if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false);
       }
       if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
         setSortMenuOpen(false);
       }
+      if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
+        setFilterMenuOpen(false);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setAccountMenuOpen(false);
         setSortMenuOpen(false);
+        if (filterMenuOpen) {
+          setFilterMenuOpen(false);
+          filterButtonRef.current?.focus();
+        }
       }
     };
-    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [accountMenuOpen, sortMenuOpen]);
+  }, [accountMenuOpen, sortMenuOpen, filterMenuOpen]);
 
   // Keep sort dropdown inside the viewport bounds on mobile/RTL and across resizes
   useEffect(() => {
@@ -270,26 +348,76 @@ export function LibraryView({
     return () => window.removeEventListener('resize', updateSortAlign);
   }, [sortMenuOpen, searchOpen]);
 
-  // Avoid leaving filter stuck on hidden wishlist tab once emptied
+  // Keep filter popover inside viewport bounds on desktop/RTL and across resizes
+  useEffect(() => {
+    if (!filterMenuOpen) return;
+    const updateFilterAlign = () => {
+      const el = filterMenuRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const menuWidth = 256;
+      const margin = 16;
+      const spaceOpeningLeft = rect.right - margin;
+      const spaceOpeningRight = window.innerWidth - rect.left - margin;
+      if (spaceOpeningRight >= menuWidth) {
+        setFilterMenuAlign('left');
+      } else if (spaceOpeningLeft >= menuWidth) {
+        setFilterMenuAlign('right');
+      } else {
+        setFilterMenuAlign(spaceOpeningRight >= spaceOpeningLeft ? 'left' : 'right');
+      }
+    };
+    updateFilterAlign();
+    window.addEventListener('resize', updateFilterAlign);
+    return () => window.removeEventListener('resize', updateFilterAlign);
+  }, [filterMenuOpen, searchOpen]);
+
+  // Derived conditional strips (active unpurchased promos & personal library)
+  const activePromoBooks = useMemo(
+    () =>
+      catalogBooks.filter((b) => {
+        if (b.status !== 'available' || !b.isPaid || unlockedBookSet.has(b.id)) return false;
+        return getEffectiveBookPrice(b).promoActive;
+      }),
+    [catalogBooks, unlockedBookSet]
+  );
+
+  const myLibraryBooks = useMemo(
+    () =>
+      catalogBooks
+        .filter((b) => {
+          if (b.status !== 'available') return false;
+          const started = (bookProgress[b.id] ?? 1) > 1;
+          const owned = Boolean(b.isPaid && unlockedBookSet.has(b.id));
+          return started || owned;
+        })
+        .sort((a, b) => {
+          if (a.id === lastBookId) return -1;
+          if (b.id === lastBookId) return 1;
+          return (bookProgress[b.id] ?? 0) - (bookProgress[a.id] ?? 0);
+        }),
+    [catalogBooks, bookProgress, unlockedBookSet, lastBookId]
+  );
+
+  // Avoid leaving filter stuck on conditional tabs once emptied
   useEffect(() => {
     if (filter === 'wishlist' && wishlistIds.length === 0) {
       setFilter('all');
+    } else if (filter === 'offers' && activePromoBooks.length === 0) {
+      setFilter('all');
+    } else if (filter === 'my-library' && myLibraryBooks.length === 0) {
+      setFilter('all');
     }
-  }, [filter, wishlistIds.length]);
+  }, [filter, wishlistIds.length, activePromoBooks.length, myLibraryBooks.length]);
 
-  // Calm derived category tags from catalog entries (split only on Arabic conjunction " و", never inside words)
+  // Derive categories strictly from explicit Arabic/English commas (never split on "و" inside names like "الصحابة والتابعون")
   const availableCategories = useMemo(
     () =>
       Array.from(
         new Set(
           catalogBooks
             .filter((b) => b.status === 'available')
-            .flatMap((b) =>
-              b.category
-                .split(/\s+و(?=\S)|[،,]/)
-                .map((t) => t.trim())
-                .filter(Boolean)
-            )
+            .flatMap((b) => parseBookCategories(b.category))
         )
       ),
     [catalogBooks]
@@ -330,9 +458,29 @@ export function LibraryView({
 
     return catalogBooks.filter((b) => {
       if (filter === 'available' && b.status !== 'available') return false;
+      if (filter === 'free' && (b.status !== 'available' || Boolean(b.isPaid))) return false;
+      if (filter === 'paid' && (b.status !== 'available' || !b.isPaid)) return false;
+      if (
+        filter === 'offers' &&
+        (b.status !== 'available' ||
+          !b.isPaid ||
+          unlockedBookSet.has(b.id) ||
+          !getEffectiveBookPrice(b).promoActive)
+      ) {
+        return false;
+      }
+      if (
+        filter === 'my-library' &&
+        !(
+          b.status === 'available' &&
+          ((bookProgress[b.id] ?? 1) > 1 || Boolean(b.isPaid && unlockedBookSet.has(b.id)))
+        )
+      ) {
+        return false;
+      }
       if (filter === 'coming-soon' && b.status !== 'coming-soon') return false;
       if (filter === 'wishlist' && !wishlistSet.has(b.id)) return false;
-      if (categoryFilter !== 'all' && !b.category.includes(categoryFilter)) return false;
+      if (categoryFilter !== 'all' && !parseBookCategories(b.category).includes(categoryFilter)) return false;
       if (normalizedQuery) {
         const kw = (b.keywords ?? []).join(' ');
         const haystack = `${b.title} ${b.subtitle} ${b.author} ${b.category} ${b.year} ${b.summary} ${kw}`.toLowerCase();
@@ -359,7 +507,18 @@ export function LibraryView({
       }
       return a.orderNumber.localeCompare(b.orderNumber);
     });
-  }, [catalogBooks, filter, wishlistSet, categoryFilter, normalizedQuery, sortBy, bookProgress, lastBookId]);
+  }, [catalogBooks, filter, wishlistSet, unlockedBookSet, categoryFilter, normalizedQuery, sortBy, bookProgress, lastBookId]);
+
+  const hasActiveFilters =
+    filter !== 'all' || categoryFilter !== 'all' || sortBy !== 'default' || normalizedQuery.length > 0;
+
+  const resetAllFilters = () => {
+    setFilter('all');
+    setCategoryFilter('all');
+    setSortBy('default');
+    setSearchQuery('');
+    setSearchOpen(false);
+  };
 
   // Dynamically measure shelf width so books wrap cleanly to the next shelf without horizontal overflow
   useEffect(() => {
@@ -381,7 +540,7 @@ export function LibraryView({
     const onResize = () => updateWidth(el.clientWidth);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, []);
+  }, [viewMode]);
 
   // Reset shelf pagination whenever filter/search/sort changes
   useEffect(() => {
@@ -447,7 +606,7 @@ export function LibraryView({
         return;
       }
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      if (accountMenuOpen || sortMenuOpen) return;
+      if (accountMenuOpen || sortMenuOpen || filterMenuOpen || quickPreviewBook || devContactOpen) return;
 
       if (e.key === 'ArrowLeft' || e.key === 'PageDown') {
         if (safeShelfPage < shelfPages.length - 1) {
@@ -481,10 +640,20 @@ export function LibraryView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showShelfPagination, shelfPages.length, safeShelfPage, accountMenuOpen, sortMenuOpen]);
+  }, [
+    showShelfPagination,
+    shelfPages.length,
+    safeShelfPage,
+    accountMenuOpen,
+    sortMenuOpen,
+    filterMenuOpen,
+    quickPreviewBook,
+    devContactOpen,
+  ]);
 
   return (
     <div
+      ref={scrollContainerRef}
       dir="rtl"
       className="library-home-scroll reading-stage fixed inset-0 overflow-x-hidden overflow-y-auto quiet-scroll text-[var(--ink)] transition-colors duration-300"
     >
@@ -658,7 +827,7 @@ export function LibraryView({
 
       <main
         id="library-top"
-        className="mx-auto max-w-[1200px] px-[max(1rem,var(--safe-x))] pb-7 pt-8 sm:px-[max(1.5rem,var(--safe-x))] sm:pt-12 lg:px-[max(2rem,var(--safe-x))]"
+        className="mx-auto max-w-[1200px] px-[max(1rem,var(--safe-x))] pb-6 pt-8 sm:px-[max(1.5rem,var(--safe-x))] sm:pb-8 sm:pt-12 lg:px-[max(2rem,var(--safe-x))]"
       >
         <ReleaseAlertBanner alerts={releaseAlerts} onOpenBook={onOpenBook} />
         {/* Featured / Continue Reading Hero Split */}
@@ -737,7 +906,9 @@ export function LibraryView({
                 ) : (
                   <>
                     <BookOpen className="h-4 w-4" />
-                    {primaryPage > 1 ? 'متابعة القراءة' : 'ابدأ قراءة يبقى الأثر'}
+                    <span className="truncate max-w-[210px] sm:max-w-none">
+                      {primaryPage > 1 ? 'متابعة القراءة' : `ابدأ قراءة «${primaryBook.title}»`}
+                    </span>
                   </>
                 )}
               </motion.button>
@@ -797,7 +968,7 @@ export function LibraryView({
                     : 'border-[var(--border-hairline)] shadow-[0_30px_60px_-18px_rgba(0,0,0,0.28)]'
                 )}
               >
-                {primaryBook.coverThumbUrl ? (
+                {primaryBook.coverThumbUrl && !failedCoverIds.has(primaryBook.id) ? (
                   <img
                     src={primaryBook.coverThumbUrl}
                     alt={`غلاف كتاب ${primaryBook.title}`}
@@ -805,12 +976,11 @@ export function LibraryView({
                     referrerPolicy="no-referrer"
                     fetchPriority="high"
                     decoding="async"
+                    onError={() => markCoverFailed(primaryBook.id)}
                     className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
                   />
                 ) : (
-                  <div className="flex aspect-[1043/1451] w-full items-center justify-center bg-[var(--surface-elevated)] text-sm text-[var(--ink-muted)]">
-                    {primaryBook.title}
-                  </div>
+                  <BookCoverFallback book={primaryBook} theme={theme} />
                 )}
                 <div
                   aria-hidden="true"
@@ -868,7 +1038,11 @@ export function LibraryView({
                 })()}
               </motion.button>
             ) : (
-              <div className="featured-showcase-stage relative flex w-full max-w-[430px] items-end justify-center gap-0 overflow-hidden px-2 py-3 sm:overflow-visible sm:px-0 sm:py-4">
+              <div className="flex w-full max-w-[430px] flex-col items-center">
+              <div
+                onMouseLeave={() => setHoveredHeroBook(null)}
+                className="featured-showcase-stage relative flex w-full items-end justify-center gap-0 overflow-hidden px-2 py-3 sm:overflow-visible sm:px-0 sm:py-4"
+              >
                 {featuredLayout.ordered.map((book, idx) => {
                   const total = featuredLayout.ordered.length;
                   const dist =
@@ -924,6 +1098,9 @@ export function LibraryView({
                       }}
                       whileTap={{ scale: 0.98 }}
                       transition={{ type: 'spring', stiffness: 300, damping: 26 }}
+                      onMouseEnter={() => setHoveredHeroBook(book)}
+                      onFocus={() => setHoveredHeroBook(book)}
+                      onBlur={() => setHoveredHeroBook((prev) => (prev?.id === book.id ? null : prev))}
                       onClick={() => {
                         if (isAvailable) {
                           onOpenBook(book.id);
@@ -952,16 +1129,21 @@ export function LibraryView({
                           : 'border-[var(--border-hairline)] opacity-92 shadow-[0_18px_36px_-14px_rgba(0,0,0,0.34)] hover:opacity-100'
                       )}
                     >
-                      {isAvailable && book.coverThumbUrl ? (
-                        <img
-                          src={book.coverThumbUrl}
-                          alt={`غلاف كتاب ${book.title}`}
-                          draggable={false}
-                          referrerPolicy="no-referrer"
-                          loading="lazy"
-                          decoding="async"
-                          className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover"
-                        />
+                      {isAvailable ? (
+                        book.coverThumbUrl && !failedCoverIds.has(book.id) ? (
+                          <img
+                            src={book.coverThumbUrl}
+                            alt={`غلاف كتاب ${book.title}`}
+                            draggable={false}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            decoding="async"
+                            onError={() => markCoverFailed(book.id)}
+                            className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover"
+                          />
+                        ) : (
+                          <BookCoverFallback book={book} theme={theme} compact />
+                        )
                       ) : (
                         <UpcomingBookCover book={book} theme={theme} />
                       )}
@@ -1020,9 +1202,213 @@ export function LibraryView({
                   );
                 })}
               </div>
+              <div className="mt-1 flex h-6 items-center justify-center px-2 text-center">
+                {hoveredHeroBook ? (
+                  <p className="inline-flex max-w-full items-center gap-1.5 truncate text-xs text-[var(--ink-muted)] transition-opacity">
+                    <span className="font-display truncate font-bold text-[var(--ink)]">
+                      «{hoveredHeroBook.title}»
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0">
+                      {hoveredHeroBook.status === 'coming-soon'
+                        ? 'قريبًا'
+                        : isBookPaidLocked(hoveredHeroBook)
+                        ? formatBookPrice(
+                            getEffectiveBookPrice(hoveredHeroBook).currentPrice,
+                            hoveredHeroBook.currency
+                          )
+                        : hoveredHeroBook.category || 'متاح الآن'}
+                    </span>
+                  </p>
+                ) : (
+                  <span className="text-[11px] text-[var(--ink-muted)]/75">
+                    مرّر أو اضغط على أي غلاف لاستكشاف الإصدار
+                  </span>
+                )}
+              </div>
+              </div>
             )}
           </div>
         </section>
+
+        {/* Conditional: Active unpurchased promotional offers strip */}
+        {activePromoBooks.length > 0 && (
+          <section className="mt-10 sm:mt-12" aria-label="عروض نشطة حالياً">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400">
+                  <Tag className="h-3.5 w-3.5" />
+                </span>
+                <h2 className="font-display text-lg font-bold text-[var(--ink)] sm:text-xl">
+                  عروض نشطة الآن
+                </h2>
+              </div>
+              {activePromoBooks.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilter('offers');
+                    scrollToSection('library-shelf');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:opacity-80"
+                >
+                  عرض الكل ({activePromoBooks.length})
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="quiet-scroll mt-3.5 flex gap-3 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible sm:pb-0 lg:grid-cols-3">
+              {activePromoBooks.slice(0, 3).map((book) => {
+                const priceInfo = getEffectiveBookPrice(book);
+                return (
+                  <div
+                    key={book.id}
+                    className="flex w-[275px] shrink-0 items-center gap-3 rounded-2xl border border-rose-500/25 bg-[var(--surface-elevated)] p-3 transition hover:border-rose-500/45 sm:w-auto"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setQuickPreviewBook(book)}
+                      className="w-14 shrink-0 overflow-hidden rounded-lg border border-[var(--border-hairline)] shadow-sm"
+                    >
+                      {book.coverThumbUrl && !failedCoverIds.has(book.id) ? (
+                        <img
+                          src={book.coverThumbUrl}
+                          alt={`غلاف كتاب ${book.title}`}
+                          draggable={false}
+                          referrerPolicy="no-referrer"
+                          onError={() => markCoverFailed(book.id)}
+                          className="aspect-[1043/1451] w-full object-cover"
+                        />
+                      ) : (
+                        <BookCoverFallback book={book} theme={theme} compact />
+                      )}
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        {priceInfo.promoLabel}
+                      </span>
+                      <h3 className="font-display mt-1 truncate text-sm font-bold text-[var(--ink)]">
+                        {book.title}
+                      </h3>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="font-mono-num font-bold text-amber-700 dark:text-amber-300">
+                          {formatBookPrice(priceInfo.currentPrice, book.currency)}
+                        </span>
+                        {priceInfo.hasDiscount && (
+                          <span className="font-mono-num text-[11px] text-[var(--ink-muted)] line-through">
+                            {formatBookPrice(priceInfo.originalPrice, book.currency)}
+                          </span>
+                        )}
+                      </div>
+                      {priceInfo.remainingLabelAr && (
+                        <div className="mt-1 inline-flex items-center gap-1 text-[10.5px] font-medium text-rose-600 dark:text-rose-400">
+                          <Clock className="h-2.5 w-2.5 shrink-0" />
+                          {priceInfo.remainingLabelAr}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenBook(book.id)}
+                      className="btn-brass shrink-0 rounded-xl px-3 py-2 text-[11px] font-semibold"
+                    >
+                      اقتناء
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Conditional: Reader's own started or purchased books */}
+        {myLibraryBooks.length >= 2 && (
+          <section className="mt-10 sm:mt-12" aria-label="تابع قراءتك ومكتبتك">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <Library className="h-3.5 w-3.5" />
+                </span>
+                <h2 className="font-display text-lg font-bold text-[var(--ink)] sm:text-xl">
+                  تابع قراءتك ومكتبتك
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter('my-library');
+                  scrollToSection('library-shelf');
+                }}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:opacity-80"
+              >
+                الكل ({myLibraryBooks.length})
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="quiet-scroll mt-3.5 flex gap-3 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible sm:pb-0 lg:grid-cols-4">
+              {myLibraryBooks.slice(0, 4).map((book) => {
+                const p = bookProgress[book.id] ?? 1;
+                const total = getBookTotalPages(book);
+                const pct = p > 1 && total > 0 ? Math.min(100, Math.round((p / total) * 100)) : 0;
+                const isUnlocked = isBookPaidUnlocked(book);
+                return (
+                  <button
+                    key={book.id}
+                    type="button"
+                    onClick={() => onOpenBook(book.id)}
+                    className="flex w-[225px] shrink-0 items-center gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-2.5 text-right transition hover:border-[var(--accent)] sm:w-auto"
+                  >
+                    <div className="w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--border-hairline)]">
+                      {book.coverThumbUrl && !failedCoverIds.has(book.id) ? (
+                        <img
+                          src={book.coverThumbUrl}
+                          alt={`غلاف كتاب ${book.title}`}
+                          draggable={false}
+                          referrerPolicy="no-referrer"
+                          onError={() => markCoverFailed(book.id)}
+                          className="aspect-[1043/1451] w-full object-cover"
+                        />
+                      ) : (
+                        <BookCoverFallback book={book} theme={theme} compact />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-display truncate text-xs font-bold text-[var(--ink)] sm:text-sm">
+                        {book.title}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-[var(--ink-muted)]">
+                        {pct > 0 ? (
+                          <span className="font-mono-num font-semibold text-[var(--accent)]">
+                            {pct}% مقروء
+                          </span>
+                        ) : isUnlocked ? (
+                          <span className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                            <Unlock className="h-2.5 w-2.5" />
+                            مُتاح لك
+                          </span>
+                        ) : (
+                          <span>جاهز للقراءة</span>
+                        )}
+                      </div>
+                      {pct > 0 && (
+                        <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${pct}%`,
+                              background:
+                                'linear-gradient(to left, var(--brass-bottom), var(--brass-top))',
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Bookshelf & Toolbar */}
         <section id="library-shelf" className="scroll-mt-24 pt-12 sm:pt-16">
@@ -1098,6 +1484,7 @@ export function LibraryView({
                           : 'left'
                       );
                     }
+                    setFilterMenuOpen(false);
                     setSortMenuOpen((v) => !v);
                   }}
                   aria-expanded={sortMenuOpen}
@@ -1164,50 +1551,306 @@ export function LibraryView({
                 </AnimatePresence>
               </div>
 
-              {/* Icon-only segmented filter */}
-              <div
-                role="tablist"
-                aria-label="تصفية الإصدارات"
-                className="flex h-9 items-center gap-0.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-0.5"
-              >
-                {[
-                  { id: 'all' as const, label: 'الكل', Icon: LayoutGrid },
-                  { id: 'available' as const, label: 'متاح الآن', Icon: BookOpen },
-                  { id: 'coming-soon' as const, label: 'قريباً', Icon: Clock },
-                  ...(wishlistIds.length > 0
-                    ? [
-                        {
-                          id: 'wishlist' as const,
-                          label: `قائمتي (${wishlistIds.length})`,
-                          Icon: Heart,
-                        },
-                      ]
-                    : []),
-                ].map(({ id, label, Icon }) => {
-                  const active = filter === id;
-                  return (
-                    <button
-                      key={id}
+              {/* Icon-only Filter popover (all quick filters, type & categories inside) */}
+              <div ref={filterMenuRef} className="relative shrink-0">
+                <button
+                  ref={filterButtonRef}
+                  type="button"
+                  onClick={() => {
+                    if (!filterMenuOpen && filterMenuRef.current) {
+                      const rect = filterMenuRef.current.getBoundingClientRect();
+                      const menuWidth = 256;
+                      const margin = 16;
+                      const spaceOpeningLeft = rect.right - margin;
+                      const spaceOpeningRight = window.innerWidth - rect.left - margin;
+                      setFilterMenuAlign(
+                        spaceOpeningRight >= menuWidth
+                          ? 'left'
+                          : spaceOpeningLeft >= menuWidth
+                          ? 'right'
+                          : spaceOpeningRight >= spaceOpeningLeft
+                          ? 'left'
+                          : 'right'
+                      );
+                    }
+                    setSortMenuOpen(false);
+                    setFilterMenuOpen((v) => !v);
+                  }}
+                  aria-expanded={filterMenuOpen}
+                  aria-haspopup="dialog"
+                  aria-controls="library-filter-popover"
+                  aria-label="تصفية الإصدارات"
+                  title="تصفية الإصدارات"
+                  className={cn(
+                    'relative inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)]',
+                    filter !== 'all' || categoryFilter !== 'all' || filterMenuOpen
+                      ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                  )}
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                  {(filter !== 'all' || categoryFilter !== 'all') && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                    />
+                  )}
+                </button>
+
+                <AnimatePresence>
+                  {filterMenuOpen && (
+                    <motion.button
+                      key="filter-backdrop"
                       type="button"
-                      role="tab"
-                      aria-selected={active}
-                      aria-label={label}
-                      title={label}
-                      onClick={() => setFilter(id)}
+                      tabIndex={-1}
+                      aria-label="إغلاق قائمة التصفية"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.14 }}
+                      onClick={() => {
+                        setFilterMenuOpen(false);
+                        filterButtonRef.current?.focus();
+                      }}
+                      className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] sm:hidden"
+                    />
+                  )}
+                  {filterMenuOpen && (
+                    <motion.div
+                      key="filter-sheet"
+                      id="library-filter-popover"
+                      role="dialog"
+                      aria-modal="false"
+                      aria-label="خيارات التصفية والتصنيف"
+                      initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                      transition={{ duration: 0.14 }}
                       className={cn(
-                        'relative inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
-                        active
-                          ? 'bg-[var(--surface-solid)] text-[var(--accent)] shadow-xs'
-                          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        'luxury-panel fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 max-h-[75dvh] overflow-y-auto rounded-2xl p-3.5 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-11 sm:w-64 sm:max-w-[calc(100vw-2rem)] sm:rounded-xl sm:p-3',
+                        filterMenuAlign === 'left'
+                          ? 'sm:left-0 sm:right-auto'
+                          : 'sm:right-0 sm:left-auto'
                       )}
                     >
-                      <Icon className={cn('h-4 w-4', id === 'wishlist' && active && 'fill-current')} />
-                      {id === 'wishlist' && (
-                        <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
-                      )}
-                    </button>
-                  );
-                })}
+                      <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-2">
+                        <span className="text-xs font-semibold text-[var(--ink)]">
+                          تصفية الإصدارات
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {hasActiveFilters && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                resetAllFilters();
+                                setFilterMenuOpen(false);
+                                filterButtonRef.current?.focus();
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              إعادة ضبط
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFilterMenuOpen(false);
+                              filterButtonRef.current?.focus();
+                            }}
+                            aria-label="إغلاق نافذة التصفية"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div role="group" aria-label="عرض الإصدارات">
+                          <div className="mb-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                            عرض الإصدارات
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              { id: 'all' as const, label: 'الكل' },
+                              { id: 'available' as const, label: 'متاح' },
+                              ...(activePromoBooks.length > 0
+                                ? [
+                                    {
+                                      id: 'offers' as const,
+                                      label: `عروض (${activePromoBooks.length})`,
+                                    },
+                                  ]
+                                : []),
+                              ...(myLibraryBooks.length > 0
+                                ? [
+                                    {
+                                      id: 'my-library' as const,
+                                      label: `مكتبتي (${myLibraryBooks.length})`,
+                                    },
+                                  ]
+                                : []),
+                              { id: 'coming-soon' as const, label: 'قريباً' },
+                            ].map((opt) => {
+                              const active = filter === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => setFilter(opt.id)}
+                                  className={cn(
+                                    'rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)]',
+                                    active
+                                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                                      : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                                  )}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div role="group" aria-label="نوع الإصدار">
+                          <div className="mb-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                            نوع الإصدار
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              { id: 'free' as const, label: 'مجاني' },
+                              { id: 'paid' as const, label: 'مدفوع' },
+                              ...(wishlistIds.length > 0
+                                ? [
+                                    {
+                                      id: 'wishlist' as const,
+                                      label: `قائمتي (${wishlistIds.length})`,
+                                    },
+                                  ]
+                                : []),
+                            ].map((opt) => {
+                              const active = filter === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() =>
+                                    setFilter((prev) => (prev === opt.id ? 'all' : opt.id))
+                                  }
+                                  className={cn(
+                                    'rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)]',
+                                    active
+                                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                                      : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                                  )}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {availableCategories.length > 0 && (
+                          <div role="group" aria-label="التصنيف">
+                            <div className="mb-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                              التصنيف
+                            </div>
+                            <div className="flex flex-col gap-1">
+                              <button
+                                type="button"
+                                aria-pressed={categoryFilter === 'all'}
+                                onClick={() => {
+                                  setCategoryFilter('all');
+                                  setFilterMenuOpen(false);
+                                  filterButtonRef.current?.focus();
+                                }}
+                                className={cn(
+                                  'flex items-center justify-between rounded-lg px-2.5 py-1.5 text-right text-[11.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)]',
+                                  categoryFilter === 'all'
+                                    ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                                    : 'text-[var(--ink)] hover:bg-[var(--accent-soft)]/50'
+                                )}
+                              >
+                                <span>جميع التصنيفات</span>
+                                {categoryFilter === 'all' && (
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+                                )}
+                              </button>
+                              {availableCategories.map((cat) => {
+                                const active = categoryFilter === cat;
+                                return (
+                                  <button
+                                    key={cat}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => {
+                                      setCategoryFilter((prev) => (prev === cat ? 'all' : cat));
+                                      setFilterMenuOpen(false);
+                                      filterButtonRef.current?.focus();
+                                    }}
+                                    className={cn(
+                                      'flex items-center justify-between rounded-lg px-2.5 py-1.5 text-right text-[11.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)]',
+                                      active
+                                        ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                                        : 'text-[var(--ink)] hover:bg-[var(--accent-soft)]/50'
+                                    )}
+                                  >
+                                    <span className="truncate">{cat}</span>
+                                    {active && (
+                                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {/* View mode toggle: Wooden shelf vs Editorial grid */}
+              <div
+                role="group"
+                aria-label="طريقة عرض الإصدارات"
+                className="flex h-9 items-center gap-0.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('shelf')}
+                  aria-pressed={viewMode === 'shelf'}
+                  aria-label="عرض الرف الخشبي"
+                  title="عرض الرف الخشبي"
+                  className={cn(
+                    'inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
+                    viewMode === 'shelf'
+                      ? 'bg-[var(--surface-solid)] text-[var(--accent)] shadow-xs'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  )}
+                >
+                  <Library className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grid')}
+                  aria-pressed={viewMode === 'grid'}
+                  aria-label="عرض شبكي"
+                  title="عرض شبكي"
+                  className={cn(
+                    'inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
+                    viewMode === 'grid'
+                      ? 'bg-[var(--surface-solid)] text-[var(--accent)] shadow-xs'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  )}
+                >
+                  <LayoutGrid className="h-4 w-4" />
+                </button>
               </div>
 
               {/* Icon-only Light / Dark theme toggle */}
@@ -1227,40 +1870,318 @@ export function LibraryView({
             </div>
           </div>
 
-          {/* Calm category tags strip */}
-          {availableCategories.length > 0 && (
-            <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => setCategoryFilter('all')}
-                className={cn(
-                  'rounded-lg border px-2.5 py-1 font-medium transition-colors',
-                  categoryFilter === 'all'
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--border-hairline)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+          {/* Active filter summary pills (shown only when a filter, category, sort, or search is active) */}
+          {hasActiveFilters && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--ink-muted)]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {filter === 'available' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('all')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
+                  >
+                    متاح
+                    <X className="h-3 w-3" />
+                  </button>
                 )}
-              >
-                جميع التصنيفات
-              </button>
-              {availableCategories.map((cat) => (
+                {filter === 'offers' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('all')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
+                  >
+                    عروض
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {filter === 'my-library' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('all')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
+                  >
+                    مكتبتي
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {filter === 'coming-soon' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('all')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
+                  >
+                    قريباً
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {filter === 'free' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('all')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
+                  >
+                    مجاني
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {filter === 'paid' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('all')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
+                  >
+                    مدفوع
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {filter === 'wishlist' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('all')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
+                  >
+                    قائمتي
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {categoryFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter('all')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
+                  >
+                    <span className="max-w-[160px] truncate">{categoryFilter}</span>
+                    <X className="h-3 w-3 shrink-0" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="font-mono-num text-[var(--ink)]">
+                  {filteredBooks.length}/{catalogBooks.length}
+                </span>
                 <button
-                  key={cat}
                   type="button"
-                  onClick={() => setCategoryFilter((prev) => (prev === cat ? 'all' : cat))}
-                  className={cn(
-                    'rounded-lg border px-2.5 py-1 font-medium transition-colors',
-                    categoryFilter === cat
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'border-[var(--border-hairline)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                  )}
+                  onClick={resetAllFilters}
+                  aria-label="إعادة ضبط التصفية"
+                  title="إعادة ضبط"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
                 >
-                  {cat}
+                  <RotateCcw className="h-3 w-3" />
                 </button>
-              ))}
+              </div>
             </div>
           )}
 
-          {/* Realistic Multi-Row Wooden Gallery Bookshelf (auto-wraps cleanly, max 6 shelves/page, plaques embedded inside the wood beam) */}
+          {viewMode === 'grid' ? (
+            <div className="mt-7 sm:mt-8">
+              {filteredBooks.length === 0 ? (
+                <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-4 py-14 text-center text-xs text-[var(--ink-muted)] sm:text-sm">
+                  لا توجد كتب مطابقة للبحث أو التصفية الحالية.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {filteredBooks.map((book) => {
+                    const isAvailable = book.status === 'available';
+                    const isLocked = isBookPaidLocked(book);
+                    const isUnlocked = isBookPaidUnlocked(book);
+                    const showNew = isNewBadgeActive(book);
+                    const priceInfo = getEffectiveBookPrice(book);
+                    const showPromo = isAvailable && priceInfo.promoActive && !isUnlocked;
+                    const p = bookProgress[book.id] ?? 1;
+                    const total = getBookTotalPages(book);
+                    const pct =
+                      isAvailable && p > 1 && total > 0
+                        ? Math.min(100, Math.round((p / total) * 100))
+                        : 0;
+                    return (
+                      <article
+                        key={book.id}
+                        className="flex flex-col rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-elevated)] p-3.5 transition hover:border-[var(--border-strong)] sm:p-4"
+                      >
+                        <div className="flex gap-3.5">
+                          <button
+                            type="button"
+                            onClick={() => setQuickPreviewBook(book)}
+                            className="relative w-20 shrink-0 self-start overflow-hidden rounded-lg border border-[var(--border-hairline)] shadow-md sm:w-24"
+                          >
+                            {isAvailable ? (
+                              book.coverThumbUrl && !failedCoverIds.has(book.id) ? (
+                                <img
+                                  src={book.coverThumbUrl}
+                                  alt={`غلاف كتاب ${book.title}`}
+                                  draggable={false}
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  decoding="async"
+                                  onError={() => markCoverFailed(book.id)}
+                                  className="aspect-[1043/1451] w-full object-cover"
+                                />
+                              ) : (
+                                <BookCoverFallback book={book} theme={theme} compact />
+                              )
+                            ) : (
+                              <UpcomingBookCover book={book} theme={theme} />
+                            )}
+                          </button>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="font-mono-num text-[10px] font-semibold text-[var(--ink-muted)]">
+                                #{book.orderNumber}
+                              </span>
+                              {showNew && (
+                                <span className="rounded bg-emerald-700 px-1.5 py-0.5 text-[9.5px] font-bold text-white">
+                                  جديد
+                                </span>
+                              )}
+                              {showPromo && (
+                                <span className="rounded bg-rose-700 px-1.5 py-0.5 text-[9.5px] font-bold text-white">
+                                  {priceInfo.promoLabel}
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className="font-display mt-1 text-base font-bold leading-snug text-[var(--ink)] line-clamp-2">
+                              {book.title}
+                            </h3>
+                            <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+                              {book.author}
+                              {book.category ? ` · ${book.category}` : ''}
+                            </p>
+
+                            {book.summary && (
+                              <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--ink-muted)]">
+                                {book.summary}
+                              </p>
+                            )}
+
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                              {!isAvailable ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)]">
+                                  <Clock className="h-3 w-3" />
+                                  يصدر قريباً
+                                </span>
+                              ) : isLocked ? (
+                                <span className="font-mono-num inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-300">
+                                  <Lock className="h-3 w-3" />
+                                  {formatBookPrice(priceInfo.currentPrice, book.currency)}
+                                  {priceInfo.hasDiscount && (
+                                    <span className="text-[11px] font-normal text-[var(--ink-muted)] line-through">
+                                      {formatBookPrice(priceInfo.originalPrice, book.currency)}
+                                    </span>
+                                  )}
+                                </span>
+                              ) : isUnlocked ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                  <Unlock className="h-3 w-3" />
+                                  مُتاح لك
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                  مجاني
+                                </span>
+                              )}
+                            </div>
+
+                            {pct > 0 && (
+                              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{
+                                    width: `${pct}%`,
+                                    background:
+                                      'linear-gradient(to left, var(--brass-bottom), var(--brass-top))',
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-3.5 flex items-center gap-2 border-t border-[var(--border-hairline)] pt-3">
+                          {isAvailable ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenBook(book.id)}
+                              className="btn-brass inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
+                            >
+                              {isLocked ? (
+                                <>
+                                  <Lock className="h-3.5 w-3.5" />
+                                  شراء
+                                </>
+                              ) : (
+                                <>
+                                  <BookOpen className="h-3.5 w-3.5" />
+                                  {pct > 0 ? 'متابعة' : 'اقرأ'}
+                                </>
+                              )}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onOpenReleaseAlert(book)}
+                              className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-solid)] px-3 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                            >
+                              <Bell className="h-3.5 w-3.5" />
+                              نبّهني
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setQuickPreviewBook(book)}
+                            aria-label={`معاينة كتاب ${book.title}`}
+                            title="معاينة سريعة"
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </button>
+
+                          {isAvailable && book.showShareQr !== false ? (
+                            <button
+                              type="button"
+                              onClick={() => onShareBook(book.id)}
+                              aria-label={`مشاركة كتاب ${book.title}`}
+                              title="مشاركة"
+                              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                            >
+                              <QrCode className="h-4 w-4" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onToggleWishlist(book.id)}
+                              aria-label={
+                                wishlistSet.has(book.id)
+                                  ? `إزالة ${book.title} من قائمتي`
+                                  : `إضافة ${book.title} إلى قائمتي`
+                              }
+                              className={cn(
+                                'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition',
+                                wishlistSet.has(book.id)
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  : 'border-[var(--border-hairline)] bg-[var(--surface-solid)] text-[var(--ink-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                              )}
+                            >
+                              <Heart
+                                className={cn(
+                                  'h-4 w-4',
+                                  wishlistSet.has(book.id) && 'fill-current'
+                                )}
+                              />
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+          /* Realistic Multi-Row Wooden Gallery Bookshelf (auto-wraps cleanly, max 6 shelves/page, plaques embedded inside the wood beam) */
           <div
             ref={shelfWallRef}
             tabIndex={0}
@@ -1396,16 +2317,21 @@ export function LibraryView({
                                         isPreviewing && 'ring-1 ring-[var(--accent)]/60'
                                       )}
                                     >
-                                      {isAvailable && book.coverThumbUrl ? (
-                                        <img
-                                          src={book.coverThumbUrl}
-                                          alt={`غلاف كتاب ${book.title}`}
-                                          draggable={false}
-                                          referrerPolicy="no-referrer"
-                                          loading="lazy"
-                                          decoding="async"
-                                          className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover"
-                                        />
+                                      {isAvailable ? (
+                                        book.coverThumbUrl && !failedCoverIds.has(book.id) ? (
+                                          <img
+                                            src={book.coverThumbUrl}
+                                            alt={`غلاف كتاب ${book.title}`}
+                                            draggable={false}
+                                            referrerPolicy="no-referrer"
+                                            loading="lazy"
+                                            decoding="async"
+                                            onError={() => markCoverFailed(book.id)}
+                                            className="pointer-events-none aspect-[1043/1451] w-full select-none object-cover"
+                                          />
+                                        ) : (
+                                          <BookCoverFallback book={book} theme={theme} compact />
+                                        )
                                       ) : (
                                         <UpcomingBookCover book={book} theme={theme} />
                                       )}
@@ -1632,6 +2558,15 @@ export function LibraryView({
                                           </span>
                                         )}
                                         <span aria-hidden="true" className="opacity-35">|</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => setQuickPreviewBook(book)}
+                                          aria-label={`معاينة كتاب ${book.title}`}
+                                          title="معاينة سريعة"
+                                          className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-0.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                                        >
+                                          <Eye className="h-2.5 w-2.5" />
+                                        </button>
                                         {book.showShareQr !== false && (
                                           <button
                                             type="button"
@@ -1764,16 +2699,22 @@ export function LibraryView({
               </nav>
             )}
           </div>
+          )}
         </section>
 
-        <footer className="mt-16 flex flex-col items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-6 text-xs text-[var(--ink-muted)] sm:flex-row">
+        <AcquisitionStepsSection />
+
+        <footer className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-[var(--border-hairline)] pb-1 pt-6 text-xs text-[var(--ink-muted)] sm:mt-12 sm:flex-row sm:pl-14 xl:pl-0">
           <div className="flex items-center gap-2.5">
             <PublisherCrest className="h-5 w-5" />
             <span>
               {LIBRARY_BRAND.title} · {LIBRARY_BRAND.author}
             </span>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+          <nav
+            aria-label="روابط التذييل"
+            className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2"
+          >
             <button
               type="button"
               onClick={onOpenPrivacy}
@@ -1791,9 +2732,69 @@ export function LibraryView({
               جميع الحقوق محفوظة ©{' '}
               <span className="font-mono-num">{currentYear}</span>
             </button>
-          </div>
+          </nav>
         </footer>
       </main>
+
+      {/* Interactive Scroll-to-Top button with live circular scroll progress */}
+      <button
+        type="button"
+        aria-label="الصعود إلى أعلى الصفحة"
+        title="الصعود للأعلى"
+        aria-hidden={!showScrollTop}
+        tabIndex={showScrollTop ? 0 : -1}
+        onClick={() => {
+          scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        className={cn(
+          'group fixed bottom-[max(0.875rem,env(safe-area-inset-bottom))] left-[max(0.875rem,var(--safe-x))] z-30 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-solid)]/92 text-[var(--ink)] shadow-[0_8px_22px_-6px_rgba(0,0,0,0.28)] backdrop-blur-md transition-all duration-300 ease-out hover:-translate-y-0.5 hover:border-[var(--accent)] hover:text-[var(--accent)] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] sm:h-11 sm:w-11',
+          showScrollTop
+            ? 'translate-y-0 scale-100 opacity-100 pointer-events-auto'
+            : 'translate-y-4 scale-90 opacity-0 pointer-events-none'
+        )}
+      >
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 44 44"
+          className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+        >
+          <circle
+            cx="22"
+            cy="22"
+            r="20"
+            fill="none"
+            stroke="var(--border-hairline)"
+            strokeWidth="2"
+          />
+          <circle
+            cx="22"
+            cy="22"
+            r="20"
+            fill="none"
+            stroke="var(--accent)"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray={2 * Math.PI * 20}
+            strokeDashoffset={2 * Math.PI * 20 * (1 - scrollProgress)}
+            className="transition-[stroke-dashoffset] duration-150 ease-out"
+          />
+        </svg>
+        <ArrowUp className="relative z-10 h-4 w-4 transition-transform duration-200 group-hover:-translate-y-0.5" />
+      </button>
+
+      <BookQuickPreviewModal
+        book={quickPreviewBook}
+        theme={theme}
+        currentPage={quickPreviewBook ? bookProgress[quickPreviewBook.id] ?? 1 : 1}
+        isPaidLocked={quickPreviewBook ? isBookPaidLocked(quickPreviewBook) : false}
+        isPaidUnlocked={quickPreviewBook ? isBookPaidUnlocked(quickPreviewBook) : false}
+        isWishlisted={quickPreviewBook ? wishlistSet.has(quickPreviewBook.id) : false}
+        onClose={() => setQuickPreviewBook(null)}
+        onOpenBook={onOpenBook}
+        onShareBook={onShareBook}
+        onToggleWishlist={onToggleWishlist}
+        onOpenReleaseAlert={onOpenReleaseAlert}
+      />
 
       <DeveloperContactModal
         open={devContactOpen}

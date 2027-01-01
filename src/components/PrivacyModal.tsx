@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, ShieldCheck, Trash2, AlertTriangle, FileText, ChevronDown } from 'lucide-react';
+import { X, ShieldCheck, Trash2, AlertTriangle, FileText, ChevronDown, User, Tag, Rss } from 'lucide-react';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { USAGE_POLICY_ITEMS } from '../data/usagePolicy';
 
@@ -8,6 +8,9 @@ interface PrivacyModalProps {
   open: boolean;
   isSignedIn: boolean;
   userEmail?: string | null;
+  firstCategorySlug?: string | null;
+  onOpenAuthor?: (slug: string) => void;
+  onOpenCategory?: (slug: string) => void;
   onClose: () => void;
   onDeleteAllData: () => Promise<void>;
 }
@@ -16,6 +19,9 @@ export function PrivacyModal({
   open,
   isSignedIn,
   userEmail,
+  firstCategorySlug,
+  onOpenAuthor,
+  onOpenCategory,
   onClose,
   onDeleteAllData,
 }: PrivacyModalProps) {
@@ -189,6 +195,49 @@ export function PrivacyModal({
                 </div>
               </div>
             </div>
+
+            <nav
+              aria-label="روابط المكتبة العامة"
+              className="flex shrink-0 flex-wrap items-center justify-center gap-x-5 gap-y-2 border-t border-[var(--border-hairline)] bg-[var(--surface-elevated)]/60 px-5 py-3 text-xs text-[var(--ink-muted)]"
+            >
+              {onOpenAuthor && (
+                <a
+                  href="/authors/khaled-albalahdi"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setConfirming(false);
+                    onClose();
+                    onOpenAuthor('khaled-albalahdi');
+                  }}
+                  className="inline-flex items-center gap-1.5 font-medium transition-colors hover:text-[var(--accent)]"
+                >
+                  <User className="h-3.5 w-3.5" />
+                  <span>المؤلف</span>
+                </a>
+              )}
+              {onOpenCategory && firstCategorySlug && (
+                <a
+                  href={`/categories/${encodeURIComponent(firstCategorySlug)}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setConfirming(false);
+                    onClose();
+                    onOpenCategory(firstCategorySlug);
+                  }}
+                  className="inline-flex items-center gap-1.5 font-medium transition-colors hover:text-[var(--accent)]"
+                >
+                  <Tag className="h-3.5 w-3.5" />
+                  <span>التصنيفات</span>
+                </a>
+              )}
+              <a
+                href="/feed.xml"
+                className="inline-flex items-center gap-1.5 font-medium transition-colors hover:text-[var(--accent)]"
+              >
+                <Rss className="h-3.5 w-3.5" />
+                <span>RSS</span>
+              </a>
+            </nav>
           </motion.div>
         </motion.div>
       )}

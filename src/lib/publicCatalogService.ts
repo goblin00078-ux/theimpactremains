@@ -799,7 +799,7 @@ async function listPublicBookPages(
   return run;
 }
 
-async function listPublicBookChapters(
+export async function listPublicBookChapters(
   bookId: string,
   options?: { useCache?: boolean }
 ): Promise<CmsChapterRecord[]> {
