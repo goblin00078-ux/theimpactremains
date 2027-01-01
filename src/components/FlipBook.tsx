@@ -17,10 +17,11 @@ import {
   getSpreadStateForBook,
   getTotalSpreads,
 } from '../lib/bookPagination';
-import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
+import { DEFAULT_BOOK_ID, LIBRARY_BRAND, getBookById } from '../data/library';
 import type { LibraryBookEntry, SpreadState } from '../types';
 import { refreshSignedReadUrlWithStatus } from '../lib/supabaseStorage';
 import { PdfPageRenderer } from './PdfPageRenderer';
+import { PublisherCrest } from './PublisherCrest';
 
 // Bounded in-memory decoded image cache keyed by `${bookId}:${page}` so books never collide
 const MAX_CACHED_IMAGES = 28;
@@ -2166,35 +2167,53 @@ export function FlipBook({
           </motion.button>
         )}
       </AnimatePresence>
-      {/* Optional ultra-light copyright preservation / traceable anti-leak watermark */}
-      {showWatermark && (
-        <>
-          {watermarkText && (
+      {/* Optional ultra-light copyright preservation / traceable anti-leak watermark mirroring site logo & brand name */}
+      {showWatermark && (() => {
+        const trimmedExtra = (watermarkText || '')
+          .replace(/^مكتبة الأثر\s*[·•-]\s*/u, '')
+          .trim();
+        return (
+          <>
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-20 flex select-none flex-wrap items-center justify-center gap-x-16 gap-y-12 overflow-hidden opacity-[0.07]"
+              dir="rtl"
+              className="pointer-events-none absolute inset-0 z-20 grid select-none grid-cols-2 place-items-center gap-x-6 gap-y-10 overflow-hidden p-4 opacity-[0.075] sm:grid-cols-3 sm:gap-x-10 sm:gap-y-14"
             >
               {Array.from({ length: 6 }).map((_, i) => (
-                <span
+                <div
                   key={i}
-                  dir="ltr"
-                  className="-rotate-24 whitespace-nowrap font-mono text-xs font-semibold tracking-wider text-[var(--ink)] sm:text-sm"
+                  className="flex -rotate-24 flex-col items-center justify-center gap-1 whitespace-nowrap text-center"
                 >
-                  {watermarkText}
-                </span>
+                  <div className="flex items-center gap-1.5 sm:gap-2">
+                    <PublisherCrest className="h-6 w-6 sm:h-8 sm:w-8" />
+                    <span className="font-display text-xs font-bold tracking-wide text-[var(--ink)] sm:text-sm">
+                      {LIBRARY_BRAND.title}
+                    </span>
+                  </div>
+                  {trimmedExtra && (
+                    <span
+                      dir="auto"
+                      className="max-w-[180px] truncate font-mono text-[10px] font-medium tracking-wider text-[var(--ink)] sm:max-w-[240px] sm:text-[11px]"
+                    >
+                      {trimmedExtra}
+                    </span>
+                  )}
+                </div>
               ))}
             </div>
-          )}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex select-none justify-center"
-          >
-            <span className="rounded px-2 py-0.5 text-[10px] font-medium tracking-wide text-[var(--ink)] opacity-25">
-              مكتبة الأثر · نسخة رقمية محفوظة الحقوق
-            </span>
-          </div>
-        </>
-      )}
+            <div
+              aria-hidden="true"
+              dir="rtl"
+              className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex select-none justify-center px-3"
+            >
+              <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[10px] font-medium tracking-wide text-[var(--ink)] opacity-30">
+                <PublisherCrest className="h-3.5 w-3.5" />
+                <span>{LIBRARY_BRAND.title} · نسخة رقمية محفوظة الحقوق</span>
+              </span>
+            </div>
+          </>
+        );
+      })()}
     </div>
   );
 }

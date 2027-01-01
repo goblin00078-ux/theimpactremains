@@ -2623,9 +2623,7 @@ function ReaderApp() {
               showWatermark={Boolean(prefs.watermarkEnabled || activeBook?.isPaid)}
               watermarkText={
                 activeBook?.isPaid
-                  ? user?.email
-                    ? `مكتبة الأثر · ${user.email}`
-                    : 'مكتبة الأثر · إصدار مدفوع'
+                  ? user?.email || 'إصدار مدفوع'
                   : undefined
               }
               onPageChange={setCurrentPage}
